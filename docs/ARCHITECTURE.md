@@ -111,6 +111,16 @@ It reserves an execution slot and log capacity through launch, execution, and
 cleanup. Admission and dispatch remain separate controls. Recovery does not
 repeat a start for an unfinished dispatched run.
 
+One dispatch session owns the database through an exclusive lock. The oldest
+queued run can start only after a transaction commits the intent and full log
+reservation. That transaction yields a permit the session can use once.
+Cancel and dispatch decisions use the same SQLite write lock. The first
+durable stop or exit decision determines the result, subject to output
+verification. The timeout runs from dispatch, including launch, on a monotonic
+clock. New runs retain the selected timeout and cleanup grace. Legacy
+snapshots without timing fields keep no timeout and a 30-second cleanup grace.
+See the [dispatch and recovery tests](../tests/dispatch.rs).
+
 The systemd adapter uses one transient service and cgroup per run. Release
 requires evidence that the unit ended and its local processes are gone.
 The service can set a memory limit, task count limit, and CPU quota on each
@@ -123,6 +133,15 @@ Output handling must finish before the service records completion. A storage
 fault initiates local stopping without a successful database write.
 See [Gravity](GRAVITY.md#rules).
 
+The controller and admission store share one irreversible storage-failure
+gate for the service process. The emergency worker can request a graceful
+stop and then a forced stop after the retained grace. It works independently of
+database writes and capture synchronization. Both output streams share the
+run's retained-byte limit. The service drains both streams after truncation.
+Recovery can preserve usable bytes while the historical observed counts
+remain unknown. Recovered output cannot establish success.
+See the [controller](../src/controller/mod.rs) and [capture tests](../tests/capture.rs).
+
 The Linux service and acceptance suite build for x86-64 and ARM64. On macOS,
 the configuration validator and shared admission, scheduling, and
 configuration tests build without the Linux service.
@@ -134,6 +153,16 @@ verifies the selected runtime and pinned host dependencies before launch.
 Tasks use their admitted executable and working directory. Each run gets
 separate writable data outside the prepared runtime. The execution account
 holds no privileges that bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
+
+The service, private roots, and authenticated systemd user manager use the
+same non-root UID. A restart uses that same account and user manager to inspect
+retained units. Preparation uses a different UID. The service uses separate
+runtime, host, work, and log roots with no path overlap. The controller checks
+the runtime and host manifest before preparation and again before launch.
+`rustward-exec` replaces the inherited environment with the controlled
+runtime path, writable run directory, locale, and time zone. It passes the
+admitted argument vector directly to the task. See the
+[launch profile](../src/supervision/profile.rs) and [launcher](../src/launcher.rs).
 
 ## Administrator review and acknowledgement
 

@@ -5,47 +5,18 @@ workload and an ordinary command. Run on an isolated Linux host. Results apply
 to the recorded fixture and source revision. Keep bundle provenance and review records with the test artifacts.
 Use nspawn for A01–A10, including SSH. Rootless Podman remains unverified.
 
-## Docker command and isolation
+## Run the suite
 
-Run on an isolated Linux Docker host, preferably a disposable VM:
+Use the [README](../../README.md#development) for runner preparation and
+commands. `just acceptance-container` runs A01–A10 in an isolated nspawn
+container. `just acceptance-ssh` runs all cases on an isolated Docker host.
+Docker local mode has no network, and SSH mode uses a private network.
+Use only a disposable host for the privileged Docker controller. It receives
+no host mounts or sockets.
 
-```sh
-just acceptance-docker
-```
-
-The build runs synthetic retention, restore, and telemetry tests before host acceptance.
-The host needs Python 3, rootful Docker, and cgroup v2. Building needs container registry,
-Cargo, npm, and Debian repository access. No credentials or production inventory are
-required. Docker Desktop requires the same cgroup checks. The runner requires rootful Docker.
-
-The test container is **privileged** so systemd can manage its cgroup hierarchy.
-It uses a private cgroup namespace, systemd as PID 1, and a dedicated UID 1000
-user manager. A privileged container is not a security boundary from its Docker
-host. Use a disposable host, never a production daemon. See [Docker privileges](https://docs.docker.com/reference/cli/docker/container/run/#escalate-container-privileges---privileged)
-and [systemd container requirements](https://systemd.io/CONTAINER_INTERFACE/).
-
-The runner supplies no host mounts or host sockets. Local mode has no network.
-Remote mode creates an internal network before controller startup and joins
-targets after the local cases. The dedicated manager and executor use restricted
-privileges. The build context contains Cargo and Vite build inputs, source, fixtures, the
-acceptance example, and required host-test sources. Source symlinks are rejected.
-
-Run A01–A10 with disposable SSH targets:
-
-```sh
-just acceptance-ssh
-```
-
-Rust, Node.js, and Debian image references are pinned by digest. Optional explicit image
-references can be supplied for a controlled update:
-
-```sh
-python3 -I -B acceptance/container.py --rust-image '<reference>' --debian-image '<reference>'
-```
-
-The build records Debian package versions because rebuilds can select different
-revisions. The runner starts the fixed image ID with pulling disabled. Source
-hashes identify the exact build context, including uncommitted changes.
+The runners record a source snapshot hash and dependency provenance. Docker
+uses pinned Rust, Node.js, and Debian image references. Builds can select
+different Debian package revisions, so retain the versions from each run.
 
 ## Preparation and dependencies
 
@@ -168,12 +139,10 @@ prove that the manager has registered its D-Bus name. Only readiness probes are
 repeated. Host tests and task starts are not retried. The controller's normal
 fail-closed behavior is unchanged.
 
-The host runner requires three opt-in passes for child cleanup and unit
-isolation, output capture, and runtime permissions. The current runner
-also requires daemon, scheduler, and HTTPS proxy passes. Their reports are
-`fixture/evidence/daemon.json`, `scheduler.json`, and `web.json`. See
-[private web access](operations.md#private-web-access) for browser tests.
-Install Nginx and OpenSSL for the web case on a prepared VM.
+The host runner also requires the native systemd and runtime tests and the
+daemon, scheduler, web, and pilot reports. See the required evidence in
+[`validate_bundle`](../../acceptance/container.py). The Nginx checks produce
+`fixture/evidence/web.json` and `fixture/evidence/web-tcp.json`.
 
 For a direct systemd check, run `cargo test --locked --test systemd_host -- --ignored`
 on the isolated host. The

@@ -88,7 +88,7 @@ stopping.
 
 The preparer must supply a complete fixed dependency selection. Manifest checks
 cannot discover arbitrary interpreters, dynamic libraries, imports, subprocesses,
-or network dependencies. The [controller](service.md#execution-controller) adds pinned host manifests and a controlled
+or network dependencies. The [controller](../ARCHITECTURE.md#prepared-runtimes) adds pinned host manifests and a controlled
 environment.
 
 ## Task paths and writable directories
@@ -114,64 +114,14 @@ boundary between hostile tasks running as the same user. Age-based retention
 removes these directories for eligible runs. Work-storage errors set the shared failure gate when consumed
 by dispatch. Invalid or reused paths record a definite pre-launch failure.
 
-## Dispatch interface
+## Pre-launch checks
 
-`Session::prepare_runtime(permit, &catalog, &work_root)` consumes a one-use permit,
-verifies its retained runtime and command, and creates its writable directory.
-It returns PreparedPermit with unchanged launch data, runtime ID, expected
-execution UID, and work-directory path. Preparation cannot use another session's
-permit or replace a prior cancellation. Pause, review, timeout, and storage gates
-retain their existing meanings.
-
-After capture setup, `start_prepared(prepared, supervisor, output)` verifies the
-runtime and work-directory identity again, then uses the existing one-call start
-protocol. A failed check records Failure and no-start cleanup with a launch
-failure code. A failed metadata write reports State error rather than claiming
-the runtime failure was saved. No SQLite transaction spans file verification or
-a supervisor call. Output handling must still finish before slot release.
-
-PrepareError distinguishes runtime checks from state/storage errors. Prepared
-permits cannot be cloned or recovered. Existing low-level `start` remains the
-protocol interface for tests. These low-level APIs do not select a systemd
-user or set environment variables. The [controller](service.md#execution-controller) performs
-verification in workers and binds actual user identity, private roots, host
-selection, manager, and environment. Secret wiring remains unimplemented.
-
-### Pre-launch failure handling
-
-`Session::fail_before_start(permit, LaunchFailure)` consumes an unstarted permit
-from that session. It records CleaningUp/Failure, a rejected start state,
-confirmed cleanup because no process was started, and one fixed diagnostic code:
-
-- runtime_missing
-- runtime_invalid
-- runtime_changed
-- runtime_unsafe
-- runtime_command
-- work_directory
-- work_storage
-
-The caller supplies a code from `dispatch::LaunchFailure`. This method does not
-inspect runtime files or create work directories. It cannot replace an earlier
-result or use another session's permit. It never calls the supervisor or returns
-a permit for retry. A work-storage failure also sets the shared Safety gate.
-
-Capacity remains reserved until output handling finishes and `finish` commits
-completion. Existing admitted request identities and matching retries remain
-unchanged. A failed metadata write rolls back the decision, closes dispatch,
-and preserves recovery uncertainty. Local no-start knowledge prevents an
-emergency poll from attempting to stop an execution that this permit never
-started. That in-memory knowledge is not a durable cleanup record after restart.
-
-Schema version 6 adds nullable launch_failure evidence. New review evidence
-includes this field when present. Encoding 1 acknowledgement records without it
-remain valid. Old records are not rewritten. A version 5 SQL fixture checks
-migration, historical runtime IDs, fingerprints, sequence order, and exact
-acknowledgement retries.
-
-Focused tests cover every failure code, no supervisor calls, capacity retention,
-queued admission identity, rollback after failed or ignored writes, conservative
-recovery, an earlier cancellation, and dispatch-owner mismatch.
+The controller verifies the selected runtime, host manifest, and writable run
+directory before launch. Failure records a fixed diagnostic and no-start
+cleanup. Work-storage failure also closes admission and dispatch. The launch
+permit is used once, and the execution slot remains held until output handling
+finishes. [Dispatch tests](../../tests/dispatch.rs) cover failure outcomes,
+retained admission identity, and recovery without another start.
 
 ## Host manifest
 
@@ -236,7 +186,7 @@ or active runs reference them. Host dependencies must remain fixed while active
 runs use them. An operating-system update must wait for those runs. A queued run
 whose host selection no longer matches fails before launch. Verification is not
 an atomic snapshot against a trusted preparer that changes files concurrently.
-No preparation, freeze enforcement, deletion, or deployment tool is supplied.
+The deployment repository owns preparation and publication.
 
 ## Verification and open work
 

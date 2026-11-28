@@ -1,5 +1,29 @@
 version = 2
 
+# Optional definition paths. Relative paths start at this file's directory.
+# [definitions]
+# tasks = "tasks"
+# schedules = "schedules"
+
 [storage]
 state_database = "/synthetic/state/rustward.db"
 log_directory = "/synthetic/logs"
+
+# [limits]
+# active_runs = 1
+# queued_runs = 100
+# log_bytes_per_run = 10485760
+# retained_log_bytes = 1073741824
+
+# [retention]
+# days = 30
+
+# Optional limits per run. Omit each limit to use the systemd defaults.
+# [run_resources]
+# memory_max_bytes = 67108864
+# tasks_max = 32
+# cpu_quota_percent = 50
+# CPU quota is relative to one logical CPU. Task count includes threads.
+
+# [telemetry]
+# metrics = false

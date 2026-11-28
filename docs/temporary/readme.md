@@ -4,16 +4,13 @@ Use these references for active development, verification, and migration.
 [Agent instructions](../../AGENTS.md#documentation) define the retention rules.
 The [project overview](../../README.md#documentation) lists permanent documents.
 
-| Reference | Status, scope, and removal condition |
-| --- | --- |
-| [Requirements](requirements.md) | Mixed. Requirement IDs, acceptance criteria, and proposed mechanisms. Remove after the accepted direction is in Gravity and remaining work has an owner. |
-| [Configuration](configuration.md) | Implemented. Current schema, loader, and compatibility. Remove when maintained examples, validation, and tests cover the necessary details and architecture retains the ownership model. |
-| [Local service](service.md) | Implemented. Service commands, controller, environment, and capture. Remove after integration work is closed or transferred, the supported interface has a maintained source, and lasting boundaries are in architecture. |
-| [Durable execution](execution.md) | Implemented. Dispatch, stopping, recovery, and log accounting. Remove after open work is transferred and code and tests preserve the interface and failure cases. |
-| [Prepared runtimes](runtime.md) | Implemented. Manifest schemas, verification, and writable directories. Remove after its schema and checks have a maintained source and retirement work is resolved or transferred. |
-| [Operational contracts](operations.md) | Implemented scheduling, reload, web access, retention, restore, and service telemetry. Retire sections as work closes or transfers. Keep lasting policy in Gravity. |
-| [Acceptance suite](acceptance.md) | Implemented runner. Isolated test setup, commands, and case criteria. Remove once the runnable suite carries its required setup and checks and any open verification has an owner. |
-| [Migration](migration.md) | Open. Scheduler migration preparation. Remove after migration acceptance or cancellation and transfer of applicable records. |
+| Reference | What it still owns | Remove when |
+| --- | --- | --- |
+| [Requirements](requirements.md) | Requirement IDs, remaining proposals, and verification gates | Map each retained ID to its rule or maintained test. Give open work an owner and move deployment gates to the deployment repository. Keep accepted policy in Gravity. |
+| [Prepared runtimes](runtime.md) | Manifest authoring and retirement instructions | Tested manifest examples and verifier tests cover the supported formats. The deployment repository owns preparation, retention, retirement, and cleanup of legacy work directories. |
+| [Operational contracts](operations.md) | Local control, schedule gaps, private web access, retention, restore, and monitoring | The service command contract has a maintained reference. The deployment runbook has verified procedures for Nginx, restore, monitoring, and alerts. Keep lasting policy in Gravity. |
+| [Acceptance suite](acceptance.md) | A01–A10 criteria, evidence, and failure handling | The runnable suite and its tests cover the required pass evidence and inspection steps. Transfer any host-specific verification to a work item and keep evidence in retained artifacts. |
+| [Migration](migration.md) | Open deployment, workload review, and cutover gates | The deployment repository owns the migration procedure and records. Record acceptance or cancellation before removing this reference. |
 
 Remove this index when its last reference is retired. Keep accepted rules and
 contracts in force during every transfer.

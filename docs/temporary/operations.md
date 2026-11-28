@@ -1,45 +1,59 @@
 # Operational contracts
 
 The service implements scheduling, explicit reload, age-based retention,
-offline backup and restore, and telemetry. See the [service interface](service.md).
+offline backup and restore, and telemetry. The [README](../../README.md#start-and-control-the-service)
+shows how to start and control the service. Keep this working reference until
+maintained operator instructions and the deployment checks cover these contracts.
 
 ## Scheduling
 
-The service evaluates the accepted five-field UTC cron subset with `croner`.
-Each schedule ID is its path relative to the schedule root without `.toml`.
-SQLite schema 8 stores occurrence decisions, schedule revisions, evaluation
-checkpoints, gaps, and pause state. A decision, its admitted run, and its
-checkpoint commit in one transaction. Manual requests and scheduled
-occurrences share the queue and retain their own identities.
+[Gravity](../GRAVITY.md#admission-and-scheduling) owns occurrence identity,
+pause behavior, and the skip policy. The occurrence decision, admitted run,
+and checkpoint commit together. A new schedule starts unpaused subject to
+global pause and starts with an unknown preceding interval. Reactivation of
+an old ID preserves its checkpoint and resets its individual pause.
 
-Occurrence identity is the schedule ID and UTC due time. Edits keep the ID and
-cannot reopen a handled due time. A rename uses the new path as a new ID.
-Existing runs and earlier history remain. A new schedule starts unpaused
-subject to the global schedule pause. Its first checkpoint covers the current
-UTC minute, with an unknown preceding interval. On reactivation of an old ID
-its checkpoint remains protected and its individual pause resets.
+On restart or interrupted evaluation, record a gap and skip missed work.
+The service detects a backward wall-clock step or a difference of more than
+two seconds from monotonic elapsed time. A backward step cannot lower a
+checkpoint. It counts missed occurrences only for known intervals of at most
+24 hours with continuous configuration at the same schedule revision.
 
-The service samples wall time and monotonic time. It evaluates the next UTC
-minute when coverage is continuous. On restart, a gap covers any interval
-after the stored checkpoint through the current minute. If more than one
-minute elapses without evaluation or the wall clock jumps, the service records
-a gap and skips the affected work. A backward jump cannot lower a checkpoint.
-The service treats a backward wall-clock step or a difference over two seconds
-between wall and monotonic elapsed time as a clock change. It counts missed
-occurrences for intervals up to 24 hours when the schedule was continuously
-configured with the same revision and the time bounds are known.
+## Local control
 
-Schedule pause records known due occurrences as skipped. A paused schedule
-does not affect manual admission or dispatch. An active run can have one queued
-successor from the same schedule. Further occurrences skip while that successor
-remains queued. The same queue limit applies to both kinds of admission.
+`rustward ctl` reads one JSON request and returns one JSON response with
+`ok` or `error`. A failed request exits nonzero. Use the same service name,
+effective UID, and network namespace as the service. Both ends check peer
+credentials. Names contain 1–64 ASCII letters, digits, hyphens, or underscores.
+The request and response limit is 128 KiB. The service limits each socket
+read or write phase to 250 ms. The client allows 30 seconds to read its reply.
+
+| Command | Additional fields |
+| --- | --- |
+| `issue_key`, `service_status`, `pause`, `resume`, `reload`, `shutdown` | None |
+| `submit` | `key`, `task_id`, optional `inputs` object |
+| `status`, `cancel` | `run_id` |
+| `reviews` | Optional `after` run ID. Returns up to ten reviews in run ID order. |
+| `acknowledge` | `acknowledgement_id`, exact `review` object, and `note` |
+| `schedule_pause`, `schedule_resume` | Optional `schedule_id`. Omit it to change the global schedule pause. |
+| `schedule_history` | `schedule_id` and optional cursors `after_due_ms` and `after_gap_id` |
+
+To recover a lost submission reply, reuse its key and input values. To recover
+a lost acknowledgement reply, reuse its ID, exact evidence, and note.
+`schedule_history` returns up to 20 occurrence decisions and 20 gaps in order.
+Use the last due time and gap ID as cursors. Gap bounds are exclusive
+`after_ms` and inclusive `through_ms`. A null start or missed count means
+the value is unknown. The [request types](../../src/service/control.rs) own
+the command fields.
 
 ## Live reload
 
 Send `{"command":"reload"}` through `rustward ctl`. The service reads the same
 configuration path it used at startup and validates the entire candidate.
-Storage, limit, run resource, and retention setting changes require a restart. The service
-keeps the previous configuration if loading, validation, or activation fails.
+Storage, limit, run resource, retention, and telemetry changes require a
+restart. Resource limit changes apply at dispatch, including to already queued
+runs. The service keeps the previous configuration if loading, validation,
+or activation fails.
 Accepted runs and handled occurrences are retained. Activation applies the new
 definitions to future minutes.
 
@@ -83,22 +97,10 @@ and requires the configured Origin and `X-Rustward-CSRF: 1` for API requests.
 The Unix mode verifies the peer UID. Deployment configuration stays in the
 deployment repository.
 
-The console uses embedded assets, typed task forms, and durable manual request
-keys. It polls each output stream in 16 KiB chunks and renders it as text.
-The console reconnects using the run ID and limits the displayed tail per
-stream. It shows a truncation or reclamation notice when stored evidence
-records it. Queue, run history, and schedule results use bounded pages.
-Queued rows show the pinned runtime ID so the administrator can check the
-selected runtime before resuming dispatch.
-
-`just web-preview` uses a disposable database, synthetic tasks, and a fake
-supervisor. On macOS the preview uses a Linux container and publishes its
-port on host loopback. Run `just web-test` on Linux to test the embedded
-production assets in headless Chromium. It tests request retries, reconnecting,
-input validation, text rendering, cancellation, schedule controls, and review.
-Run `just acceptance-container` for the web cases. They check Nginx authentication,
-proxy peer or token enforcement, origin checks, and a real systemd run for each
-transport. They record `fixture/evidence/web.json` and `fixture/evidence/web-tcp.json`.
+The [console rules](../DESIGN.md) cover the interface.
+Run `just acceptance-container` for Nginx authentication, backend rejection,
+and a real systemd run through each transport. Retain
+`fixture/evidence/web.json` and `fixture/evidence/web-tcp.json`.
 
 ## Age-based retention
 
@@ -194,55 +196,16 @@ failure policy.
 
 ### Private monitoring
 
-Metrics require the existing private HTTPS proxy and an explicit opt-in:
+Enable `[telemetry] metrics = true` and restart Rustward. Configure exact
+proxy locations for `/metrics`, `/healthz`, and `/readyz` as described under
+[private web access](#private-web-access). Production credentials and routing
+belong in the deployment repository.
 
-```toml
-[telemetry]
-metrics = true
-```
-
-The default is false. Restart Rustward after changing this setting. Define an
-exact location for each of `/metrics`, `/healthz`, and `/readyz` in the proxy. Authenticate a separate monitoring
-identity and set `X-Rustward-Monitor: 1` on the upstream request only after
-authorization. Clear that header on every other route. Preserve the configured
-Host. The Rust service also checks the Unix socket peer UID. A browser session
-alone cannot authorize a scrape. Production identity and route configuration for
-monitoring belong in the deployment repository.
-
-A scrape reads in-memory measurements. It does not use SQLite, enter the service
-request queue, or change controls. The web listener allows up to 16 concurrent
-connections across all routes and applies its existing header and connection
-timeouts. The response uses Prometheus text format 0.0.4, a fixed set of series,
-and no per-run labels.
-
-| Metric | Type and meaning |
-| --- | --- |
-| `rustward_service_healthy` | Gauge of 1 when the service loop is responsive and healthy. |
-| `rustward_service_ready` | Gauge of 1 when the service can process new work as execution slots become available. |
-| `rustward_last_schedule_gap_timestamp_seconds` | UTC time when the service last recorded a schedule gap, excluding first installation. Omitted until a gap is recorded. |
-| `rustward_schedule_unknown_gaps_total` | Counter of newly recorded gaps with unknown missed counts, excluding first installation. |
-| `rustward_queue_depth` | Gauge of queued runs, seeded from SQLite and updated after committed transitions. Omitted when the state is unavailable. |
-| `rustward_queue_depth_available` | Gauge of 1 if the queue depth is available, or 0 otherwise. |
-| `rustward_active_runs` | Gauge of execution slots in use, including launch and cleanup. |
-| `rustward_dispatch_state` | One gauge per state. The current state has value 1. States are idle, paused, review, execution capacity, log capacity, draining, and failed. |
-| `rustward_admissions_total` | Counter by manual or schedule trigger. A matching retry is excluded. |
-| `rustward_admission_rejections_total` | Counter of rejected manual submissions by reason. Unparsed HTTP requests are excluded. |
-| `rustward_completions_total` | Counter by durable run result, including queued cancellation. |
-| `rustward_run_duration_seconds` | Histogram from recorded dispatch through durable completion. Queued cancellations and missing or invalid elapsed times are excluded. Upper bounds in seconds are 0.1, 0.5, 1, 5, 30, 60, 300, and 3600, plus infinity. |
-| `rustward_schedule_skips_total` | Counter of committed skips and exact missed counts in schedule gaps. Gaps with unknown counts appear in service logs without a count. |
-| `rustward_log_truncations_total` | Counter of completed runs with a positive truncation flag on either stream. |
-| `rustward_storage_failures_total` | Counter of observed state and task-log storage failures by component. |
-| `rustward_expired_runs_total` | Counter of completed runs removed by age-based retention. |
-| `rustward_service_logs_dropped_total` | Counter of records dropped due to a full queue or failed service log write. |
-
-Counters and histogram observations reset at process start. Reopening retained
-history does not replay earlier transitions into the counters. A completion
-committed during recovery counts in the recovering process. Offline state
-commands emit logs for their own operations.
-
-Run `just telemetry-test` for synthetic state, HTTP, and stalled sink checks.
-The Docker acceptance web case verifies separate proxy credentials, parses the
-metrics, and traces a synthetic run through service logs.
+Metrics use bounded in-memory counters and gauges without per-run labels.
+See the [metrics implementation](../../src/telemetry/metrics.rs) for series
+names, labels, and histogram bounds. Counters reset on restart. A completion
+committed during recovery counts in the recovering process. The tests
+exercise the scrape and trace a synthetic run through the service logs.
 
 ### Health, readiness, and pilot rehearsal
 

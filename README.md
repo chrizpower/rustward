@@ -19,6 +19,56 @@ The loader reads version 2 TOML service settings and one file per task and
 schedule. Relative paths under the definition roots supply IDs. The service
 loads the complete set at startup and supports explicit reload. See the [synthetic settings](examples/rustward.toml).
 
+## Configure tasks and schedules
+
+Keep service settings in `rustward.toml`. Relative storage and definition
+paths resolve from that file. Both definition roots must exist. Use lowercase
+TOML paths such as `tasks/backup/database.toml` for the task ID
+`backup/database`. Keep symlinks, editor backups, and unrelated files out of
+the roots. Publish a complete configuration directory, then reload through
+`rustward ctl` with `{"command":"reload"}`.
+`rustward validate` checks definitions and their references without opening
+the state database or running commands.
+
+Use the [example task](examples/tasks/synthetic-report.toml) as a template.
+Each argument specifies one literal or references one declared input. An input
+takes a string, signed 64-bit integer, or boolean. A referenced input must
+be required or have a default. Omit a value to use its default. The service
+validates all supplied inputs, including unused inputs. A literal or input
+produces one argument with no shell expansion. Use the task program's option
+separator where necessary.
+
+A [schedule](examples/schedules/report-daily.toml) names the exact task ID,
+its UTC cron expression, and optional fixed inputs. Use five numeric fields
+(minute, hour, day of month, month, day of week). Sunday is 0. Each field
+accepts a standalone wildcard, a number, a comma-separated list, or an
+ascending inclusive range. Set at least one of the two day fields to `*`.
+For example, `0 2 * * 1-5` runs at 02:00 UTC on weekdays. The service skips
+missed occurrences.
+
+To migrate a version 1 file, set `version = 2` in the service file and split
+task and schedule blocks into their definition roots. Preserve the task ID
+in its relative filename, remove the task's inline ID, and keep input IDs.
+The [loader tests](tests/layout.rs) verify file limits and validation.
+
+## Start and control the service
+
+Run as the dedicated non-root account with access to its systemd user manager.
+Provision separate runtime and host catalogs and private state, log, and work
+directories. The state database's parent and the log and work directories
+belong to the service account. Supply absolute catalog and work paths.
+
+```sh
+rustward serve rustward.toml main /path/to/runtimes /path/to/hosts /path/to/work "$runtime_id" "$preparation_uid"
+printf '%s\n' '{"command":"service_status"}' | rustward ctl main
+printf '%s\n' '{"command":"resume"}' | rustward ctl main
+```
+
+Use the same service name, UID, and network namespace for `serve` and `ctl`.
+The service starts with dispatch paused. An unresolved review can still block
+dispatch after resume. SIGTERM, SIGINT, and the `shutdown` command close
+admission and dispatch while active runs drain.
+
 ## Documentation
 
 | Document | Purpose |

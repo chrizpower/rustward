@@ -69,25 +69,11 @@ accepted by Gravity or the execution contracts.
 - Browser editing of commands or schedules and arbitrary shell entry.
 - A plugin framework or separate Ansible execution engine.
 
-## Acceptance scenarios
+## Acceptance evidence
 
-These checks use selected QAW and ATAM practices. They describe required
-evidence, not test results.
-
-| Source / trigger | Conditions and component | Expected response and measure |
-| --- | --- | --- |
-| User requirement: run a playbook now | No run is active. A prepared Ansible runtime exists | Accept the request durably, start within N03, stream output, and retain the result and revision. |
-| Generic scope: run a script | No Ansible configuration is present | Execute through the same core with no Ansible dependency in the service. |
-| User decision: offline during a scheduled backup | Restart after multiple cron occurrences | Start no missed work. Report the gap and show the next future occurrence. |
-| Backup runbook: overlapping maintenance requests | Global execution limit is one | Queue within the configured bound. Never overlap local executions. Keep remote workload locks. |
-| Operational failure: service dies during maintenance | Local completion and remote state are uncertain | Mark interrupted, clean local children, alert, and block dispatch until acknowledgement. Never automatically rerun. |
-| Security requirement: input contains shell syntax | Administrator submits a string through the form | Pass it as data or reject it by schema. Execute no extra command. |
-| Resource requirement: command writes unlimited output | Log limit is reached while the task runs | Mark truncation, continue draining, and keep memory/storage within configured limits. |
-| Recovery requirement: host is rebuilt | Configuration, credentials, and supported state backup are available | Restore with execution disabled. Reconcile restored queued/active work, report the outage gap, validate runtime, and enable only one scheduler after explicit release. |
-
-Cancellation cannot prove that a remote operation stopped or restored a service.
-The UI and runbook must state this limit. For backup cancellation, confirm the
-affected service and remote lock state before acknowledging interruption.
+The [isolated-host suite](acceptance.md#case-criteria) owns A01–A10
+criteria. [Gravity](../GRAVITY.md#scenario-checks) owns the accepted scenario
+checks across execution, scheduling, review, retention, and restore.
 
 ## Open proposals and verification
 
@@ -96,9 +82,12 @@ and offline backup and restore. See [operations](operations.md) for their
 interfaces and failure handling.
 
 - Review any proposed task-specific exception to uncertainty blocking against P02.
-- Verify runtime dependency updates and failed preparation.
-- Verify rollback compatibility and recovery with missing logs. Verify alert
-  delivery and measure resource use and latency before release.
+- Verify runtime dependency updates and failed preparation on the deployment host.
+- Verify durability under host power loss. The existing crash and storage tests
+  cover process failure and injected faults.
+- Verify release rollback compatibility. Check restore with missing logs and
+  alert delivery. Measure resource use and latency during the deployment
+  rehearsal.
 
 ## Release and workload gates
 
