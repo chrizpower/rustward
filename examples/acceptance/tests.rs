@@ -7,6 +7,8 @@ use rustward::{
 };
 fn record() -> Record {
     Record {
+        repository_commit: None,
+        repository_failure: None,
         start_state: "accepted".into(),
         identity: Some(ExecutionIdentity {
             invocation: [1; 16],

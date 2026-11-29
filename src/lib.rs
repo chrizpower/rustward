@@ -9,6 +9,8 @@ pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod dispatch;
 #[cfg(target_os = "linux")]
+pub mod repository;
+#[cfg(target_os = "linux")]
 pub mod review;
 #[cfg(target_os = "linux")]
 pub mod runtime;

@@ -430,6 +430,10 @@ fn backup_does_not_upgrade_the_source_database() {
         .execute_batch(
             "DROP TABLE restore_reviews; DROP TABLE restore_control;
         DROP INDEX runs_completed; ALTER TABLE runs DROP COLUMN admitted_at;
+        ALTER TABLE runs DROP COLUMN repository_policy;
+        ALTER TABLE launches DROP COLUMN repository_commit;
+        ALTER TABLE launches DROP COLUMN repository_manifest;
+        ALTER TABLE launches DROP COLUMN repository_failure;
         PRAGMA user_version=8;",
         )
         .unwrap();
@@ -469,9 +473,34 @@ fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
     .unwrap();
     db.execute("UPDATE runs SET runtime_id='review',phase='completed',result='interruption',dispatched=1 WHERE run_id=?1", [&review]).unwrap();
     db.execute("INSERT INTO launches (run_id,start_state,cleanup_confirmed,review_required,log_bytes) VALUES (?1,'accepted',1,1,0)", [&review]).unwrap();
+    db.execute(
+        "UPDATE runs SET repository_policy='source' WHERE run_id=?1",
+        [&queued],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE launches SET repository_manifest='tree' WHERE run_id=?1",
+        [&review],
+    )
+    .unwrap();
     let lock = lock_database(&path).unwrap();
+    assert!(
+        execute(&[
+            "repository-references".into(),
+            path.clone().into_os_string()
+        ])
+        .is_err()
+    );
     assert!(execute(&["runtime-references".into(), path.clone().into_os_string()]).is_err());
     drop(lock);
+    execute(&[
+        "repository-references".into(),
+        path.clone().into_os_string(),
+    ])
+    .unwrap();
+    let holds = crate::admission::maintenance::repository_references(&path).unwrap();
+    assert_eq!(holds.policies, ["source"]);
+    assert_eq!(holds.manifests, ["tree"]);
     execute(&["runtime-references".into(), path.clone().into_os_string()]).unwrap();
     assert_eq!(
         runtime_references(&path).unwrap(),

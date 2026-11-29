@@ -13,6 +13,10 @@ def main():
     result = {"status": "failed", "source_revision": revision}
     ssh_evidence = Path("/opt/rustward-ssh-evidence")
     try:
+        # Older offline runner images lack Git. Use the matching Linux build host tool.
+        if not Path("/usr/bin/git").exists():
+            import shutil
+            shutil.copy2(root / "tools/git", "/usr/bin/git")
         run(root / "fixture", root / "tools", "rustward", revision)
         Path("/opt/rustward-acceptance-tools").symlink_to(root / "tools", target_is_directory=True)
         run_ssh(ssh_evidence, revision)

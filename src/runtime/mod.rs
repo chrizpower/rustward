@@ -65,6 +65,7 @@ pub struct Catalog {
     path: PathBuf,
     protection: Protection,
     limits: Limits,
+    private_parent: bool,
 }
 
 pub struct VerifiedRuntime {
@@ -92,22 +93,44 @@ impl Catalog {
         protection: Protection,
         limits: Limits,
     ) -> Result<Self, Error> {
+        Self::open_catalog(path.as_ref(), protection, limits, false)
+    }
+
+    pub(crate) fn open_checkouts(path: &Path, protection: Protection) -> Result<Self, Error> {
+        Self::open_catalog(path, protection, Limits::default(), true)
+    }
+
+    fn open_root(&self) -> Result<File, Error> {
+        if self.private_parent {
+            files::checkout_root(&self.path, self.protection)
+        } else {
+            files::protected_root(&self.path, self.protection)
+        }
+    }
+
+    fn open_catalog(
+        path: &Path,
+        protection: Protection,
+        limits: Limits,
+        private_parent: bool,
+    ) -> Result<Self, Error> {
         if !limits.valid() {
             return Err(Error::Limit);
         }
         if protection.execution_uid == 0 || protection.execution_uid == protection.preparation_uid {
             return Err(Error::Unsafe);
         }
-        let path = path.as_ref();
         if !normal_absolute(path) {
             return Err(Error::Unsafe);
         }
-        files::protected_root(path, protection)?;
-        Ok(Self {
+        let catalog = Self {
             path: path.to_owned(),
             protection,
             limits,
-        })
+            private_parent,
+        };
+        catalog.open_root()?;
+        Ok(catalog)
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -123,7 +146,7 @@ impl Catalog {
         if !manifest::valid_id(id) {
             return Err(Error::Invalid);
         }
-        let catalog = files::protected_root(&self.path, self.protection)?;
+        let catalog = self.open_root()?;
         let root = files::open(&catalog, Path::new(id))?;
         files::protect(&root, self.protection, true, false)?;
         let source = files::manifest(&root, self.protection, self.limits)?;
@@ -132,7 +155,7 @@ impl Catalog {
             return Err(Error::Changed);
         }
         files::verify_tree(&root, &manifest, self.protection, self.limits)?;
-        let current_catalog = files::protected_root(&self.path, self.protection)?;
+        let current_catalog = self.open_root()?;
         let current = files::open(&current_catalog, Path::new(id))?;
         if !files::same_file(&root, &current)? {
             return Err(Error::Changed);
@@ -163,17 +186,27 @@ impl VerifiedRuntime {
     }
 
     pub fn check_command(&self, launch: &Launch) -> Result<(), Error> {
-        let executable = Path::new(&launch.executable);
         let directory = Path::new(&launch.working_directory);
-        if !normal_absolute(executable) || !normal_absolute(directory) {
+        if !normal_absolute(directory) {
             return Err(Error::Command);
         }
-        let program = executable
+        let cwd = directory
             .strip_prefix(&self.path)
             .ok()
             .and_then(Path::to_str)
             .ok_or(Error::Command)?;
-        let cwd = directory
+        if !cwd.is_empty() && !self.manifest.directories.iter().any(|path| path == cwd) {
+            return Err(Error::Command);
+        }
+        self.check_program(launch)
+    }
+
+    pub(crate) fn check_program(&self, launch: &Launch) -> Result<(), Error> {
+        let executable = Path::new(&launch.executable);
+        if !normal_absolute(executable) {
+            return Err(Error::Command);
+        }
+        let program = executable
             .strip_prefix(&self.path)
             .ok()
             .and_then(Path::to_str)
@@ -183,7 +216,6 @@ impl VerifiedRuntime {
             .files
             .get(program)
             .is_some_and(|file| file.executable)
-            || (!cwd.is_empty() && !self.manifest.directories.iter().any(|path| path == cwd))
         {
             return Err(Error::Command);
         }

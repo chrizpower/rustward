@@ -58,6 +58,7 @@ def execute(evidence, runner):
         status.update(phase="integration", source_revision=source["revision"])
         with tarfile.open(evidence / "input.tar", "w") as archive:
             archive.add(tools, arcname="tools")
+            archive.add("/usr/bin/git", arcname="tools/git")
             archive.add(context / "acceptance", arcname="acceptance")
             archive.add(revision_file, arcname="source-revision")
         with (evidence / "input.tar").open("rb") as staged, \

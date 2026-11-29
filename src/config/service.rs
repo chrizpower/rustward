@@ -13,6 +13,8 @@ pub struct Service {
     pub definitions: Definitions,
     pub storage: Storage,
     #[serde(default)]
+    pub repository_sources: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
     pub retention: Retention,
@@ -98,6 +100,13 @@ impl Service {
             return Err(
                 "version: only version 2 is supported; split legacy task lists into files".into(),
             );
+        }
+        if !service
+            .repository_sources
+            .iter()
+            .all(|(name, id)| super::valid_credential_name(name) && super::repository::digest(id))
+        {
+            return Err("invalid repository source name or policy digest".into());
         }
         for path in [
             &mut service.definitions.tasks,

@@ -61,3 +61,74 @@ fn complete_revisions_ignore_discovery_order_and_defaults_but_include_schedules(
     assert_eq!(initial.0, moved_schedule.0);
     assert_ne!(initial.1, moved_schedule.1);
 }
+
+#[test]
+fn changing_a_source_mapping_only_affects_new_admissions() {
+    use rustward::admission::Admission;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    for folder in ["tasks", "schedules"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(
+        root.join("tasks/sample.toml"),
+        TASK.replace(
+            "working_directory = '/synthetic'",
+            "repository = { source='ops', branch='main' }",
+        ),
+    )
+    .unwrap();
+    let file = root.join("rustward.toml");
+    let select = |digest: &str| {
+        fs::write(
+            &file,
+            format!("{SERVICE}\n[repository_sources]\nops='{digest}'\n"),
+        )
+        .unwrap();
+        load(&file).unwrap()
+    };
+    let database = root.join("state.db");
+    let mut store = Store::open(&database).unwrap();
+    let key = store.issue_key().unwrap();
+    let first = "1".repeat(64);
+    let second = "2".repeat(64);
+    let inputs = Default::default();
+    let Admission::Admitted { run_id } = store
+        .admit(&key, &select(&first), "sample", &inputs, "runtime")
+        .unwrap()
+    else {
+        panic!()
+    };
+    let changed = select(&second);
+    assert_eq!(
+        store
+            .admit(&key, &changed, "sample", &inputs, "runtime")
+            .unwrap(),
+        Admission::AlreadyAdmitted { run_id }
+    );
+    let key = store.issue_key().unwrap();
+    store
+        .admit(&key, &changed, "sample", &inputs, "runtime")
+        .unwrap();
+    let db = Connection::open(database).unwrap();
+    let mut query = db
+        .prepare(
+            "SELECT repository_policy,task_revision,config_revision FROM runs ORDER BY sequence",
+        )
+        .unwrap();
+    let rows = query
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((&rows[0].0, &rows[1].0), (&first, &second));
+    assert_eq!(rows[0].1, rows[1].1);
+    assert_eq!(rows[0].2, rows[1].2);
+}

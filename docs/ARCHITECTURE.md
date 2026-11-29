@@ -176,6 +176,58 @@ disclose a value it receives. Host encryption and TPM binding protect the
 stored credential. A privileged process on the running host can capture the
 decrypted value. See [task configuration](../README.md#configure-tasks-and-schedules).
 
+## Repository preparation
+
+Admission records the policy digest from the service source map alongside the
+task snapshot. Dispatch fetches the admitted branch. Each service groups
+waiting runs for a source policy and branch before sending a preparation
+request. A separate preparation account locks the bare repository per policy,
+fetches Git objects, and publishes verified trees by atomic rename. Each tree
+manifest includes a file that binds the source policy and commit to the tree
+contents. Before the supervisor call, the controller checks the checkout,
+selected directory, prepared executable and host dependencies, and records the
+commit and manifest digest in SQLite. Recovery uses the existing launch
+intent. [Dispatch](../src/dispatch/mod.rs) and [preparation](../src/repository/mod.rs)
+
+The deployment owner provisions `task-repositories/` beside the runtime
+catalog. Set its owner to the separate non-root preparation UID, its group
+to the dedicated execution group, and its mode to 0750. This restricts
+checkout reads to those accounts. Give its `checkouts/` catalog the same
+owner and mode 0755. Their ancestors must meet the protected catalog
+rules. Use 0700 preparation-owned `cache/`, `sources/` and `credentials/`.
+Give cache and checkout storage an enforced disk quota separate from state and
+logs. Allow the preparer to read its source files, SSH key and known_hosts.
+Install Git and OpenSSH at their system paths. A policy filename is its SHA-256.
+Its UTF-8 TOML contains a single SSH URL and credential filenames, for example:
+
+```toml
+url = "ssh://git@git.example.invalid/operations/playbooks.git"
+identity = "deploy-key"
+known_hosts = "git-hosts"
+```
+
+Use a read-only deploy key (0600) and provision verified host keys. Keep policy
+files immutable while queued runs reference them. Removing a policy revokes
+its use. Key and host-key rotations use deployment-managed credential files.
+Git runs with batch authentication, strict host checks and a clean environment.
+
+Use a systemd system socket with `ListenStream=<root>/prepare.sock`,
+`Accept=yes`, `SocketUser=<execution-user>`, `SocketMode=0600`, and a finite
+`MaxConnections`. Its matching service template takes `StandardInput=socket`,
+`StandardOutput=journal`, `StandardError=journal`, `User=<preparation-user>`, and
+`ExecStart=/absolute/path/rustward repository-prepare <root> <execution-uid>`.
+Use `KillMode=control-group`, `NoNewPrivileges=yes`, and finite resource limits
+for the unit. Diagnostics go to the journal. The preparer checks the Unix peer
+UID. It stops its worker when the client disconnects, cancels, or reaches the
+five-minute preparation deadline. The run timeout includes preparation.
+
+Only retire checkouts offline with the service and preparer stopped. List
+policy and manifest digests needed by queued runs, active runs and unresolved reviews with
+`rustward state repository-references <state-database>`. Also retain trees and
+policies needed by backups and rollback selections. Back up these external
+catalogs alongside the prepared runtime catalogs. Cache rebuilding cannot
+recover a remote commit removed by a force-push.
+
 ## Administrator review and acknowledgement
 
 Local cleanup and the run result describe local execution. An uncertain

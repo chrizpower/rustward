@@ -79,6 +79,36 @@ task and schedule blocks into their definition roots. Preserve the task ID
 in its relative filename, remove the task's inline ID, and keep input IDs.
 The [loader tests](tests/layout.rs) verify file limits and validation.
 
+### Run from a private Git repository
+
+Use a repository table in place of the task's `working_directory`. The
+executable still comes from the admitted prepared runtime. The optional
+directory is relative to the checkout. For example, a playbook argument of
+`site.yml` below selects `playbooks/site.yml`.
+
+```toml
+[repository]
+source = "operations"
+branch = "main"
+directory = "playbooks"
+```
+
+In the service file, map the source name to the SHA-256 of the exact bytes of
+its policy file. Compute it with `sha256sum` after writing the file.
+
+```toml
+[repository_sources]
+operations = "<64 lowercase hexadecimal characters>"
+```
+
+Dispatch fetches the branch over SSH. The run detail shows its pinned commit.
+A force-push can change the next fetch. Existing readers keep their files.
+A fetch failure prevents launch, including when a cached checkout exists.
+Put output in `RUSTWARD_WORK_DIRECTORY`. Tracked symlinks, submodules and Git
+LFS pointers cause preparation to fail. Provision the separate preparation
+account and socket before dispatching repository tasks.
+[Repository preparation](docs/ARCHITECTURE.md#repository-preparation)
+
 ## Start and control the service
 
 Run as the dedicated non-root account with access to its systemd user manager.

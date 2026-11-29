@@ -78,6 +78,15 @@ impl Registry {
     pub fn monitor(&self, id: &str, monitor: Monitor) {
         self.update(id, |entry| entry.monitor = Some(monitor));
     }
+    pub fn stop_requested(&self, id: &str) -> bool {
+        self.safety.failed()
+            || self
+                .entries
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(id)
+                .is_some_and(|entry| entry.requested.is_some())
+    }
     pub fn snapshots(&self) -> Vec<Entry> {
         self.entries
             .lock()

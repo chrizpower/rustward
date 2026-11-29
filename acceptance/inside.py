@@ -11,6 +11,7 @@ import sys
 import time
 
 from prepare import prepare
+import repository_case
 import credential_case
 import service_case
 import web_case
@@ -120,6 +121,8 @@ def run(root, tools, user, revision):
     account = pwd.getpwnam(user)
     if account.pw_uid == 0:
         raise ValueError("execution user must be non-root")
+    # Account databases participate in the host manifest.
+    repository_case.prepare_accounts()
     fixture = prepare(root, tools, user, revision)
     evidence = root / "evidence"
     status = {"status": "failed", "phase": "user-manager"}
@@ -160,6 +163,8 @@ def run(root, tools, user, revision):
         pilot_alerts.run(tools / "rustward-preview", evidence / "pilot-monitoring")
         status["phase"] = "pilot-recovery"
         pilot_recovery.run(root, tools, account, fixture, user_command)
+        status["phase"] = "repository-acceptance"
+        repository_case.run(root, tools, account, fixture, user_command)
         status = {"status": "passed", "phase": "complete"}
     finally:
         (evidence / "host-runner.json").write_text(json.dumps(status, sort_keys=True) + "\n")

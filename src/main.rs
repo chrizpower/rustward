@@ -28,6 +28,12 @@ fn main() -> ExitCode {
             _ => Err(usage()),
         },
         #[cfg(target_os = "linux")]
+        Some("repository-prepare" | "repository-export") => rustward::repository::command(
+            args,
+            command.as_deref() == Some(std::ffi::OsStr::new("repository-export")),
+        )
+        .map(|()| true),
+        #[cfg(target_os = "linux")]
         Some("serve") => service::Options::parse(args)
             .ok_or_else(usage)
             .and_then(service::serve)
@@ -67,7 +73,8 @@ fn usage() -> String {
   rustward validate <rustward.toml>
   rustward serve <rustward.toml> <name> <runtime-catalog> <host-catalog> <work-directory> <runtime-id> <preparation-uid>
     [--web <socket> <https-origin> <proxy-uid> | --web-tcp <ip:port> <public-origin> <proxy-token-file>]
-  rustward state <backup|restore|reviews|decide|release|runtime-references> ...
+  rustward repository-prepare <repository-root> <execution-uid>
+  rustward state <backup|restore|reviews|decide|release|runtime-references|repository-references> ...
   rustward ctl <name> < request.json".into()
 }
 

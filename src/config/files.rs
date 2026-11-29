@@ -50,6 +50,13 @@ fn load_checked(path: &Path, between_reads: impl FnOnce()) -> Result<Config, Str
         .map(|(id, source)| {
             let mut task: TaskDefinition =
                 toml::from_str(&source).map_err(|e| format!("task {id}: {e}"))?;
+            if task
+                .repository
+                .as_ref()
+                .is_some_and(|repo| !service.repository_sources.contains_key(&repo.source))
+            {
+                return Err(format!("task {id}: unknown repository source"));
+            }
             task.id = id;
             Ok(task)
         })

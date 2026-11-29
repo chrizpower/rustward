@@ -19,12 +19,13 @@ pub(super) fn runs(store: &mut Store, before: Option<i64>, queued: bool) -> Resu
         let mut query = db
             .prepare(
                 "SELECT sequence,runs.run_id,task_id,phase,result,schedule_id,due_ms,runtime_id,
-                    dispatched_at,completed_at,coalesce(review_required,0),admitted_at
+                    dispatched_at,completed_at,coalesce(review_required,0),admitted_at,json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),repository_commit
              FROM runs LEFT JOIN occurrences USING(run_id) LEFT JOIN launches USING(run_id)
              WHERE sequence<?1 AND (?2=0 OR phase='queued') ORDER BY sequence DESC LIMIT 20",
             )
             .map_err(storage)?;
         let rows = query.query_map(params![before.unwrap_or(i64::MAX), queued], |r| Ok(json!({
+            "repository_branch":r.get::<_,Option<String>>(12)?, "repository_commit":r.get::<_,Option<String>>(13)?,
             "sequence":r.get::<_, i64>(0)?, "run_id":r.get::<_, String>(1)?,
             "task_id":r.get::<_, String>(2)?, "phase":r.get::<_, String>(3)?,
             "result":r.get::<_, Option<String>>(4)?, "schedule_id":r.get::<_, Option<String>>(5)?,
@@ -34,6 +35,10 @@ pub(super) fn runs(store: &mut Store, before: Option<i64>, queued: bool) -> Resu
         }))).map_err(storage)?.collect::<Result<Vec<_>,_>>().map_err(storage)?;
         Ok(json!(rows))
     })
+}
+
+pub(super) fn run_branch(store: &mut Store, id: &str) -> Result<Option<String>, Error> {
+    store.perform(|db|db.query_row("SELECT json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch') FROM runs WHERE run_id=?1",[id],|r|r.get(0)).map_err(storage))
 }
 
 pub(super) fn run_inputs(store: &mut Store, id: &str) -> Result<Option<String>, Error> {

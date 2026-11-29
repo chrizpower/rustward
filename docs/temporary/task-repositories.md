@@ -1,0 +1,50 @@
+# Git repositories for tasks
+
+**Status.** Implemented for private SSH repositories. The administrator
+selected fetch at dispatch, one fixed commit per run, read-only checkouts and
+support for ordinary Git files. [P03](../GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution)
+owns that decision. The [README](../../README.md#run-from-a-private-git-repository)
+shows task configuration. [Architecture](../ARCHITECTURE.md#repository-preparation)
+describes the systemd socket, source policy and storage layout.
+
+## Operation and limits
+
+- Admission retains the task, runtime, branch, directory and source policy
+  digest while offline. A submission retry uses the original run. Branch
+  deletion, access revocation, an unavailable remote and unsupported files
+  fail preparation. A scheduled occurrence keeps its admitted run.
+- A cold fetch creates a private bare repository. Warm fetches update the
+  requested tracking ref with an explicit forced refspec. A push after the
+  fetch cannot change the observed commit. Overlapping tasks share the bare
+  Git objects. A protected manifest binds the source policy, full object ID,
+  executable bits and file contents. Readers share a checkout for that
+  selection. Their writable run directories are separate.
+- Publish only regular tracked blobs. Reject symlinks, submodules, LFS
+  pointers, invalid paths, files over 32 MiB, more than 512 MiB of expanded
+  file content, and tree listings over 16 MiB. The manifest verifier also
+  limits entry count, path length and depth. The socket limits simultaneous
+  preparers. Bound pack and staging space with the deployment disk quota.
+- Dispatch and publication use independent durable records. Failure after
+  publication can leave an unused tree. Failure after the launch intent uses
+  the existing recovery and review path. Reconcile staging directories and
+  unreferenced trees offline. Retain external catalog copies for restore.
+- Track fetch, shared fetch and publication events in the journal. Inspect
+  the repository failure reason or pinned commit in run detail. A stable tree
+  remains available while later fetches replace or rewind its branch.
+
+## Verification and handoff
+
+Maintained Rust tests cover branch replacement, reuse, branch deletion and
+recreation, unsupported entries, cancellation and cache recovery. The isolated
+host case runs a generic reader and Ansible from a synthetic SSH repository.
+It changes the branch while queued and active, checks the read-only boundary,
+rejects invalid SSH trust and revoked access, and inspects the retained commits.
+[Repository tests](../../src/repository/worker.rs) and
+[host case](../../acceptance/repository_case.py)
+
+The deployment repository owns production source policies, credential
+provisioning, socket and service units, disk quotas, backup and retirement.
+Verify its storage limits and restore procedure on the deployment host.
+Remove this reference once those procedures and the required acceptance
+evidence have owners. Keep lasting contracts in Architecture and Gravity and
+keep synthetic regressions in the test suites.

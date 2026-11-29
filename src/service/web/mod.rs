@@ -353,7 +353,7 @@ impl Web {
                     None
                 };
                 Ok(
-                    json!({"state":state,"record":record,"streams":streams,"submitted_inputs":inputs}),
+                    json!({"state":state,"record":record,"streams":streams,"submitted_inputs":inputs,"repository_branch":view::run_branch(&mut service.store,&run_id)?}),
                 )
             }
             Operation::Control {

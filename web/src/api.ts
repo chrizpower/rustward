@@ -34,6 +34,8 @@ export type RunRow = {
   completed_ms: number | null;
   review_required: boolean;
   runtime_id: string;
+  repository_branch?: string;
+  repository_commit?: string;
 };
 export type Admission = {
   status: 'admitted' | 'already_admitted' | 'history_removed';
@@ -55,6 +57,8 @@ type Launch = {
   log_bytes: number;
   stop_reason: string | null;
   output_failed: boolean;
+  repository_commit?: string;
+  repository_failure?: string;
   launch_failure?: string;
   capture_setup_failure?: string;
   output_evidence?: Record<StreamName, StreamEvidence> & {
@@ -65,6 +69,7 @@ type Launch = {
 type Chunk = { next: number; bytes: number[]; more: boolean };
 type Output = {
   submitted_inputs: string | null;
+  repository_branch?: string;
   state: RunState;
   record: Launch | null;
   streams: Record<StreamName, Chunk | null>;

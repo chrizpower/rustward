@@ -73,6 +73,24 @@ pub(super) fn protected_root(path: &Path, policy: Protection) -> Result<File, Er
     Ok(root)
 }
 
+pub(super) fn checkout_root(path: &Path, policy: Protection) -> Result<File, Error> {
+    let parent = path.parent().ok_or(Error::Unsafe)?;
+    let private = open(CWD, parent)?;
+    let meta = private.metadata().map_err(|_| Error::Unsafe)?;
+    // The preparation account owns the root. Only the execution group may traverse it.
+    if !meta.is_dir()
+        || meta.uid() != policy.preparation_uid
+        || meta.mode() & 0o7027 != 0
+        || meta.mode() & 0o010 == 0
+    {
+        return Err(Error::Unsafe);
+    }
+    protect_ancestors(parent, policy)?;
+    let catalog = open(&private, Path::new(path.file_name().ok_or(Error::Unsafe)?))?;
+    protect(&catalog, policy, true, false)?;
+    Ok(catalog)
+}
+
 pub(super) fn protect_ancestors(path: &Path, policy: Protection) -> Result<(), Error> {
     for parent in path.ancestors().skip(1) {
         let file = open(CWD, parent)?;

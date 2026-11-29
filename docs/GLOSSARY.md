@@ -75,8 +75,11 @@ referenced input must be required or have a default.
 **Argument generation**: Producing the ordered argument values after input
 validation. It performs no shell expansion, splitting, or interpolation.
 
-**Working directory**: The absolute directory path configured for command
-execution. Validation does not check whether it exists.
+**Working directory**: The directory in which the task program starts. A task
+declares an absolute path in the prepared runtime or a directory in its Git
+repository. For repository tasks, the administrator selected a read-only
+checkout of the commit observed at dispatch. Offline validation does not
+check that the directory exists.
 
 ## Requests and runs
 

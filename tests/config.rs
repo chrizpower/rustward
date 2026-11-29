@@ -185,3 +185,47 @@ fn validates_task_timeout_and_cleanup_grace_seconds() {
         }
     }
 }
+
+#[test]
+fn repository_requires_a_known_policy_literal_branch_and_safe_relative_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("tasks")).unwrap();
+    std::fs::create_dir(root.join("schedules")).unwrap();
+    let service = root.join("rustward.toml");
+    let config = format!(
+        "{}\n[repository_sources]\nops='{}'\n",
+        common::SERVICE,
+        "a".repeat(64)
+    );
+    std::fs::write(&service, &config).unwrap();
+    let validate = |fields: &str, table: &str| {
+        std::fs::write(root.join("tasks/site.toml"),format!("label='Deploy'\nexecutable='/runtime/play'\ninputs=[]\narguments=[]\n{fields}\n[repository]\n{table}\n")).unwrap();
+        rustward::config::load(&service)
+    };
+    for branch in ["main", "staging/next"] {
+        assert!(validate("", &format!("source='ops'\nbranch='{branch}'")).is_ok());
+    }
+    for branch in [
+        "HEAD",
+        "@",
+        "main:next",
+        "--all",
+        ".hidden",
+        "a..b",
+        "a/b.lock",
+        "a@{1}",
+        "a//b",
+        "a*",
+    ] {
+        assert!(validate("", &format!("source='ops'\nbranch='{branch}'")).is_err());
+    }
+    let table = "source='ops'\nbranch='main'";
+    for dir in ["..", "a/../b", ".git", "a/.Git/hooks", "", "/tmp", "a//b"] {
+        assert!(validate("", &format!("{table}\ndirectory='{dir}'")).is_err());
+    }
+    assert!(validate("working_directory='/other'", table).is_err());
+    assert!(validate("", "source='unknown'\nbranch='main'").is_err());
+    std::fs::write(&service, config.replace(&"a".repeat(64), "bad")).unwrap();
+    assert!(validate("", table).is_err());
+}

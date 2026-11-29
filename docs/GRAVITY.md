@@ -92,18 +92,19 @@ decision on 2026-11-20.
 
 ### P03: Prepare fixed runtimes outside execution
 
-- **Type and status:** Principle; accepted in this interview.
-- **Rule:** An external step prepares fixed code and dependency revisions.
-  Accepted requests retain their selected runtime. Updates must not change code
-  or dependencies for queued or active work. Do not fetch code or install task
-  dependencies as part of task execution.
-- **Reason and cost:** Keep execution inputs stable and remove preparation
-  failures from task startup. Updates need a separate preparation step and
-  retained runtimes need storage management.
-- **Check:** Update the selected runtime while work is queued and active.
-  Confirm both retain their selection and dispatch fails if it cannot verify
-  the selected runtime.
-- **Revisit:** Automatic preparation or mutable code requires a new decision.
+- **Status:** Accepted.
+- **Rule:** Prepare runtimes externally. Admission fixes the runtime for queued
+  and active work. Do not fetch code or install dependencies during execution
+  except for the declared repository fetch below.
+- **Task repositories:** The administrator selected SSH fetch at dispatch.
+  Admission fixes the source and branch. Before launch, record the commit
+  observed by the fetch. Use its read-only checkout through completion,
+  including after a force-push. Fetch failure prevents launch.
+- **Reason and cost:** Keep runtimes stable and pick up branch updates while
+  queued. Dispatch needs remote access. Referenced trees need storage.
+- **Check:** Change the runtime and branch while queued and again while active.
+  Verify the admitted runtime and the commit selected at dispatch.
+- **Revisit:** Other automatic preparation or mutable code requires a decision.
 
 ### P06: Stop on state or log storage failure
 

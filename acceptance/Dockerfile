@@ -95,12 +95,12 @@ FROM pilot-tools
 ENV container=docker
 RUN apt-get update && apt-get install --yes --no-install-recommends \
       systemd systemd-sysv dbus dbus-user-session libpam-systemd \
-      ansible-core openssh-client python3 python3-prometheus-client coreutils libc-bin util-linux mount ca-certificates nginx openssl && \
+      ansible-core openssh-client openssh-server git python3 python3-prometheus-client coreutils libc-bin util-linux mount ca-certificates nginx openssl && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --uid 1000 --create-home --shell /bin/bash rustward && \
     mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/rustward && \
     systemctl --global enable dbus.socket && \
-    systemctl --root=/ mask prometheus.service prometheus-alertmanager.service && \
+    systemctl --root=/ mask ssh.service ssh.socket prometheus.service prometheus-alertmanager.service && \
     mkdir -p /etc/systemd/system/user@1000.service.d && \
     printf '[Service]\nNoNewPrivileges=yes\nCapabilityBoundingSet=\nAmbientCapabilities=\n' > /etc/systemd/system/user@1000.service.d/rustward-acceptance.conf && \
     truncate --size=0 /etc/machine-id

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use toml::Value;
 
 mod files;
+pub(crate) mod repository;
+pub use repository::Repository;
 mod schedule;
 mod service;
 #[cfg(target_os = "linux")]
@@ -27,7 +29,10 @@ struct TaskDefinition {
     id: String,
     label: String,
     executable: String,
-    working_directory: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    working_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repository: Option<Repository>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     credential_file: Option<String>,
     arguments: Vec<ArgumentSource>,
@@ -156,7 +161,15 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
         if task.label.trim().is_empty() || task.label.contains('\0') {
             return Err(fail("label must contain text without NUL"));
         }
-        if !valid_path(&task.executable) || !valid_path(&task.working_directory) {
+        if let Some(repository) = &task.repository
+            && (!repository.valid() || task.working_directory.is_some())
+        {
+            return Err(fail("invalid repository or conflicting working_directory"));
+        }
+        if !valid_path(&task.executable)
+            || (task.repository.is_none()
+                && !task.working_directory.as_deref().is_some_and(valid_path))
+        {
             return Err(fail(
                 "executable and working_directory must be absolute paths without NUL",
             ));
@@ -221,6 +234,19 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
 }
 
 impl Config {
+    pub(crate) fn repository_policy(&self, task_id: &str) -> Option<&str> {
+        let repo = self
+            .tasks
+            .iter()
+            .find(|task| task.id == task_id)?
+            .repository
+            .as_ref()?;
+        self.service
+            .repository_sources
+            .get(&repo.source)
+            .map(String::as_str)
+    }
+
     pub(crate) fn admission_snapshot(&self, task_id: &str) -> (Vec<u8>, Vec<u8>) {
         let task = self.tasks.iter().find(|task| task.id == task_id).unwrap();
         (

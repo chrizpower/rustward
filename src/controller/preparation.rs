@@ -60,12 +60,63 @@ impl Roots {
                 })
             })
     }
+    fn repository_root(&self) -> Result<std::path::PathBuf, runtime::Error> {
+        let path = self.runtimes.path().with_file_name("task-repositories");
+        if [
+            self.runtimes.path(),
+            self.hosts.path(),
+            self.work.path(),
+            self.logs.path(),
+        ]
+        .iter()
+        .any(|root| path.starts_with(root) || root.starts_with(&path))
+        {
+            return Err(runtime::Error::Unsafe);
+        }
+        Ok(path)
+    }
+    fn repository_catalog(&self) -> Result<Catalog, runtime::Error> {
+        use std::os::unix::fs::MetadataExt;
+        let root = self.repository_root()?;
+        let publisher = root
+            .symlink_metadata()
+            .map_err(|_| runtime::Error::Missing)?
+            .uid();
+        if publisher == 0 {
+            return Err(runtime::Error::Unsafe);
+        }
+        let protection = runtime::Protection {
+            preparation_uid: publisher,
+            execution_uid: self.runtimes.execution_uid(),
+        };
+        Catalog::open_checkouts(&root.join("checkouts"), protection)
+    }
     fn verify(
         &self,
         permit: &Permit,
     ) -> Result<(std::path::PathBuf, std::path::PathBuf), runtime::Error> {
         let runtime = self.runtimes.verify(permit.runtime_id())?;
-        runtime.check_command(permit.launch())?;
+        if let Some(repo) = &permit.repository {
+            let checkout = repo.checkout.as_ref().ok_or(runtime::Error::Invalid)?;
+            let catalog = self.repository_catalog()?;
+            let verified = catalog.verify(&checkout.manifest)?;
+            let directory = verified
+                .path()
+                .join("tree")
+                .join(repo.definition.directory.as_deref().unwrap_or(""));
+            if directory != std::path::Path::new(&permit.launch().working_directory)
+                || !directory.is_dir()
+                || std::fs::read_to_string(verified.path().join("selection"))
+                    .ok()
+                    .as_deref()
+                    != Some(&format!("{}\n{}\n", repo.policy, checkout.commit))
+            {
+                return Err(runtime::Error::Changed);
+            }
+            runtime.check_program(permit.launch())?;
+        } else {
+            runtime.check_command(permit.launch())?;
+        }
         let host = runtime.host_id().ok_or(runtime::Error::Invalid)?;
         let host = self.hosts.verify(host)?;
         Ok((runtime.path().to_owned(), host.launcher().to_owned()))
@@ -82,6 +133,33 @@ impl Preparation for Roots {
             failure: None,
         };
         let prepared = (|| {
+            let run_id = result.permit.launch().run_id.clone();
+            if let Some(repo) = &mut result.permit.repository {
+                let root = self.repository_root()?;
+                let checkout = crate::repository::fetch(
+                    &root,
+                    self.repository_catalog()?.preparation_uid(),
+                    &repo.policy,
+                    &repo.definition.branch,
+                    || {
+                        repo.deadline
+                            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                            || registry.stop_requested(run_id.as_str())
+                    },
+                )
+                .map_err(|failure| {
+                    repo.failure = Some(failure.name());
+                    runtime::Error::Invalid
+                })?;
+                let mut dir = root.join("checkouts").join(&checkout.manifest).join("tree");
+                if let Some(folder) = &repo.definition.directory {
+                    dir.push(folder);
+                }
+                repo.checkout = Some(checkout);
+                result
+                    .permit
+                    .set_directory(dir.to_str().ok_or(runtime::Error::Invalid)?.into());
+            }
             let (path, launcher) = self.verify(&result.permit)?;
             let work = self.work.create(&result.permit.launch().run_id)?;
             let profile = Profile::with_launcher(

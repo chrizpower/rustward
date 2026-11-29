@@ -29,7 +29,7 @@ const USAGE: &str = "Usage:
   rustward state reviews <state-directory>
   rustward state decide <state-directory> <run-id> <keep|cancel|interrupt> <note>
   rustward state release <state-directory>
-  rustward state runtime-references <state-database>";
+  rustward state <runtime-references|repository-references> <state-database>";
 
 pub fn command(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     use crate::telemetry::{Event, Telemetry};
@@ -91,11 +91,21 @@ fn execute(args: &[OsString]) -> Result<(), String> {
             let (_lock, mut store) = open_existing(&absolute(dir)?.join(DATABASE))?;
             store.release_restore().map_err(state_error)
         }
-        [action, database] if action == "runtime-references" => {
+        [action, database]
+            if action == "runtime-references" || action == "repository-references" =>
+        {
             let database = absolute(database)?;
             let _lock = lock_database(&database)?;
-            let references = runtime_references(&database).map_err(state_error)?;
-            println!("{}", serde_json::to_string(&references).map_err(message)?);
+            let references = if action == "repository-references" {
+                serde_json::to_string(
+                    &crate::admission::maintenance::repository_references(&database)
+                        .map_err(state_error)?,
+                )
+            } else {
+                serde_json::to_string(&runtime_references(&database).map_err(state_error)?)
+            }
+            .map_err(message)?;
+            println!("{references}");
             Ok(())
         }
         _ => Err(usage()),

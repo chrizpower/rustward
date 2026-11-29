@@ -39,7 +39,7 @@ pub struct Times {
 }
 
 pub(super) struct Active {
-    deadline: Option<Instant>,
+    pub(super) deadline: Option<Instant>,
     pub(super) grace: Duration,
     stopping: Option<Instant>,
     identity: Option<ExecutionIdentity>,

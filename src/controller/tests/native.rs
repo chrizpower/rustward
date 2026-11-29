@@ -88,6 +88,9 @@ impl Native {
         }
     }
     fn permit(&self) -> (Session, dispatch::Permit) {
+        self.task_permit(None)
+    }
+    fn task_permit(&self, repo: Option<&str>) -> (Session, dispatch::Permit) {
         let config_root = self._outer.path().join("config");
         fs::create_dir(&config_root).unwrap();
         fs::create_dir(config_root.join("tasks")).unwrap();
@@ -106,6 +109,10 @@ impl Native {
             ),
         )
         .unwrap();
+        if let Some(source) = repo {
+            fs::write(config_root.join("rustward.toml"),format!("version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n[repository_sources]\nops='{source}'\n")).unwrap();
+            fs::write(config_root.join("tasks/task.toml"),format!("label='Git task'\narguments=[]\ninputs=[]\nexecutable='{}'\n[repository]\nsource='ops'\nbranch='main'\ndirectory='plays'\n",self.path.join("bin/task").display())).unwrap();
+        }
         let config = crate::config::load(config_root.join("rustward.toml")).unwrap();
         let mut store = Store::open(&self.db).unwrap();
         let key = store.issue_key().unwrap();
@@ -261,4 +268,119 @@ fn removal_checks_the_pinned_root_and_retries_absent_output() {
         fixture.roots.remove_expired_files(&id),
         Err(admission::Error::Storage)
     );
+}
+
+#[test]
+fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::net::UnixListener,
+    };
+    for success in [true, false] {
+        let n = Native::new(true);
+        let policy = "a".repeat(64);
+        let commit = "b".repeat(40);
+        let (mut session, permit) = n.task_permit(Some(&policy));
+        let id = permit.launch().run_id.as_str().to_owned();
+        let repo = n._outer.path().join("task-repositories");
+        let catalog = repo.join("checkouts");
+        fs::create_dir_all(&catalog).unwrap();
+        let selection = format!("{policy}\n{commit}\n");
+        let manifest = format!(
+            "version=1\ndirectories=['tree','tree/plays']\n[files.selection]\nsha256='{}'\n",
+            hex::encode(Sha256::digest(&selection))
+        );
+        let digest = runtime::manifest_id(&manifest).unwrap();
+        let tree = catalog.join(&digest);
+        let cwd = tree.join("tree/plays");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(tree.join("selection"), selection).unwrap();
+        fs::write(tree.join("runtime.toml"), manifest).unwrap();
+        for path in [&repo, &catalog, &tree, &tree.join("tree"), &cwd] {
+            mode(path, 0o755);
+        }
+        let policy_uids = runtime::Protection {
+            preparation_uid: n.roots.runtimes.preparation_uid(),
+            execution_uid: n.roots.runtimes.execution_uid(),
+        };
+        assert!(Catalog::open_checkouts(&catalog, policy_uids).is_err());
+        mode(&repo, 0o750);
+        if rustix::process::geteuid().is_root() {
+            let owner = rustix::process::Uid::from_raw(65534);
+            for path in [
+                &repo,
+                &catalog,
+                &tree,
+                &tree.join("tree"),
+                &cwd,
+                &tree.join("selection"),
+                &tree.join("runtime.toml"),
+            ] {
+                rustix::fs::chown(path, Some(owner), None).unwrap();
+            }
+        }
+        let listener = UnixListener::bind(repo.join("prepare.sock")).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(req["policy"], policy);
+                assert_eq!(req["branch"], "main");
+                let reply = if success {
+                    serde_json::json!({"Ok":{"manifest":digest,"commit":commit}})
+                } else {
+                    serde_json::json!({"Err":"fetch"})
+                };
+                writeln!(stream, "{reply}").unwrap();
+            });
+            let prep = n
+                .roots
+                .prepare(permit, 31, &Registry::new(Safety::default()));
+            if success {
+                assert!(prep.failure.is_none());
+                assert_eq!(
+                    std::path::Path::new(&prep.permit.launch().working_directory),
+                    cwd
+                );
+                let mut fake = Fake::default();
+                fake.0.lock().unwrap().uid = Some(prep.profile.as_ref().unwrap().execution_uid());
+                let registry = Registry::new(Safety::default());
+                let mut bound = Bound {
+                    inner: &mut fake,
+                    profile: prep.profile.as_ref().unwrap(),
+                    registry: &registry,
+                };
+                session
+                    .start(
+                        prep.permit,
+                        &mut bound,
+                        prep.writers.as_ref().unwrap().output(),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    session.record(&id).unwrap().unwrap().repository_commit,
+                    Some(commit.clone())
+                );
+                let holds = crate::admission::maintenance::repository_references(&n.db).unwrap();
+                assert_eq!(holds.manifests, vec![digest.clone()]);
+                assert_eq!(holds.policies, vec![policy.clone()]);
+            } else {
+                let Some(Failure::Runtime(error)) = prep.failure else {
+                    panic!()
+                };
+                session.fail_before_start(prep.permit, error).unwrap();
+                assert_eq!(
+                    session
+                        .record(&id)
+                        .unwrap()
+                        .unwrap()
+                        .repository_failure
+                        .as_deref(),
+                    Some("fetch")
+                );
+            }
+        });
+    }
 }

@@ -13,6 +13,9 @@
   let failed = $state(false);
   let needsReview = $state(false);
   let result = $state('');
+  let branch = $state<string>();
+  let commit = $state<string>();
+  let repositoryFailure = $state<string>();
   let phase = $state('Loading run');
   let pollError = false;
   let canCancel = $state(false);
@@ -32,6 +35,9 @@
         }
         const completed = run.state.phase === 'Completed';
         if (run.submitted_inputs !== null) inputs = run.submitted_inputs;
+        branch = run.repository_branch;
+        commit = run.record?.repository_commit;
+        repositoryFailure = run.record?.repository_failure;
         needsReview = run.record?.review_required ?? false;
         failed = run.state.result === 'Failure' || run.state.result === 'Timeout';
         phase = [label(run.state.phase), run.state.result, run.record?.review_required ? 'Review required' : null]
@@ -72,6 +78,8 @@
 <h1>Run details</h1>
 <p class="muted run-id">{id}</p>
 <p class="status" class:attention={needsReview} class:failure={failed} role="status">{phase}</p>
+{#if branch}<p>Branch: <code>{branch}</code>{#if commit} · Commit: <code>{commit}</code>{/if}</p>{/if}
+{#if repositoryFailure}<p>Repository preparation failed: {repositoryFailure}</p>{/if}
 {#if needsReview}<a href={href('reviews')}>Open pending reviews</a>{/if}
 <p class:visually-hidden={!result} role="status">{result}</p>
 <div class="actions">

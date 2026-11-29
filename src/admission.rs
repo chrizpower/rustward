@@ -273,7 +273,7 @@ impl Store {
                     params![random_bytes()?.as_slice(), random_bytes()?.as_slice()],
                 )
                 .map_err(storage)?;
-        } else if !(1..=10).contains(&version) {
+        } else if !(1..=11).contains(&version) {
             return Err(Error::UnsupportedSchema);
         }
         if version == 0 || version == 1 {
@@ -330,6 +330,17 @@ impl Store {
         }
         if version < 10 {
             schema::migrate_admission_time(&transaction)?;
+        }
+        if version < 11 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE runs ADD COLUMN repository_policy TEXT;
+                ALTER TABLE launches ADD COLUMN repository_commit TEXT;
+                ALTER TABLE launches ADD COLUMN repository_manifest TEXT;
+                ALTER TABLE launches ADD COLUMN repository_failure TEXT;
+                PRAGMA user_version=11;",
+                )
+                .map_err(storage)?;
         }
         transaction.commit().map_err(storage)?;
         Ok(Self {
@@ -505,5 +516,13 @@ fn insert_run(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)",
         params![run_id, task_id, snapshot, revision(b"rustward-definition-v1", &snapshot), revision(b"rustward-configuration-v2", &config_snapshot), serde_json::to_string(submitted_values).unwrap(), arguments, runtime_id, utc_ms()?]
     ).map_err(storage)?;
+    if let Some(policy) = config.repository_policy(task_id) {
+        transaction
+            .execute(
+                "UPDATE runs SET repository_policy=?1 WHERE run_id=?2",
+                params![policy, run_id],
+            )
+            .map_err(storage)?;
+    }
     Ok(run_id)
 }

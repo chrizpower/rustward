@@ -59,6 +59,34 @@ pub(crate) fn runtime_references(path: &Path) -> Result<Vec<String>, Error> {
         .map_err(storage)
 }
 
+#[derive(Debug, Serialize)]
+pub(crate) struct RepositoryReferences {
+    pub policies: Vec<String>,
+    pub manifests: Vec<String>,
+}
+
+pub(crate) fn repository_references(path: &Path) -> Result<RepositoryReferences, Error> {
+    let db =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(storage)?;
+    let db = db.unchecked_transaction().map_err(storage)?;
+    let select = |sql| {
+        db.prepare(sql)
+            .map_err(storage)?
+            .query_map([], |row| row.get(0))
+            .map_err(storage)?
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(storage)
+    };
+    let policies=select("SELECT DISTINCT repository_policy FROM runs LEFT JOIN launches USING(run_id)
+        WHERE repository_policy IS NOT NULL AND (phase!='completed' OR review_required=1) ORDER BY repository_policy")?;
+    let manifests=select("SELECT DISTINCT repository_manifest FROM runs JOIN launches USING(run_id)
+        WHERE repository_manifest IS NOT NULL AND (phase!='completed' OR review_required=1) ORDER BY repository_manifest")?;
+    Ok(RepositoryReferences {
+        policies,
+        manifests,
+    })
+}
+
 impl Store {
     pub(crate) fn expire(
         &mut self,

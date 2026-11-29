@@ -63,10 +63,21 @@ pub struct Permit {
     owner: Arc<File>,
     launch: Launch,
     runtime_id: String,
+    pub(crate) repository: Option<Box<RepositoryRun>>,
+}
+pub(crate) struct RepositoryRun {
+    pub definition: crate::config::Repository,
+    pub policy: String,
+    pub checkout: Option<crate::repository::Checkout>,
+    pub deadline: Option<Instant>,
+    pub failure: Option<String>,
 }
 impl Permit {
     pub fn launch(&self) -> &Launch {
         &self.launch
+    }
+    pub(crate) fn set_directory(&mut self, path: String) {
+        self.launch.working_directory = path;
     }
     pub fn runtime_id(&self) -> &str {
         &self.runtime_id
@@ -87,7 +98,8 @@ struct Command {
     id: String,
     credential_file: Option<String>,
     executable: String,
-    working_directory: String,
+    working_directory: Option<String>,
+    repository: Option<crate::config::Repository>,
     #[serde(default)]
     timeout_seconds: Option<u32>,
     #[serde(default = "legacy_grace")]
@@ -269,10 +281,11 @@ impl Session {
             if needed > 0 && remove_logs.is_none() {
                 return Ok(Claim::Blocked(Block::LogCapacity));
             }
-            let row: Option<(String, Vec<u8>, String, String)> = transaction.query_row(
-                "SELECT run_id, task_snapshot, arguments, runtime_id FROM runs WHERE phase='queued' ORDER BY sequence LIMIT 1",
-                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(storage)?;
-            let Some((run_id, snapshot, arguments, runtime_id)) = row else { return Ok(Claim::Blocked(Block::Empty)); };
+            type QueuedRun = (String, Vec<u8>, String, String, Option<String>);
+            let row: Option<QueuedRun> = transaction.query_row(
+                "SELECT run_id, task_snapshot, arguments, runtime_id,repository_policy FROM runs WHERE phase='queued' ORDER BY sequence LIMIT 1",
+                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?))).optional().map_err(storage)?;
+            let Some((run_id, snapshot, arguments, runtime_id,policy)) = row else { return Ok(Claim::Blocked(Block::Empty)); };
             if let Some(remove_logs) = remove_logs
                 && needed > 0
                 && !retention::reclaim(&transaction, needed, remove_logs)?
@@ -284,18 +297,27 @@ impl Session {
             }
             let command: Command = serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
             let now = Instant::now();
-            timing = Some((run_id.clone(), stopping::Active::new(now, command.timeout_seconds, command.cleanup_grace_seconds)?));
+            let active = stopping::Active::new(now, command.timeout_seconds, command.cleanup_grace_seconds)?;
+            let deadline = active.deadline;
+            timing = Some((run_id.clone(), active));
             let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
             let credential_file = command.credential_file.as_deref()
                 .map(|name| crate::supervision::CredentialFile::new(&command.id, name))
                 .transpose().map_err(|_| Error::Storage)?;
             let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: command.executable,
-                working_directory: command.working_directory, arguments, cleanup_grace: Duration::from_secs(command.cleanup_grace_seconds.into()) };
+                working_directory: command.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(command.cleanup_grace_seconds.into()) };
             let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
             transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes) VALUES (?1,'intent',?2)", params![run_id, limits.log_bytes_per_run as i64]).map_err(storage)?;
+            let repository = match (command.repository, policy) {
+                (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
+                    Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None }))
+                }
+                (None, None) => None,
+                _ => return Err(Error::Storage),
+            };
             transaction.commit().map_err(storage)?;
-            Ok(Claim::Ready(Permit { owner, launch, runtime_id }))
+            Ok(Claim::Ready(Permit {owner,launch,runtime_id,repository}))
         });
         if matches!(&claimed, Ok(Claim::Ready(_))) {
             let (id, active) = timing.unwrap();
@@ -350,8 +372,12 @@ impl Session {
                     |r| r.get(0),
                 )
                 .map_err(storage)?;
-            if !ready {
+            if !ready || permit.repository.as_ref().is_some_and(|repo|repo.checkout.is_none()) {
                 return Err(Error::InvalidTransition);
+            }
+            if let Some(checkout) = permit.repository.as_ref().and_then(|repo|repo.checkout.as_ref()) {
+                let changed = connection.execute("UPDATE launches SET repository_commit=?1,repository_manifest=?2 WHERE run_id=?3 AND repository_commit IS NULL",params![checkout.commit,checkout.manifest,run_id]).map_err(storage)?;
+                if changed != 1 {return Err(Error::InvalidTransition);}
             }
             Ok(())
         })?;

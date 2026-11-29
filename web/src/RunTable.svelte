@@ -21,6 +21,7 @@
           <td>
             <a href={href('run', run.run_id)}>{run.task_id}</a>
             {#if run.phase === 'queued'}
+              {#if run.repository_branch}<span class="table-secondary">Branch: <code>{run.repository_branch}</code>{#if run.repository_commit} · Commit: <code>{run.repository_commit}</code>{/if}</span>{/if}
               <span class="table-secondary">Runtime: <code>{run.runtime_id}</code></span>
             {/if}
           </td>
