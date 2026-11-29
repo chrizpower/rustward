@@ -1,5 +1,7 @@
 import ipaddress
 import json
+import os
+import tempfile
 from pathlib import Path
 import shlex
 import sys
@@ -53,8 +55,26 @@ def main():
     if mode == "storage":
         from storage_output import start
         start(work)
-    from ansible.cli.playbook import main as playbook
-    playbook(arguments(runtime, work, values, connection, mode))
+    args = arguments(runtime, work, values, connection, mode)
+    if mode == "success":
+        password_file = os.environ["RUSTWARD_CREDENTIAL_FILE"]
+        with tempfile.TemporaryDirectory(dir=Path(password_file).parent) as private:
+            os.environ["ANSIBLE_LOCAL_TEMP"] = private
+            os.environ["ANSIBLE_REMOTE_TEMP"] = private
+            from ansible.cli.playbook import main as playbook
+            key_path = str(Path(private) / "identity")
+            inventory = work / "vault-inventory.yml"
+            host = json.loads(args[-1])
+            host["ansible_ssh_private_key_file"] = key_path
+            inventory.write_text(json.dumps({"fixture": {"hosts": {"ssh-target": host}}}))
+            args = ["ansible-playbook", "-i", str(inventory), str(runtime / "vaulted.yml")]
+            args += ["--vault-password-file", password_file, "--extra-vars",
+                     "@" + str(CREDENTIALS / "vars.vault"), "--extra-vars",
+                     json.dumps({"fixture_key_path": key_path})]
+            playbook(args)
+    else:
+        from ansible.cli.playbook import main as playbook
+        playbook(args)
 
 
 if __name__ == "__main__":

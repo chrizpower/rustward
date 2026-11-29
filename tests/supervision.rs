@@ -74,6 +74,7 @@ fn identity() -> ExecutionIdentity {
 fn snapshot() -> Snapshot {
     Snapshot {
         description: format!("Rustward run {}", id().as_str()),
+        runtime_directories: vec![],
         transient: true,
         service_type: "exec".into(),
         invocation: vec![1; 16],
@@ -107,6 +108,7 @@ fn adapter(snapshot: Snapshot, group: GroupState) -> Systemd<FakeManager, Groups
 }
 fn launch() -> Launch {
     Launch {
+        credential_file: None,
         run_id: id(),
         executable: "/synthetic/program".into(),
         arguments: vec!["two words".into(), "$HOME %i; *".into(), "".into()],
@@ -188,6 +190,26 @@ fn start_reports_job_acceptance_and_never_retries_a_lost_reply() {
             ),
             Ok(expected)
         );
+    }
+}
+
+#[test]
+fn credential_directory_must_belong_to_the_run_and_be_gone_before_cleanup() {
+    let mut ended = snapshot();
+    ended.active_state = "inactive".into();
+    ended.main_pid = 0;
+    for (directory, expected) in [
+        (
+            format!("rustward-credentials-{}", id().as_str()),
+            Cleanup::Confirmed,
+        ),
+        (String::from("unexpected-directory"), Cleanup::Pending),
+    ] {
+        ended.runtime_directories = vec![directory];
+        let observed = adapter(ended.clone(), GroupState::Absent)
+            .observe(&id(), None)
+            .unwrap();
+        assert!(matches!(observed, Observation::Known { cleanup, .. } if cleanup == expected));
     }
 }
 

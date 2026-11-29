@@ -164,6 +164,18 @@ runtime path, writable run directory, locale, and time zone. It passes the
 admitted argument vector directly to the task. See the
 [launch profile](../src/supervision/profile.rs) and [launcher](../src/launcher.rs).
 
+A task may declare one named credential file. The admitted definition fixes
+the reference. At startup the launcher runs a pinned `systemd-creds` client
+inside the transient unit. The system credential service decrypts the file
+from the administrator-controlled directory for that task. Decrypted bytes
+go directly to a private file in the unit's volatile runtime directory.
+The launcher supplies its path to the workload. Systemd removes the directory
+on stop and Rustward checks its absence before confirming cleanup. A restored queue resolves its references after restore review.
+Runs share one UID. A task can read a credential accessible to that UID or
+disclose a value it receives. Host encryption and TPM binding protect the
+stored credential. A privileged process on the running host can capture the
+decrypted value. See [task configuration](../README.md#configure-tasks-and-schedules).
+
 ## Administrator review and acknowledgement
 
 Local cleanup and the run result describe local execution. An uncertain

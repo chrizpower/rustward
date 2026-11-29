@@ -30,6 +30,7 @@ fn prepared_runtime_host_permissions() {
     getrandom::fill(&mut bytes).unwrap();
     let run_id = RunId::new(&hex::encode(bytes)).unwrap();
     let launch = Launch {
+        credential_file: None,
         run_id: run_id.clone(),
         executable: required("RUSTWARD_RUNTIME_PROGRAM"),
         working_directory: required("RUSTWARD_RUNTIME_CWD"),

@@ -1,3 +1,5 @@
+mod credential;
+pub use credential::CredentialFile;
 mod profile;
 pub use profile::Profile;
 use std::{os::fd::BorrowedFd, time::Duration};
@@ -27,6 +29,7 @@ impl RunId {
 #[derive(Clone)]
 pub struct Launch {
     pub run_id: RunId,
+    pub credential_file: Option<CredentialFile>,
     pub executable: String,
     pub arguments: Vec<String>,
     pub working_directory: String,
@@ -100,6 +103,7 @@ pub enum StopOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    Credential,
     InvalidRequest,
     Unavailable,
     IncompatibleManager,

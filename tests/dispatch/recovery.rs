@@ -466,3 +466,34 @@ fn busy_reply_write_closes_dispatch_until_explicit_recovery() {
         Some(RunResult::Interruption)
     );
 }
+
+#[test]
+fn claim_uses_only_the_admitted_credential_name() {
+    let task = include_str!("../../examples/tasks/synthetic-report.toml");
+    for name in ["../sample", "/etc/sample", "a/b", "", &"a".repeat(65)] {
+        assert!(common::validate(&format!("credential_file='{name}'\n{task}")).is_err());
+    }
+    let config = common::validate(&format!("credential_file='sample'\n{task}")).unwrap();
+    let mut fixture = Fixture::new();
+    let key = fixture.store.issue_key().unwrap();
+    let mut inputs = BTreeMap::from([("name".into(), "sample".into())]);
+    inputs.insert("credential_file".into(), "other".into());
+    assert_eq!(
+        fixture
+            .store
+            .admit(&key, &config, "synthetic-report", &inputs, "runtime-1"),
+        Err(Error::InvalidInputs)
+    );
+    inputs.remove("credential_file");
+    fixture
+        .store
+        .admit(&key, &config, "synthetic-report", &inputs, "runtime-1")
+        .unwrap();
+    let permit = claim(&mut fixture.session(Limits::default()));
+    let credential = permit.launch().credential_file.as_ref().unwrap();
+    assert_eq!(credential.name(), "sample");
+    assert_eq!(
+        credential.source(),
+        "/etc/rustward/credentials/synthetic-report/sample.cred"
+    );
+}

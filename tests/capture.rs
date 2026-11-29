@@ -195,6 +195,7 @@ fn output_descriptors_work_with_a_replaceable_supervisor() {
     let root = tempfile::tempdir().unwrap();
     let (capture, output) = Capture::create(root.path(), &id(), Options::default()).unwrap();
     let launch = Launch {
+        credential_file: None,
         run_id: id(),
         executable: "/synthetic/program".into(),
         arguments: vec![],

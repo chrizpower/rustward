@@ -6,10 +6,11 @@ import pwd
 import sys
 import time
 
+from credential_case import reject_remote_credentials
 from fixtures.ssh_policy import CREDENTIALS, ALIAS, USER, options
 from inside import checked, invoke, user_command, wait_manager, stop_fixture_units
 from prepare import prepare
-from ssh_credentials import client_key, export_status
+from ssh_credentials import client_key, export_status, provision_vault
 
 ROOT = Path("/opt/rustward-ssh-acceptance")
 TOOLS = Path("/opt/rustward-acceptance-tools")
@@ -75,7 +76,14 @@ def run(revision):
         runtime = ROOT / "runtimes" / fixture["runtime_id"]
         probe(account, runtime, evidence)
         check_commands(account, runtime, evidence)
-        checked(user_command(account, [TOOLS / "acceptance", "run-ssh", ROOT]), timeout=240)
+        provision_vault(account)
+        probe_key = CREDENTIALS / "client_key"
+        os.chown(probe_key, 0, 0)
+        try:
+            checked(user_command(account, [TOOLS / "acceptance", "run-ssh", ROOT]), timeout=240)
+            reject_remote_credentials(ROOT, TOOLS, account, fixture, user_command)
+        finally:
+            os.chown(probe_key, account.pw_uid, account.pw_gid)
         status["status"] = "passed"
     finally:
         (evidence / "ssh-host-runner.json").write_text(json.dumps(status) + "\n")

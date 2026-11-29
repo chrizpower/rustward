@@ -68,6 +68,7 @@ fn confirms_child_cleanup_and_concurrent_unit_isolation() {
             .0
             .push(format!("rustward-run-{}.service", run_id.as_str()));
         let launch = Launch {
+            credential_file: None,
             run_id: run_id.clone(),
             executable: "/bin/sh".into(),
             arguments: vec!["-c".into(), script.into()],
@@ -182,6 +183,7 @@ fn captures_both_streams_through_the_user_manager() {
     let (capture, writers) =
         Capture::create(root.path(), &run_id, Options { retained_bytes: 5 }).unwrap();
     let launch = Launch {
+        credential_file: None,
         run_id: run_id.clone(),
         executable: "/bin/sh".into(),
         arguments: vec![

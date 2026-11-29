@@ -38,6 +38,34 @@ validates all supplied inputs, including unused inputs. A literal or input
 produces one argument with no shell expansion. Use the task program's option
 separator where necessary.
 
+A task can request one encrypted credential file. Set the following top-level
+field in its task definition:
+
+```toml
+credential_file = "bender-vault-password"
+```
+
+Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, starting
+with a letter. To grant access, provision the encrypted file at
+`/etc/rustward/credentials/<task-id>/<name>.cred`. Use root-owned regular
+files and directories without symlinks or group or other write access. Give
+the service UID read access to the file and search access to its directories.
+For powerbauer, provision with `systemd-creds encrypt --with-key=host+tpm2`,
+`--uid=<service-account>`, and `--name=<name>`. Keep the plaintext and the
+recovery source outside Rustward state and backups. Replace the encrypted
+file atomically to rotate it. Remove the file to revoke future delivery.
+
+Rustward retains the name at admission. For credential tasks, include
+`bin/systemd-creds` in the prepared runtime, pin its host dependencies, and
+enable the host's `systemd-creds.socket`. The execution UID must be authorized
+to decrypt its own user-scoped credentials without an interactive prompt.
+Use a credential-aware pinned `rustward-exec`. At unit startup it calls
+`systemd-creds --user decrypt` and writes directly to a mode 0400 file under
+the private systemd runtime directory for the run. The launcher gives the
+workload the path in `RUSTWARD_CREDENTIAL_FILE`. For Ansible, pass that path
+to `ansible-playbook --vault-password-file`. On setup failure, check the
+run's standard error. Systemd removes the directory when the unit stops.
+
 A [schedule](examples/schedules/report-daily.toml) names the exact task ID,
 its UTC cron expression, and optional fixed inputs. Use five numeric fields
 (minute, hour, day of month, month, day of week). Sunday is 0. Each field

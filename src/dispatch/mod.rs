@@ -83,6 +83,9 @@ pub struct Session {
 
 #[derive(Deserialize)]
 struct Command {
+    #[serde(default)]
+    id: String,
+    credential_file: Option<String>,
     executable: String,
     working_directory: String,
     #[serde(default)]
@@ -283,7 +286,10 @@ impl Session {
             let now = Instant::now();
             timing = Some((run_id.clone(), stopping::Active::new(now, command.timeout_seconds, command.cleanup_grace_seconds)?));
             let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
-            let launch = Launch { run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: command.executable,
+            let credential_file = command.credential_file.as_deref()
+                .map(|name| crate::supervision::CredentialFile::new(&command.id, name))
+                .transpose().map_err(|_| Error::Storage)?;
+            let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: command.executable,
                 working_directory: command.working_directory, arguments, cleanup_grace: Duration::from_secs(command.cleanup_grace_seconds.into()) };
             let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }

@@ -28,6 +28,8 @@ struct TaskDefinition {
     label: String,
     executable: String,
     working_directory: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_file: Option<String>,
     arguments: Vec<ArgumentSource>,
     inputs: Vec<InputDeclaration>,
     #[serde(default = "default_timeout")]
@@ -129,7 +131,11 @@ fn valid_id(id: &str) -> bool {
         && id.as_bytes()[0].is_ascii_lowercase()
 }
 
-fn valid_definition_id(id: &str) -> bool {
+pub(crate) fn valid_credential_name(name: &str) -> bool {
+    name.len() <= 64 && valid_id(name)
+}
+
+pub(crate) fn valid_definition_id(id: &str) -> bool {
     id.split('/').all(valid_id)
 }
 
@@ -153,6 +159,15 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
         if !valid_path(&task.executable) || !valid_path(&task.working_directory) {
             return Err(fail(
                 "executable and working_directory must be absolute paths without NUL",
+            ));
+        }
+        if task
+            .credential_file
+            .as_deref()
+            .is_some_and(|name| !valid_credential_name(name))
+        {
+            return Err(fail(
+                "credential_file must be a lowercase name of at most 64 bytes",
             ));
         }
         if task.timeout_seconds == 0 || task.cleanup_grace_seconds == 0 {

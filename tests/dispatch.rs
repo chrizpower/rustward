@@ -513,6 +513,7 @@ fn legacy_supervisor_cannot_silently_accept_controlled_execution() {
     )
     .unwrap();
     let launch = Launch {
+        credential_file: None,
         run_id: RunId::new(&"a".repeat(64)).unwrap(),
         executable: "/runtime/task".into(),
         working_directory: "/runtime".into(),

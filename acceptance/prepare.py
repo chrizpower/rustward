@@ -55,10 +55,11 @@ def configuration(root, runtime, remote=False, directory="configuration"):
         arguments += [{"input": name} for name in ("text", "count", "enabled")]
         arguments = ",".join("{" + ",".join(f"{key}={json.dumps(value)}"
                             for key, value in argument.items()) + "}" for argument in arguments)
+        credential = "credential_file='fixture-vault'\n" if name == "remote-playbook" else ""
         write(definitions / "tasks" / f"{name}.toml",
               f"label={json.dumps(name)}\nexecutable={json.dumps(str(runtime / 'bin/python3'))}\n"
               f"working_directory={json.dumps(str(runtime))}\narguments=[{arguments}]\n"
-              f"timeout_seconds={60 if mode == 'timeout' else 180}\ncleanup_grace_seconds=2\n"
+              f"{credential}timeout_seconds={60 if mode == 'timeout' else 180}\ncleanup_grace_seconds=2\n"
               "inputs=[{id='text',type='string',required=true},"
               "{id='count',type='integer',required=true},"
               "{id='enabled',type='boolean',required=true}]\n")
@@ -115,7 +116,7 @@ def prepare(root, tools, user, revision, remote=False):
     if not packages.exists():
         packages.mkdir(mode=0o755)
     copy_tree(Path("/usr/lib/python3/dist-packages"), packages / "dist-packages")
-    programs = ["mkdir", "chmod", "rm", "sleep", "cat"]
+    programs = ["mkdir", "chmod", "rm", "sleep", "cat", "systemd-creds"]
     if remote:
         programs += ["ssh", "sftp"]
     for name in programs:

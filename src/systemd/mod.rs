@@ -23,6 +23,7 @@ pub struct Snapshot {
     pub service_type: String,
     pub invocation: Vec<u8>,
     pub control_group: String,
+    pub runtime_directories: Vec<String>,
     pub active_state: String,
     pub sub_state: String,
     pub job: u32,
@@ -130,6 +131,27 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
 fn unit_name(run_id: &RunId) -> String {
     format!("rustward-run-{}.service", run_id.as_str())
 }
+fn credential_directory(run_id: &RunId) -> String {
+    format!("rustward-credentials-{}", run_id.as_str())
+}
+
+fn user_directory(uid: u32, directory: &str) -> String {
+    format!("/run/user/{uid}/{directory}")
+}
+
+fn credential_cleanup(run_id: &RunId, snapshot: &Snapshot) -> bool {
+    if snapshot.runtime_directories.is_empty() {
+        return true;
+    }
+    let directory = credential_directory(run_id);
+    snapshot.runtime_directories == [directory.as_str()]
+        && std::fs::symlink_metadata(user_directory(
+            rustix::process::geteuid().as_raw(),
+            &directory,
+        ))
+        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn description(run_id: &RunId) -> String {
     format!("Rustward run {}", run_id.as_str())
 }
@@ -168,15 +190,28 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         {
             return Err(Error::InvalidRequest);
         }
-        let mut argv = if let Some(profile) = profile {
-            vec![
-                profile.launcher(),
-                profile.runtime_directory(),
-                profile.work_directory(),
-            ]
-        } else {
-            vec![]
-        };
+        let directory = credential_directory(&launch.run_id);
+        let absolute_directory;
+        let mut argv = Vec::new();
+        if let Some(profile) = profile {
+            argv.push(profile.launcher());
+            if let Some(credential) = &launch.credential_file {
+                if let Err(message) = credential.check_source() {
+                    let _ = rustix::io::write(output.stderr, message);
+                    return Ok(StartOutcome::Rejected);
+                }
+                absolute_directory = user_directory(profile.execution_uid(), &directory);
+                argv.extend([
+                    "--credential-file",
+                    credential.name(),
+                    credential.source(),
+                    &absolute_directory,
+                ]);
+            }
+            argv.extend([profile.runtime_directory(), profile.work_directory()]);
+        } else if launch.credential_file.is_some() {
+            return Err(Error::InvalidRequest);
+        }
         argv.push(launch.executable.as_str());
         argv.extend(launch.arguments.iter().map(String::as_str));
         let label = description(&launch.run_id);
@@ -214,6 +249,10 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
                 Value::from(Fd::from(output.stderr)),
             ),
         ];
+        if launch.credential_file.is_some() {
+            properties.push(("RuntimeDirectory", Value::new(vec![directory])));
+            properties.push(("RuntimeDirectoryMode", Value::from(0o700_u32)));
+        }
         if let Some(memory) = self.run_resources.memory_max_bytes {
             properties.push(("MemoryMax", Value::from(memory.get())));
         }
@@ -380,6 +419,7 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
                 && before.job == 0
                 && before.main_pid == 0
                 && matches!(group, GroupState::Empty | GroupState::Absent)
+                && credential_cleanup(run_id, &before)
             {
                 Cleanup::Confirmed
             } else {

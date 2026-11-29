@@ -11,6 +11,7 @@ import sys
 import time
 
 from prepare import prepare
+import credential_case
 import service_case
 import web_case
 import pilot_alerts
@@ -147,6 +148,8 @@ def run(root, tools, user, revision):
         result = json.loads((evidence / "result.json").read_text())
         if result.get("status") != "passed" or result.get("cases") != ["A01", "A02"]:
             raise RuntimeError("controller acceptance did not produce its pass evidence")
+        status["phase"] = "credential-acceptance"
+        credential_case.run(root, tools, account, fixture, user_command)
         status["phase"] = "daemon-acceptance"
         service_case.run(root, tools, account, fixture, user_command)
         status["phase"] = "scheduler-acceptance"

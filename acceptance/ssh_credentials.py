@@ -34,6 +34,37 @@ def client_key(uid=1000, gid=1000):
     return {"public_key": public}
 
 
+def encrypt(account, source, name, password):
+    # The disposable runner has no TPM. Production provisioning uses host+tpm2.
+    pending = source.with_suffix(".pending")
+    subprocess.run(["/usr/bin/systemd-creds", "encrypt", "--with-key=host",
+                    f"--uid={account.pw_uid}", f"--name={name}", "-", str(pending)],
+                   input=password, check=True, timeout=20)
+    pending.chmod(0o644)
+    pending.replace(source)
+
+
+def provision_vault(account):
+    from ansible.parsing.vault import VaultLib, VaultSecret
+    from secrets import token_hex
+
+    password = token_hex(32).encode()
+    name = "fixture-vault"
+    directory = Path("/etc/rustward/credentials/remote-playbook")
+    directory.mkdir(mode=0o755, parents=True)
+    source = directory / f"{name}.cred"
+    encrypt(account, source, name, password)
+    secret = VaultSecret(password)
+    vault = VaultLib([("default", secret)])
+    key = (CREDENTIALS / "client_key").read_text()
+    data = json.dumps({"fixture_ssh_key": key}).encode()
+    (CREDENTIALS / "vars.vault").write_bytes(vault.encrypt(data, secret))
+    marker = CREDENTIALS / "vault-marker"
+    with marker.open("xb") as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(password)
+
+
 def scan(roots, marker):
     if len(marker) < 64:
         raise ValueError("invalid credential marker")
@@ -75,5 +106,12 @@ def scan(roots, marker):
 def export_status(roots):
     marker = (CREDENTIALS / "marker").read_bytes()
     report = scan(roots, marker)
+    password = CREDENTIALS / "vault-marker"
+    if password.exists():
+        second = scan(roots, password.read_bytes())
+        report["findings"].extend(second["findings"])
+        if second["status"] == "failed":
+            report["status"] = "failed"
+        report["scope"] = "literal private-key and Vault password markers in all fixture files"
     (CREDENTIALS / "export-status.json").write_text(json.dumps(report, sort_keys=True) + "\n")
     return report

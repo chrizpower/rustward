@@ -84,6 +84,7 @@ fn controlled_start_pins_uid_drops_privileges_and_preserves_command_arguments() 
     )
     .unwrap();
     let launch = Launch {
+        credential_file: None,
         run_id: RunId::new(&"1".repeat(64)).unwrap(),
         executable: "/runtime=a/bin/task=b".into(),
         working_directory: "/runtime=a".into(),
@@ -96,6 +97,45 @@ fn controlled_start_pins_uid_drops_privileges_and_preserves_command_arguments() 
         cleanup_grace: Duration::from_secs(30),
     };
     let file = File::open("/dev/null").unwrap();
+    let mut required = launch.clone();
+    required.credential_file =
+        Some(CredentialFile::new("test-missing-credential", "sample").unwrap());
+    let mut adapter = Systemd::new(
+        ManagerFake {
+            uid: 1000,
+            names: vec![],
+            resources: false,
+            calls: 0,
+        },
+        Groups,
+    )
+    .unwrap();
+    let error = tempfile::tempfile().unwrap();
+    assert_eq!(
+        adapter.start(
+            &required,
+            Output {
+                stdout: file.as_fd(),
+                stderr: error.as_fd()
+            }
+        ),
+        Err(Error::InvalidRequest)
+    );
+    assert_eq!(
+        adapter.start_controlled(
+            &required,
+            &profile,
+            Output {
+                stdout: file.as_fd(),
+                stderr: error.as_fd()
+            }
+        ),
+        Ok(StartOutcome::Rejected)
+    );
+    use std::os::unix::fs::FileExt;
+    let mut diagnostic = [0; 128];
+    let bytes = error.read_at(&mut diagnostic, 0).unwrap();
+    assert_eq!(&diagnostic[..bytes], b"Required credential is missing.\n");
     for (uid, names, resources, expected) in [
         (
             1000,

@@ -147,6 +147,7 @@ impl Manager for UserBus {
             service_type: get(&mut service, "Type")?,
             invocation: get(&mut unit, "InvocationID")?,
             control_group: get(&mut service, "ControlGroup")?,
+            runtime_directories: get(&mut service, "RuntimeDirectory")?,
             active_state: get(&mut unit, "ActiveState")?,
             sub_state: get(&mut unit, "SubState")?,
             job,

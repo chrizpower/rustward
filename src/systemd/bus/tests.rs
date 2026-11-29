@@ -129,6 +129,10 @@ impl FakeService {
         "exec"
     }
     #[zbus(property)]
+    fn runtime_directory(&self) -> Vec<String> {
+        vec![]
+    }
+    #[zbus(property)]
     fn control_group(&self) -> &str {
         "/synthetic"
     }

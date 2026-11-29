@@ -49,3 +49,72 @@ fn launcher_replaces_its_process_with_exact_arguments_and_clean_environment() {
     assert!(!output.status.success());
     assert_eq!(output.stderr, b"Rustward could not start the command.\n");
 }
+
+#[test]
+fn passes_only_the_declared_credential_path() {
+    let root = tempfile::tempdir().unwrap();
+    let value = "synthetic-credential";
+    let file = root.path().join("source");
+    fs::write(&file, value).unwrap();
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let helper = bin.join("systemd-creds");
+    fs::write(
+        &helper,
+        "#!/bin/sh\n[ \"$1\" = --user ] && [ \"$4\" = --name=sample ] && /bin/cat \"$5\"",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |name: &str, directory: Option<&std::path::Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rustward-exec"));
+        command
+            .current_dir(root.path())
+            .env_clear()
+            .env("RUSTWARD_CREDENTIAL_FILE", "/wrong");
+        if let Some(path) = directory {
+            command.env("RUNTIME_DIRECTORY", path);
+        }
+        command
+            .args([
+                "--credential-file",
+                name,
+                file.to_str().unwrap(),
+                root.path().to_str().unwrap(),
+                root.path().to_str().unwrap(),
+                "/work",
+                "/usr/bin/env",
+            ])
+            .output()
+            .unwrap()
+    };
+    let result = run("sample", Some(root.path()));
+    assert!(result.status.success());
+    let env = String::from_utf8(result.stdout).unwrap();
+    assert!(env.lines().any(|s| s
+        == format!(
+            "RUSTWARD_CREDENTIAL_FILE={}",
+            root.path().join("sample").display()
+        )));
+    assert!(!env.contains("RUNTIME_DIRECTORY") && !env.contains(value));
+    assert_eq!(
+        fs::read_to_string(root.path().join("sample")).unwrap(),
+        value
+    );
+    assert_eq!(
+        fs::metadata(root.path().join("sample"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o400
+    );
+    for (name, directory) in [
+        ("sample", None),
+        ("sample", Some(std::path::Path::new("relative"))),
+        ("absent", Some(root.path())),
+        ("../sample", Some(root.path())),
+    ] {
+        assert!(!run(name, directory).status.success());
+    }
+}

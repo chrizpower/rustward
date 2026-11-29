@@ -187,6 +187,15 @@ impl VerifiedRuntime {
         {
             return Err(Error::Command);
         }
+        if launch.credential_file.is_some()
+            && !self
+                .manifest
+                .files
+                .get("bin/systemd-creds")
+                .is_some_and(|file| file.executable)
+        {
+            return Err(Error::Command);
+        }
         let file = files::open(&self.root, Path::new(program)).map_err(|_| Error::Command)?;
         if !file.metadata().map_err(|_| Error::Command)?.is_file() {
             return Err(Error::Command);

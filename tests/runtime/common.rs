@@ -87,6 +87,7 @@ impl RuntimeFixture {
     }
     pub fn launch(&self) -> Launch {
         Launch {
+            credential_file: None,
             run_id: RunId::new(&"1".repeat(64)).unwrap(),
             executable: self.path().join("bin/task").to_str().unwrap().into(),
             working_directory: self.path().to_str().unwrap().into(),

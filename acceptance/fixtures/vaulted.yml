@@ -1,0 +1,16 @@
+---
+- name: Prepare the synthetic SSH identity before the first connection
+  hosts: fixture
+  gather_facts: false
+  tasks:
+    - name: Write the run's decrypted key into the private temporary directory
+      ansible.builtin.copy:
+        content: "{{ fixture_ssh_key }}"
+        dest: "{{ fixture_key_path }}"
+        mode: '0600'
+      delegate_to: localhost
+      vars:
+        ansible_connection: local
+      no_log: true
+
+- import_playbook: playbook.yml

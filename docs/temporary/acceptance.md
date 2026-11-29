@@ -161,7 +161,11 @@ Root setup generates a new Ed25519 client key inside the controller container
 before the local suite starts, so its export marker is available if A01 fails.
 The key stays at `/run/rustward-credentials/client_key`, outside exported
 fixture roots. Only the execution UID can read it (mode 0400). The enclosing
-folder is root-owned. The wrapper uses this fixed file path. Credential bytes
+folder is root-owned. A03 seals a copy of the private key in an Ansible Vault and provisions a
+user-scoped encrypted password for the task. Its playbook writes the decrypted
+key to a private temporary directory for the first SSH connection. The other
+SSH fixtures and the independent host-key probe use the fixed key file.
+Credential bytes
 are not task inputs, command arguments, custom environment, or runtime files.
 This is a test fixture, not a production secret interface.
 
