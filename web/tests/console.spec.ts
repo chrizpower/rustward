@@ -86,9 +86,10 @@ test('the console reconnects to the same output and cancels the run', async ({ p
 
 test('run history and the queue update in place', async ({ context, page, consoleUrl }) => {
   const operator = await context.newPage();
-  await task(operator, consoleUrl, 'Long task');
+  await operator.goto(consoleUrl + '/#runs/queued');
   await operator.getByRole('button', { name: 'Pause dispatch' }).click();
   await expect(operator.getByRole('button', { name: 'Resume dispatch' })).toBeVisible();
+  await task(operator, consoleUrl, 'Long task');
   await page.goto(consoleUrl + '/#runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
   const queue = page.getByRole('link', { name: 'Queued runs' });
@@ -100,7 +101,7 @@ test('run history and the queue update in place', async ({ context, page, consol
   await expect(queue).toBeFocused();
   await queue.press('Enter');
   await expect(row).toContainText('Queued');
-  await operator.getByRole('button', { name: 'Resume dispatch' }).click();
+  await page.getByRole('button', { name: 'Resume dispatch' }).click();
   await expect(page.getByText('No queued runs.')).toBeVisible();
   await page.getByRole('link', { name: 'All runs' }).click();
   await expect(row).toContainText('Running');
@@ -175,7 +176,7 @@ test('output is text and acknowledging a review releases the successor', async (
   await task(page, consoleUrl, 'Example task');
   await page.getByRole('button', {name: 'Run task'}).click();
   await expect(page.getByText('Queued', {exact: true})).toBeVisible();
-  await expect(page.locator('#service')).toContainText('Review required');
+  await expect(page.locator('#service')).toContainText(/Dispatch blocked.*Review required/);
   const successor = page.url();
   await page.getByRole('link', {name: 'Review', exact: true}).click();
   await page.getByLabel('Checks, remaining uncertainty, and reason to resume').fill('Synthetic cleanup checked. Resume the preview.');
@@ -194,13 +195,13 @@ test('schedule details refresh and schedule and dispatch pauses are independent'
   await expect(page.getByText(/First installation/)).toBeVisible();
   await page.getByRole('button', {name: 'Pause schedule', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Resume schedule', exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Pause dispatch'})).toBeVisible();
+  await expect(page.getByText('Dispatch enabled', {exact: true})).toBeVisible();
 
   const operator = await context.newPage();
   await operator.goto(consoleUrl + '/#schedules');
   await operator.getByRole('button', {name: 'Pause all schedules'}).click();
   await expect(page.getByText('All schedules paused', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Pause dispatch'})).toBeVisible();
+  await expect(page.getByText('Dispatch enabled', {exact: true})).toBeVisible();
 });
 
 test('the form preserves signed 64-bit integer input', async ({ page, consoleUrl }) => {
@@ -225,9 +226,13 @@ test('completed output shows when capture was truncated', async ({ page, console
 });
 
 test('keyboard submission respects dispatch pause and the queued runs filter', async ({ page, consoleUrl }) => {
-  await task(page, consoleUrl, 'Example task');
-  await page.getByRole('button', { name: 'Pause dispatch' }).press('Enter');
+  await page.goto(consoleUrl + '/#runs/queued');
+  const pause = page.getByRole('button', { name: 'Pause dispatch' });
+  await expect(pause).toBeEnabled();
+  await pause.press('Enter');
   await expect(page.getByRole('button', { name: 'Resume dispatch' })).toBeVisible();
+  await task(page, consoleUrl, 'Example task');
+  await expect(page.getByText('Dispatch paused', { exact: true })).toBeVisible();
   await page.getByLabel('name', { exact: true }).press('Enter');
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
   const run = page.url();
@@ -240,9 +245,9 @@ test('keyboard submission respects dispatch pause and the queued runs filter', a
   await expect(page.getByRole('link', { name: 'ordinary', exact: true })).toHaveCount(1);
   await expect(page.getByText('Runtime: synthetic', { exact: true })).toBeVisible();
 
-  for (const theme of ['light', 'dark']) {
-    await page.getByLabel('Theme').selectOption(theme);
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  for (const theme of ['Light', 'Dark']) {
+    await page.getByRole('radio', { name: theme }).check();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
     await expect(page.getByText('Queued runs will wait.', { exact: false })).toBeVisible();
     const table = page.getByRole('table', { name: 'Queued runs' });
     await expect(table.getByText('Queued', { exact: true })).toBeVisible();
@@ -255,7 +260,7 @@ test('keyboard submission respects dispatch pause and the queued runs filter', a
     await page.goBack();
   }
   await page.reload();
-  await expect(page.getByLabel('Theme')).toHaveValue('dark');
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
 
   await page.getByRole('button', { name: 'Resume dispatch' }).press('Enter');
   await page.goto(run);
@@ -296,15 +301,18 @@ test('the footer shows the version reported by the service', async ({ page, cons
   const footer = page.getByRole('contentinfo');
   await expect(footer).toHaveText(`Version ${version}`);
   await expect(page.getByRole('banner')).not.toContainText(`Version ${version}`);
-  for (const theme of ['light', 'dark']) {
-    await page.getByLabel('Theme').selectOption(theme);
+  for (const theme of ['Light', 'Dark']) {
+    await page.getByRole('radio', { name: theme }).check();
     await expect(footer).toBeVisible();
   }
 });
 
-test('the theme selector aligns with the right edge of the header content', async ({ page, consoleUrl }) => {
+test('the theme switch aligns with the header and supports arrow keys', async ({ page, consoleUrl }) => {
   await page.goto(consoleUrl);
-  const theme = page.getByLabel('Theme');
+  const theme = page.getByRole('group', { name: 'Theme' });
+  await theme.getByRole('radio', { name: 'System' }).press('ArrowRight');
+  await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const rightGap = await theme.evaluate(select => {
@@ -361,6 +369,10 @@ for (const theme of ['light', 'dark'] as const) {
     await checkView('example');
     await expect(page.getByRole('button', { name: 'Pause schedule', exact: true }))
       .toHaveAccessibleDescription(/Queued runs can still start/);
+    await expect(page.getByRole('button', { name: 'Pause dispatch' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
+    await page.getByRole('link', { name: 'Queued runs' }).press('Enter');
+    await checkView('Queue');
     await expect(page.getByRole('button', { name: 'Pause dispatch', exact: true }))
       .toHaveAccessibleDescription(/Active runs continue/);
   });

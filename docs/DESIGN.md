@@ -17,6 +17,10 @@ requirements. Examples illustrate possible wording or layouts.
   explain its effect beside the control. For example, label the controls
   “Pause schedule” and “Pause dispatch.” Beside “Pause schedule,” the text
   “Queued runs can still start” explains the scope of the pause.
+- **Keep dispatch state visible.** Show dispatch status in the header on every
+  page. Put Pause dispatch and Resume dispatch in the Queue toolbar. Use a
+  neutral label for enabled dispatch and amber for paused or blocked dispatch.
+  Show the reason when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run ID,
   state, and time. Label the time zone and identify runs that need review.
   Put inputs and output in run detail.
@@ -36,6 +40,9 @@ data easy to scan.
 - Support light and dark modes on every console screen. Use warm off-white
   surfaces with near-black text in light mode and dark surfaces with light
   text in dark mode. Keep the meaning of each state color consistent.
+- Keep the theme switch at the right edge of the header. Use a sun, monitor,
+  and moon for Light, System, and Dark. Highlight the selected icon and give
+  each option an accessible name.
 - Use square corners in both modes. Put a
   strong outer border around a table and thin dividers between rows. Align
   values within each column and use a consistent spacing scale.

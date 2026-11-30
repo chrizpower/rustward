@@ -1,66 +1,42 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { control, type ServiceStatus } from './api';
-  import ActionButton from './ActionButton.svelte';
-  import type { Actions } from './view';
+  import { poll } from './poll';
 
-  let { actions, paused = $bindable(false), version = $bindable('') }: {
-    actions: Actions;
-    paused?: boolean;
+  let { status = $bindable(), version = $bindable('') }: {
+    status?: ServiceStatus;
     version?: string;
   } = $props();
-  let status = $state<ServiceStatus>();
   let unavailable = $state(false);
+  let request = 0;
+  const reason = $derived(status?.dispatch_block === 'ReviewRequired' ? 'Review required' :
+    status?.dispatch_block === 'LogCapacity' ? 'Log capacity' : '');
 
-  function describe(value: ServiceStatus) {
-    if (value.failed) return 'Service failed';
-    if (value.draining) return 'Draining';
-    if (value.paused) return 'Dispatch paused';
-    if (value.dispatch_block === 'ReviewRequired') return 'Review required';
-    if (value.dispatch_block === 'LogCapacity') return 'Log capacity blocked';
-    return `${value.active_runs} active`;
-  }
+  const message = $derived(!status ? (unavailable ? 'Service unavailable' : 'Checking dispatch') :
+    status.failed ? 'Service failed' : status.draining ? 'Draining' :
+    status.paused ? 'Dispatch paused' : reason ? 'Dispatch blocked' : 'Dispatch enabled');
 
-  export async function refresh() {
-    status = await control('service_status', {});
-    paused = status.paused;
-    version = status.version;
-    unavailable = false;
-  }
-
-  onMount(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        await refresh();
-      } catch {
-        status = undefined;
-        paused = false;
-        unavailable = true;
-      } finally {
-        if (active) timer = setTimeout(poll, 1200);
-      }
+  export async function refresh(signal?: AbortSignal) {
+    const current = ++request;
+    try {
+      const latest = await control('service_status', {}, signal);
+      if (signal?.aborted || request !== current) return;
+      status = latest;
+      version = latest.version;
+      unavailable = false;
+    } catch (error) {
+      if (signal?.aborted || request !== current) return;
+      status = undefined;
+      unavailable = true;
+      if (!signal) throw error;
     }
-    void poll();
-    return () => { active = false; clearTimeout(timer); };
-  });
+  }
+
+  onMount(() => poll(refresh));
 </script>
 
-<div id="service">
-  {#if status}
-    {@const current = status}
-    <span role="status" class:attention={current.paused || current.draining || current.dispatch_block} class:failure={current.failed} class="status">{describe(current)}</span>
-    <ActionButton {actions} describedBy="dispatch-effect" disabled={current.failed || current.draining} action={async () => {
-      await control(current.paused ? 'resume' : 'pause', {});
-      await refresh();
-    }}>
-      {current.paused ? 'Resume dispatch' : 'Pause dispatch'}
-    </ActionButton>
-    <span id="dispatch-effect" class="service-note">{current.paused
-      ? 'Queued runs can start when dispatch blocks clear.'
-      : 'Queued runs wait. Active runs continue.'}</span>
-  {:else if unavailable}
-    <span role="status">Service unavailable</span>
-  {/if}
+<div id="service" role="status" class:attention={status?.paused || status?.draining || !!reason}
+  class:failure={status?.failed || unavailable}>
+  <span aria-hidden="true">{status?.failed || unavailable ? '!' : status?.paused || status?.draining ? 'Ⅱ' : reason ? '!' : status ? '▶' : '…'}</span>
+  <span>{message}{#if message === 'Dispatch blocked'} <span class="dispatch-reason">{reason}</span>{/if}</span>
 </div>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { api, control } from './api';
+  import { api, control, type ServiceStatus as Status } from './api';
   import ActionButton from './ActionButton.svelte';
   import PagedList from './PagedList.svelte';
   import ReviewPanel from './ReviewPanel.svelte';
@@ -22,7 +22,7 @@
   let id = $state('');
   let version = $state(0);
   let error = $state('');
-  let dispatchPaused = $state(false);
+  let serviceStatus = $state<Status>();
   let serviceVersion = $state('');
   let feedback = $state('');
   let main: HTMLElement;
@@ -86,9 +86,11 @@
         <a href={href(item.id)} aria-current={activeSection === item.id ? 'page' : undefined}>{item.label}</a>
       {/each}
     </nav>
-    <ThemeControl />
+    <div class="top-controls">
+      <ServiceStatus bind:this={service} bind:status={serviceStatus} bind:version={serviceVersion} />
+      <ThemeControl />
+    </div>
   </div>
-  <ServiceStatus bind:this={service} bind:paused={dispatchPaused} bind:version={serviceVersion} actions={serviceActions} />
 </header>
 <main id="content" tabindex="-1" bind:this={main}>
   <div class:visually-hidden={!feedback} class="feedback" role="status">{feedback}</div>
@@ -112,10 +114,24 @@
         {@const queued = id === 'queued'}
         <div class="page-heading">
           <h1>{queued ? 'Queue' : 'Runs'}</h1>
-          <a class="button primary" href={href('tasks')}>Choose task</a>
+          {#if queued}
+            <ActionButton {actions} describedBy="dispatch-effect"
+              disabled={!serviceStatus || serviceStatus.failed || serviceStatus.draining}
+              action={async () => {
+                if (!serviceStatus) return;
+                await control(serviceStatus.paused ? 'resume' : 'pause', {});
+                await service.refresh();
+              }}>
+              {serviceStatus?.paused ? 'Resume dispatch' : 'Pause dispatch'}
+            </ActionButton>
+          {:else}
+            <a class="button primary" href={href('tasks')}>Choose task</a>
+          {/if}
         </div>
-        {#if dispatchPaused}
-          <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait.</p>
+        {#if serviceStatus?.paused}
+          <p class="notice" id="dispatch-effect"><strong>Dispatch paused.</strong> Queued runs will wait. {#if queued}Active runs continue.{/if}</p>
+        {:else if queued}
+          <p class="muted" id="dispatch-effect">Pausing keeps queued runs waiting. Active runs continue.</p>
         {/if}
         {#if !queued}<h2>Run history</h2>{/if}
         <div class="actions"><a href={href('runs', queued ? 'all' : 'queued')}>{queued ? 'All runs' : 'Queued runs'}</a></div>
