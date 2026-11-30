@@ -119,7 +119,7 @@
         {/if}
         {#if !queued}<h2>Run history</h2>{/if}
         <div class="actions"><a href={href('runs', queued ? 'all' : 'queued')}>{queued ? 'All runs' : 'Queued runs'}</a></div>
-        <PagedList {actions} load={(before?: number) => api('runs', { queued, before })} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
+        <PagedList {actions} load={(before: number | undefined, signal) => api('runs', { queued, before }, signal)} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
           {#snippet list(runs)}
             <RunTable {runs} {queued} />
           {/snippet}
@@ -139,7 +139,7 @@
           }}>Resume all schedules</ActionButton>
         </div>
         <p id="schedules-effect" class="muted">A schedule pause stops new scheduled requests. Queued runs can still start.</p>
-        <PagedList {actions} load={(after?: string) => api('schedules', { after })} cursor={schedule => schedule.id}>
+        <PagedList {actions} load={(after: string | undefined, signal) => api('schedules', { after }, signal)} cursor={schedule => schedule.id}>
           {#snippet list(schedules)}
             <!-- Keyboard users need to focus the scroll region at narrow widths. -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -170,17 +170,19 @@
       {:else if section === 'reviews'}
         <h1>Review</h1>
         <PagedList {actions} empty="No pending reviews." more="Show more reviews" pageSize={10}
-          load={(after?: string) => control('reviews', { after: after ?? null })} cursor={review => review.run_id}>
+          load={(after: string | undefined, signal) => control('reviews', { after: after ?? null }, signal)} cursor={review => review.run_id}>
           {#snippet row(review)}
-            <ReviewPanel {review} {actions} acknowledged={async () => {
-              finish(at, 'Review acknowledged.');
-              await service.refresh().catch(serviceActions.showError);
-            }} />
+            {#key review.evidence_version}
+              <ReviewPanel {review} {actions} acknowledged={async () => {
+                finish(at, 'Review acknowledged.');
+                await service.refresh().catch(serviceActions.showError);
+              }} />
+            {/key}
           {/snippet}
         </PagedList>
       {:else if section === 'tasks'}
         <h1>Tasks</h1>
-        <PagedList {actions} load={(after?: string) => api('tasks', { after })} cursor={task => task.id}>
+        <PagedList {actions} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
           {#snippet row(task)}
             <div class="entry">
               <a href={href('task', task.id)}>{task.label}</a>

@@ -154,11 +154,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(body: object): Promise<T> {
+async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Rustward-CSRF': '1' },
     body: JSON.stringify(body),
+    signal,
   });
   if (response.headers.get('content-type')?.startsWith('application/json')) {
     const value: ApiResponse<T> = await response.json();
@@ -168,10 +169,10 @@ async function request<T>(body: object): Promise<T> {
   throw new ApiError(await response.text() || `Request failed (${response.status})`);
 }
 
-export function api<K extends keyof Operations>(operation: K, fields: Operations[K][0]) {
-  return request<Operations[K][1]>({ operation, ...fields });
+export function api<K extends keyof Operations>(operation: K, fields: Operations[K][0], signal?: AbortSignal) {
+  return request<Operations[K][1]>({ operation, ...fields }, signal);
 }
 
-export function control<K extends keyof Commands>(command: K, fields: Commands[K][0]) {
-  return request<Commands[K][1]>({ operation: 'control', request: { command, ...fields } });
+export function control<K extends keyof Commands>(command: K, fields: Commands[K][0], signal?: AbortSignal) {
+  return request<Commands[K][1]>({ operation: 'control', request: { command, ...fields } }, signal);
 }

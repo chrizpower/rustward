@@ -84,6 +84,59 @@ test('the console reconnects to the same output and cancels the run', async ({ p
   await expect(page.getByText('Completed · Cancellation')).toBeVisible();
 });
 
+test('run history and the queue update in place', async ({ context, page, consoleUrl }) => {
+  const operator = await context.newPage();
+  await task(operator, consoleUrl, 'Long task');
+  await operator.getByRole('button', { name: 'Pause dispatch' }).click();
+  await expect(operator.getByRole('button', { name: 'Resume dispatch' })).toBeVisible();
+  await page.goto(consoleUrl + '/#runs');
+  await expect(page.getByText('No runs yet.')).toBeVisible();
+  const queue = page.getByRole('link', { name: 'Queued runs' });
+  await queue.focus();
+
+  await operator.getByRole('button', { name: 'Run task' }).click();
+  const row = page.getByRole('row').filter({ hasText: 'hold' });
+  await expect(row).toContainText('Queued');
+  await expect(queue).toBeFocused();
+  await queue.press('Enter');
+  await expect(row).toContainText('Queued');
+  await operator.getByRole('button', { name: 'Resume dispatch' }).click();
+  await expect(page.getByText('No queued runs.')).toBeVisible();
+  await page.getByRole('link', { name: 'All runs' }).click();
+  await expect(row).toContainText('Running');
+
+  await operator.getByRole('button', { name: 'Cancel run' }).click();
+  await expect(row).toContainText('Completed · Cancellation');
+});
+
+test('list refresh keeps loaded pages and retries after a failed request', async ({ page, consoleUrl }) => {
+  const tasks = Array.from({ length: 24 }, (_, index) => ({
+    id: `task-${index + 10}`,
+    label: `Task ${index + 10}`,
+  }));
+  let fail = false;
+  await page.route('**/api', route => {
+    const data = apiRequest(route.request());
+    if (data.operation !== 'tasks') return route.continue();
+    if (fail) return route.fulfill({ json: { error: 'TasksUnavailable' } });
+    const after = data.after ?? '';
+    return route.fulfill({ json: { ok: tasks.filter(task => task.id > after).slice(0, 20) } });
+  });
+  await page.goto(consoleUrl);
+  await page.getByRole('button', { name: 'Show more' }).click();
+  const last = page.getByRole('link', { name: 'Task 33', exact: true });
+  await last.focus();
+  fail = true;
+  await expect(page.getByText('Could not refresh. TasksUnavailable')).toBeVisible();
+  await expect(last).toBeFocused();
+
+  tasks.unshift({ id: 'task-00', label: 'New task' });
+  fail = false;
+  await expect(page.getByRole('link', { name: 'New task' })).toBeVisible();
+  await expect(last).toBeFocused();
+  await expect(page.getByText('Could not refresh. TasksUnavailable')).toHaveCount(0);
+});
+
 test('form validation and request protection reject invalid submissions', async ({ page, consoleUrl }) => {
   await task(page, consoleUrl, 'Example task');
   await page.getByLabel('name', {exact: true}).clear();
@@ -132,7 +185,7 @@ test('output is text and acknowledging a review releases the successor', async (
   await expect(page.getByText('Completed · Success')).toBeVisible();
 });
 
-test('schedule and dispatch pauses are independent', async ({ page, consoleUrl }) => {
+test('schedule details refresh and schedule and dispatch pauses are independent', async ({ context, page, consoleUrl }) => {
   await page.goto(consoleUrl);
   await page.getByRole('link', {name: 'Schedules', exact: true}).click();
   await page.getByRole('button', {name: 'Resume all schedules'}).click();
@@ -141,6 +194,12 @@ test('schedule and dispatch pauses are independent', async ({ page, consoleUrl }
   await expect(page.getByText(/First installation/)).toBeVisible();
   await page.getByRole('button', {name: 'Pause schedule', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Resume schedule', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Pause dispatch'})).toBeVisible();
+
+  const operator = await context.newPage();
+  await operator.goto(consoleUrl + '/#schedules');
+  await operator.getByRole('button', {name: 'Pause all schedules'}).click();
+  await expect(page.getByText('All schedules paused', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Pause dispatch'})).toBeVisible();
 });
 
