@@ -19,7 +19,7 @@ requirements. Examples illustrate possible wording or layouts.
   “Queued runs can still start” explains the scope of the pause.
 - **Keep dispatch state visible.** Show dispatch status in the header on every
   page. Put Pause dispatch and Resume dispatch in the Queue toolbar. Use a
-  neutral label for enabled dispatch and amber for paused or blocked dispatch.
+  neutral label for enabled dispatch and lavender for paused or blocked dispatch.
   Show the reason when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run ID,
   state, and time. Label the time zone and identify runs that need review.
@@ -51,9 +51,10 @@ data easy to scan.
 - Give one primary action visual emphasis. For example, use a blue “Submit
   run” button with a small hard offset shadow that closes when pressed.
   Keep panels and state labels flat.
-- Use amber for conditions that need attention and red for failures or
-  destructive actions. Keep routine states neutral. Pair each state color
-  with a text label.
+- Use lavender for conditions that need attention and red for failures or
+  destructive actions. Use pale lavender with dark purple text in light mode
+  and a deep purple surface with light lavender text in dark mode. Keep routine
+  states neutral. Pair each state color with a text label.
 
 ## Accessibility and review
 

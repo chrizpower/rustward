@@ -9,7 +9,9 @@
   --blue: #1e439d;
   --button-blue: #234cb2;
   --focus: #2454c1;
-  --warning: #f9dfa0;
+  --attention-surface: #efe7fb;
+  --attention-ink: #4b326d;
+  --attention-edge: #7957a8;
   --error: #8c1d24;
   --error-surface: #fae3e1;
   background: var(--page);
@@ -27,7 +29,9 @@
   --blue: #adc4ff;
   --button-blue: #2e57bc;
   --focus: #a6c0ff;
-  --warning: #503c16;
+  --attention-surface: #342849;
+  --attention-ink: #e2d0ff;
+  --attention-edge: #ab8ce5;
   --error: #ffaaa9;
   --error-surface: #482628;
 }
@@ -56,7 +60,9 @@ nav a[aria-current] { background: var(--subtle); border-color: var(--ink); font-
   padding: .25rem .45rem; background: var(--subtle);
   font-size: .875rem; font-weight: 750; line-height: 1.25;
 }
-#service.attention { background: var(--warning); }
+#service.attention, .notice, .status.attention {
+  background: var(--attention-surface); color: var(--attention-ink);
+}
 #service.failure { background: var(--error-surface); color: var(--error); }
 .dispatch-reason { display: block; font-weight: 500; }
 main { flex: 1; width: 100%; max-width: 70rem; margin-inline: auto; padding: 2rem 1rem; }
@@ -105,9 +111,9 @@ pre { background: var(--subtle); border: 1px solid var(--ink); padding: 1rem; ma
   border-inline-start: 4px solid currentColor; padding: .75rem 1rem; margin: 0 0 1rem;
 }
 #error, .error-summary { color: var(--error); background: var(--error-surface); }
-.notice { background: var(--warning); }
+.notice { border-inline-start-color: var(--attention-edge); }
 .status { font-weight: 650; }
-.status.attention { background: var(--warning); padding: .1rem .3rem; }
+.status.attention { padding: .1rem .3rem; }
 .status.failure { color: var(--error); }
 .empty-choice { font-weight: 400; }
 .empty-choice input { width: auto; }
