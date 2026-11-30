@@ -16,6 +16,8 @@ struct Calls {
     kills: usize,
     releases: usize,
     references: usize,
+    exited: bool,
+    slice_group: String,
     owner: String,
     environment: Vec<String>,
 }
@@ -52,6 +54,9 @@ impl FakeManager {
     fn get_unit(&self, name: &str) -> zbus::fdo::Result<OwnedObjectPath> {
         if name == "missing" {
             return Err(zbus::fdo::Error::UnknownObject("synthetic".into()));
+        }
+        if name == "app.slice" {
+            return Ok(OwnedObjectPath::try_from("/unit/slice").unwrap());
         }
         Ok(OwnedObjectPath::try_from("/unit/1").unwrap())
     }
@@ -93,9 +98,13 @@ impl FakeBus {
         1000
     }
 }
-struct FakeUnit;
+struct FakeUnit(Arc<Mutex<Calls>>);
 #[zbus::interface(name = "org.freedesktop.systemd1.Unit")]
 impl FakeUnit {
+    #[zbus(property)]
+    fn id(&self) -> &str {
+        "synthetic.service"
+    }
     #[zbus(property)]
     fn description(&self) -> &str {
         "synthetic"
@@ -114,14 +123,18 @@ impl FakeUnit {
     }
     #[zbus(property)]
     fn sub_state(&self) -> &str {
-        "running"
+        if self.0.lock().unwrap().exited {
+            "exited"
+        } else {
+            "running"
+        }
     }
     #[zbus(property)]
     fn job(&self) -> (u32, OwnedObjectPath) {
         (0, OwnedObjectPath::try_from("/").unwrap())
     }
 }
-struct FakeService;
+struct FakeService(Arc<Mutex<Calls>>);
 #[zbus::interface(name = "org.freedesktop.systemd1.Service")]
 impl FakeService {
     #[zbus(property, name = "Type")]
@@ -134,15 +147,23 @@ impl FakeService {
     }
     #[zbus(property)]
     fn control_group(&self) -> &str {
-        "/synthetic"
+        if self.0.lock().unwrap().exited {
+            ""
+        } else {
+            "/synthetic"
+        }
+    }
+    #[zbus(property)]
+    fn slice(&self) -> &str {
+        "app.slice"
     }
     #[zbus(property, name = "MainPID")]
     fn main_pid(&self) -> u32 {
-        42
+        if self.0.lock().unwrap().exited { 0 } else { 42 }
     }
     #[zbus(property)]
     fn exec_main_exit_timestamp_monotonic(&self) -> u64 {
-        0
+        u64::from(self.0.lock().unwrap().exited)
     }
     #[zbus(property)]
     fn exec_main_code(&self) -> i32 {
@@ -151,6 +172,15 @@ impl FakeService {
     #[zbus(property)]
     fn exec_main_status(&self) -> i32 {
         0
+    }
+}
+
+struct FakeSlice(Arc<Mutex<Calls>>);
+#[zbus::interface(name = "org.freedesktop.systemd1.Slice")]
+impl FakeSlice {
+    #[zbus(property)]
+    fn control_group(&self) -> String {
+        self.0.lock().unwrap().slice_group.clone()
     }
 }
 
@@ -166,11 +196,13 @@ fn exchanges_real_dbus_messages_with_a_private_test_peer() {
             .p2p()
             .serve_at("/org/freedesktop/DBus", FakeBus(state.clone()))
             .unwrap()
-            .serve_at(PATH, FakeManager(state))
+            .serve_at(PATH, FakeManager(state.clone()))
             .unwrap()
-            .serve_at("/unit/1", FakeUnit)
+            .serve_at("/unit/1", FakeUnit(state.clone()))
             .unwrap()
-            .serve_at("/unit/1", FakeService)
+            .serve_at("/unit/1", FakeService(state.clone()))
+            .unwrap()
+            .serve_at("/unit/slice", FakeSlice(state))
             .unwrap()
             .build()
             .unwrap()
@@ -202,6 +234,14 @@ fn exchanges_real_dbus_messages_with_a_private_test_peer() {
     assert!(raw.transient);
     assert_eq!(raw.service_type, "exec");
     assert_eq!(raw.job, 0);
+    calls.lock().unwrap().exited = true;
+    assert_eq!(bus.snapshot("synthetic.service").unwrap().control_group, "");
+    calls.lock().unwrap().slice_group = "/synthetic/app.slice".into();
+    assert_eq!(
+        bus.snapshot("synthetic.service").unwrap().control_group,
+        "/synthetic/app.slice/synthetic.service"
+    );
+    assert_eq!(bus.snapshot("alias.service").unwrap().control_group, "");
     assert_eq!(bus.snapshot("missing"), Err(ManagerError::Unavailable));
     bus.stop("synthetic.service", StopMode::Graceful).unwrap();
     bus.stop("synthetic.service", StopMode::Force).unwrap();

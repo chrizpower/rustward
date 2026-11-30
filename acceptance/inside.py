@@ -132,7 +132,7 @@ def run(root, tools, user, revision):
         status["phase"] = "manager-readiness"
         wait_manager(account, tools, evidence)
         status["phase"] = "legacy-host-tests"
-        for name, count in (("systemd_host", 2), ("runtime_host", 1)):
+        for name, count in (("systemd_host", 3), ("runtime_host", 1)):
             extra = {"RUSTWARD_PREPARATION_UID": "0",
                      "RUSTWARD_RUNTIME_CATALOG": str(root / "runtimes"),
                      "RUSTWARD_RUNTIME_ID": fixture["runtime_id"],

@@ -46,6 +46,75 @@ fn wait_for(
 
 #[test]
 #[ignore = "requires an isolated Debian 13 host with a dedicated systemd user manager and cgroup v2"]
+fn observes_short_runs_after_systemd_removes_their_cgroups() {
+    let manager = UserBus::connect().expect("connect to the authenticated user manager");
+    let mut supervisor =
+        Systemd::new(manager, CgroupFs::default()).expect("verify the systemd baseline");
+    let directory = tempfile::tempdir().unwrap();
+    let output = tempfile::tempfile().unwrap();
+    let mut cleanup = TestUnits(vec![]);
+    for (executable, code, state) in [
+        ("/usr/bin/true", 0, ExecutionState::Exited),
+        ("/usr/bin/false", 1, ExecutionState::Ended),
+    ] {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).unwrap();
+        let run_id = RunId::new(&hex::encode(bytes)).unwrap();
+        cleanup
+            .0
+            .push(format!("rustward-run-{}.service", run_id.as_str()));
+        let launch = Launch {
+            credential_file: None,
+            run_id: run_id.clone(),
+            executable: executable.into(),
+            arguments: vec![],
+            working_directory: directory.path().to_str().unwrap().into(),
+            cleanup_grace: Duration::from_millis(100),
+        };
+        assert_eq!(
+            supervisor.start(
+                &launch,
+                Output {
+                    stdout: output.as_fd(),
+                    stderr: output.as_fd()
+                }
+            ),
+            Ok(StartOutcome::Accepted)
+        );
+        let observed = wait_for(&mut supervisor, &run_id, None, |observation| {
+            matches!(
+                observation,
+                Observation::Known { identity, state: actual, exit, .. }
+                if *actual == state && *exit == Some(ProcessExit::Code(code))
+                    && !Path::new("/sys/fs/cgroup")
+                        .join(identity.control_group.trim_start_matches('/'))
+                        .exists()
+            )
+        });
+        let Observation::Known { identity, .. } = observed else {
+            unreachable!()
+        };
+        if state == ExecutionState::Exited {
+            assert_eq!(
+                supervisor.stop(&run_id, &identity, StopMode::Graceful),
+                Ok(StopOutcome::Accepted)
+            );
+        }
+        wait_for(&mut supervisor, &run_id, Some(&identity), |observation| {
+            matches!(
+                observation,
+                Observation::Known {
+                    cleanup: Cleanup::Confirmed,
+                    ..
+                }
+            )
+        });
+        supervisor.release(&run_id, &identity).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires an isolated Debian 13 host with a dedicated systemd user manager and cgroup v2"]
 fn confirms_child_cleanup_and_concurrent_unit_isolation() {
     let manager = UserBus::connect().expect("connect to the authenticated user manager");
     let mut supervisor = Systemd::new(manager, CgroupFs::default())

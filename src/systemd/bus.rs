@@ -1,4 +1,4 @@
-use super::{Manager, ManagerError, Snapshot};
+use super::{Manager, ManagerError, Snapshot, valid_group};
 use crate::supervision::StopMode;
 use std::{collections::HashMap, time::Duration};
 use zbus::{
@@ -8,6 +8,8 @@ use zbus::{
 
 const DESTINATION: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
+const SERVICE: &str = "org.freedesktop.systemd1.Service";
+const SLICE: &str = "org.freedesktop.systemd1.Slice";
 const PATH: &str = "/org/freedesktop/systemd1";
 
 #[derive(Clone)]
@@ -51,6 +53,32 @@ impl UserBus {
         )
         .map_err(classify)?;
         proxy.call("GetAll", &(interface,)).map_err(classify)
+    }
+
+    fn unit_path(&self, name: &str) -> Result<OwnedObjectPath, ManagerError> {
+        self.manager()?.call("GetUnit", &(name,)).map_err(classify)
+    }
+
+    fn exited_group(
+        &self,
+        name: &str,
+        service: &mut HashMap<String, OwnedValue>,
+    ) -> Option<String> {
+        if name.contains('/') {
+            return None;
+        }
+        let slice: String = get(service, "Slice").ok()?;
+        let path = self.unit_path(&slice).ok()?;
+        let parent: String = get(
+            &mut self.properties(path.as_str(), SLICE).ok()?,
+            "ControlGroup",
+        )
+        .ok()?;
+        if !valid_group(&parent) {
+            return None;
+        }
+        let group = format!("{parent}/{name}");
+        valid_group(&group).then_some(group)
     }
 }
 
@@ -134,14 +162,11 @@ impl Manager for UserBus {
         Ok(())
     }
     fn snapshot(&mut self, name: &str) -> Result<Snapshot, ManagerError> {
-        let path: OwnedObjectPath = self
-            .manager()?
-            .call("GetUnit", &(name,))
-            .map_err(classify)?;
+        let path = self.unit_path(name)?;
         let mut unit = self.properties(path.as_str(), "org.freedesktop.systemd1.Unit")?;
-        let mut service = self.properties(path.as_str(), "org.freedesktop.systemd1.Service")?;
+        let mut service = self.properties(path.as_str(), SERVICE)?;
         let (job, _): (u32, OwnedObjectPath) = get(&mut unit, "Job")?;
-        Ok(Snapshot {
+        let mut snapshot = Snapshot {
             description: get(&mut unit, "Description")?,
             transient: get(&mut unit, "Transient")?,
             service_type: get(&mut service, "Type")?,
@@ -155,7 +180,20 @@ impl Manager for UserBus {
             exit_timestamp: get(&mut service, "ExecMainExitTimestampMonotonic")?,
             exit_code: get(&mut service, "ExecMainCode")?,
             exit_status: get(&mut service, "ExecMainStatus")?,
-        })
+        };
+        // Systemd can remove an empty cgroup before the first observation of the run.
+        if snapshot.control_group.is_empty()
+            && snapshot.job == 0
+            && snapshot.main_pid == 0
+            && snapshot.exit_timestamp != 0
+            && (matches!(snapshot.active_state.as_str(), "inactive" | "failed")
+                || snapshot.active_state == "active" && snapshot.sub_state == "exited")
+            && get::<String>(&mut unit, "Id").is_ok_and(|id| id == name)
+            && let Some(group) = self.exited_group(name, &mut service)
+        {
+            snapshot.control_group = group;
+        }
+        Ok(snapshot)
     }
     fn stop(&mut self, name: &str, mode: StopMode) -> Result<(), ManagerError> {
         let proxy = self.manager()?;

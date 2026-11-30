@@ -128,9 +128,10 @@ requires evidence that the unit ended and its local processes are gone.
 The service can set a memory limit, task count limit, and CPU quota on each
 transient unit.
 The adapter binds observations to the systemd invocation ID and cgroup path.
-It compares fresh unit snapshots around a cgroup read. If the identity changes
-or the evidence stays inconsistent, cleanup remains uncertain. The controller
-records cleanup before releasing the unit reference.
+After a recorded exit, it can recover a removed cgroup path from the unit's
+slice and name. It compares fresh unit snapshots around a cgroup read. If the
+identity changes or the evidence stays inconsistent, cleanup remains uncertain.
+The controller records cleanup before releasing the unit reference.
 Output handling must finish before the service records completion. A storage
 fault initiates local stopping without a successful database write.
 See [Gravity](GRAVITY.md#rules).
