@@ -17,10 +17,10 @@ requirements. Examples illustrate possible wording or layouts.
   explain its effect beside the control. For example, label the controls
   “Pause schedule” and “Pause dispatch.” Beside “Pause schedule,” the text
   “Queued runs can still start” explains the scope of the pause.
-- **Keep dispatch state visible.** Show dispatch status in the header on every
-  page. Put Pause dispatch and Resume dispatch in the Queue toolbar. Use a
-  neutral label for enabled dispatch and lavender for paused or blocked dispatch.
-  Show the reason when review or log capacity blocks dispatch.
+- **Keep dispatch state visible.** Use the dispatch control in the header on
+  every page to show status and offer Pause or Resume. Use a neutral color for
+  enabled dispatch and lavender for paused or blocked dispatch. Show the reason
+  when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run ID,
   state, and time. Label the time zone and identify runs that need review.
   Put inputs and output in run detail.

@@ -55,6 +55,7 @@
     flex: none;
     min-inline-size: 0;
     margin: 0;
+    margin-inline-start: auto;
     padding: 2px;
     border: 1px solid var(--ink);
     background: var(--subtle);

@@ -88,7 +88,7 @@
       {/each}
     </nav>
     <div class="top-controls">
-      <ServiceStatus bind:this={service} bind:status={serviceStatus} bind:version={serviceVersion} />
+      <ServiceStatus actions={serviceActions} bind:this={service} bind:status={serviceStatus} bind:version={serviceVersion} />
       <ThemeControl />
     </div>
   </div>
@@ -117,24 +117,12 @@
         {@const queued = id === 'queued'}
         <div class="page-heading">
           <h1>{queued ? 'Queue' : 'Runs'}</h1>
-          {#if queued}
-            <ActionButton {actions} describedBy="dispatch-effect"
-              disabled={!serviceStatus || serviceStatus.failed || serviceStatus.draining}
-              action={async () => {
-                if (!serviceStatus) return;
-                await control(serviceStatus.paused ? 'resume' : 'pause', {});
-                await service.refresh();
-              }}>
-              {serviceStatus?.paused ? 'Resume dispatch' : 'Pause dispatch'}
-            </ActionButton>
-          {:else}
+          {#if !queued}
             <a class="button primary" href={href('tasks')}>Choose task</a>
           {/if}
         </div>
         {#if serviceStatus?.paused}
-          <p class="notice" id="dispatch-effect"><strong>Dispatch paused.</strong> Queued runs will wait. {#if queued}Active runs continue.{/if}</p>
-        {:else if queued}
-          <p class="muted" id="dispatch-effect">Pausing keeps queued runs waiting. Active runs continue.</p>
+          <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. {#if queued}Active runs continue.{/if}</p>
         {/if}
         {#if !queued}<h2>Run history</h2>{/if}
         <div class="actions"><a href={href('runs', queued ? 'all' : 'queued')}>{queued ? 'All runs' : 'Queued runs'}</a></div>
