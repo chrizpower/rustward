@@ -17,9 +17,15 @@
       {#each runs as run (run.run_id)}
         {@const event = run.completed_ms ?? run.dispatched_ms ?? run.admitted_ms ?? run.due_ms}
         <tr>
-          <td><code title={run.run_id}>{run.run_id.slice(0, 12)}</code></td>
+          <td><a href={href('run', run.run_id)} aria-label={`View run ${run.run_id}`}>
+            <code title={run.run_id}>{run.run_id.slice(0, 12)}</code>
+          </a></td>
           <td>
-            <a href={href('run', run.run_id)}>{run.task_id}</a>
+            {#if run.task_definition_available}
+              <a href={href('task-definition', run.task_id)}>{run.task_id}</a>
+            {:else}
+              {run.task_id}
+            {/if}
             {#if run.phase === 'queued'}
               {#if run.repository_branch}<span class="table-secondary">Branch: <code>{run.repository_branch}</code>{#if run.repository_commit} · Commit: <code>{run.repository_commit}</code>{/if}</span>{/if}
               <span class="table-secondary">Runtime: <code>{run.runtime_id}</code></span>
@@ -33,7 +39,7 @@
               <div><span class="status attention">Review required</span></div>
             {/if}
           </td>
-          <td>{run.schedule_id ?? 'Manual'}</td>
+          <td>{#if run.schedule_id}<a href={href('schedule', run.schedule_id)}>{run.schedule_id}</a>{:else}Manual{/if}</td>
           <td>
             {#if event === null}
               <span class="muted">Unknown</span>

@@ -44,8 +44,7 @@
 
 <div class="panel">
   <h2>{review.task_id}</h2>
-  <a href={href('run', review.run_id)}>View run</a>
-  <p class="muted run-id">{review.run_id}</p>
+  <p class="run-id"><a href={href('run', review.run_id)} aria-label={`View run ${review.run_id}`}>{review.run_id}</a></p>
   <p class="status attention">{label(review.state.phase)} · {review.state.result ?? 'Pending'}</p>
   {#if review.launch.repository_commit}<p class="muted">Repository commit: <code>{review.launch.repository_commit}</code></p>{/if}
   <p class="muted">Runtime: {review.runtime_id}</p>

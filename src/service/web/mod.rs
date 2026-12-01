@@ -309,7 +309,9 @@ impl Web {
                 }
                 Ok(super::requests::submission_response(result?))
             }
-            Operation::Runs { before, queued } => view::runs(&mut service.store, before, queued),
+            Operation::Runs { before, queued } => {
+                view::runs(&mut service.store, &service.config, before, queued)
+            }
             Operation::Schedules { after } => {
                 let now = chrono::DateTime::from_timestamp_millis(crate::admission::utc_ms()?)
                     .ok_or(Error::Storage)?;

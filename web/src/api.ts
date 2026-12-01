@@ -37,6 +37,7 @@ export type RunRow = {
   sequence: number;
   run_id: string;
   task_id: string;
+  task_definition_available: boolean;
   phase: 'queued' | 'launching' | 'running' | 'cleaning_up' | 'completed';
   result: Lowercase<Result> | null;
   schedule_id: string | null;

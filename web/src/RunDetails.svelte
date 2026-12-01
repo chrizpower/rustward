@@ -6,6 +6,10 @@
 
   let { id, actions }: { id: string; actions: Actions } = $props();
   const names: StreamName[] = ['stdout', 'stderr'];
+  const streamLabels: Record<StreamName, string> = {
+    stdout: 'Standard output',
+    stderr: 'Standard error',
+  };
   const limit = 262144;
   const stream = () => ({ offset: 0, decoder: new TextDecoder(), text: '', info: '' });
   let streams = $state({ stdout: stream(), stderr: stream() });
@@ -106,11 +110,11 @@
 <div class="output">
   {#each names as name}
     <div>
-      <h2>{name}</h2>
+      <h2 id={'stream-' + name}>{streamLabels[name]}</h2>
       <p class="muted">{streams[name].info}</p>
       <!-- Keyboard users need to scroll retained output. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre role="region" aria-label={name} tabindex="0">{streams[name].text}</pre>
+      <pre role="region" aria-labelledby={'stream-' + name} tabindex="0">{streams[name].text}</pre>
     </div>
   {/each}
 </div>

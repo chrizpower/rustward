@@ -25,6 +25,7 @@
   let error = $state('');
   let serviceStatus = $state<Status>();
   let serviceVersion = $state('');
+  const sourceCommit = $derived(/\.g([0-9a-f]{40})(?:\+|$)/.exec(serviceVersion)?.[1]);
   let feedback = $state('');
   let main: HTMLElement;
   let admittedRun: string | undefined;
@@ -161,7 +162,7 @@
                     <tr>
                       <td><a href={href('schedule', schedule.id)}>{schedule.id}</a>
                         <code class="table-secondary">{schedule.cron} UTC</code></td>
-                      <td>{schedule.task_id}</td>
+                      <td><a href={href('task-definition', schedule.task_id)}>{schedule.task_id}</a></td>
                       <td><span class="status" class:attention={schedule.paused}>{schedule.paused ? 'Paused' : 'Enabled'}</span></td>
                       <td><code>{utc(schedule.last_ms)}</code></td>
                       <td><code>Next: {utc(schedule.next_ms)}</code></td>
@@ -207,5 +208,9 @@
   </section>
 </main>
 {#if serviceVersion}
-  <footer class="console-footer">Version {serviceVersion}</footer>
+  <footer class="console-footer">
+    Version {#if sourceCommit}
+      <a href={`https://github.com/chrizpower/rustward/commit/${sourceCommit}`}>{serviceVersion}</a>
+    {:else}{serviceVersion}{/if}
+  </footer>
 {/if}
