@@ -62,8 +62,15 @@ pub enum Claim {
 pub struct Permit {
     owner: Arc<File>,
     launch: Launch,
-    runtime_id: String,
+    runtime_id: Box<str>,
     pub(crate) repository: Option<Box<RepositoryRun>>,
+    pub(crate) python_environment: Option<Box<PythonEnvironmentRun>>,
+}
+pub(crate) type PythonSelection = Result<crate::runtime::python::Selection, crate::runtime::Error>;
+
+pub(crate) struct PythonEnvironmentRun {
+    pub name: String,
+    pub selection: PythonSelection,
 }
 pub(crate) struct RepositoryRun {
     pub definition: crate::config::Repository,
@@ -78,6 +85,9 @@ impl Permit {
     }
     pub(crate) fn set_directory(&mut self, path: String) {
         self.launch.working_directory = path;
+    }
+    pub(crate) fn set_executable(&mut self, path: String) {
+        self.launch.executable = path;
     }
     pub fn runtime_id(&self) -> &str {
         &self.runtime_id
@@ -98,6 +108,7 @@ struct Command {
     id: String,
     credential_file: Option<String>,
     executable: String,
+    python_environment: Option<String>,
     working_directory: Option<String>,
     repository: Option<crate::config::Repository>,
     #[serde(default)]
@@ -244,19 +255,21 @@ impl Session {
 
     /// Reserve a slot and full log allowance for the oldest queued run.
     pub fn claim_next(&mut self) -> Result<Claim, Error> {
-        self.claim(None)
+        self.claim(None, |_| Err(crate::runtime::Error::Missing))
     }
 
     pub(crate) fn claim_with_reclamation(
         &mut self,
         mut remove_logs: impl FnMut(&RunId) -> Result<(), Error>,
+        select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
-        self.claim(Some(&mut remove_logs))
+        self.claim(Some(&mut remove_logs), select_python)
     }
 
     fn claim(
         &mut self,
         remove_logs: Option<&mut retention::RemoveLogs<'_>>,
+        select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
         if self.safety.failed() {
             return Err(Error::Closed);
@@ -304,11 +317,17 @@ impl Session {
             let credential_file = command.credential_file.as_deref()
                 .map(|name| crate::supervision::CredentialFile::new(&command.id, name))
                 .transpose().map_err(|_| Error::Storage)?;
+            let python_environment = command.python_environment.map(|name| {
+                let selection = select_python(&name);
+                Box::new(PythonEnvironmentRun { name, selection })
+            });
+            let python_version = python_environment.as_ref().and_then(|environment|
+                environment.selection.as_ref().ok().map(|selection| &selection.version));
             let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: command.executable,
                 working_directory: command.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(command.cleanup_grace_seconds.into()) };
             let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
-            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes) VALUES (?1,'intent',?2)", params![run_id, limits.log_bytes_per_run as i64]).map_err(storage)?;
+            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version) VALUES (?1,'intent',?2,?3)", params![run_id, limits.log_bytes_per_run as i64,python_version]).map_err(storage)?;
             let repository = match (command.repository, policy) {
                 (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
                     Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None }))
@@ -317,7 +336,7 @@ impl Session {
                 _ => return Err(Error::Storage),
             };
             transaction.commit().map_err(storage)?;
-            Ok(Claim::Ready(Permit {owner,launch,runtime_id,repository}))
+            Ok(Claim::Ready(Permit {owner,launch,runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
         });
         if matches!(&claimed, Ok(Claim::Ready(_))) {
             let (id, active) = timing.unwrap();
@@ -372,7 +391,8 @@ impl Session {
                     |r| r.get(0),
                 )
                 .map_err(storage)?;
-            if !ready || permit.repository.as_ref().is_some_and(|repo|repo.checkout.is_none()) {
+            if !ready || permit.repository.as_ref().is_some_and(|repo|repo.checkout.is_none())
+                || (permit.python_environment.is_some() && !crate::runtime::normal_absolute(Path::new(&permit.launch.executable))) {
                 return Err(Error::InvalidTransition);
             }
             if let Some(checkout) = permit.repository.as_ref().and_then(|repo|repo.checkout.as_ref()) {

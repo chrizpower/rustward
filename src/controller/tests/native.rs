@@ -1,3 +1,4 @@
+mod python;
 use super::*;
 use crate::runtime::{self, Catalog, WorkRoot, host};
 use sha2::{Digest, Sha256};

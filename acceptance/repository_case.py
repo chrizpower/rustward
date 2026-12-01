@@ -10,6 +10,7 @@ import subprocess
 
 from pilot_alerts import stop
 from prepare import create_root
+from python_wheel import make_wheel
 from service_case import control, require, wait_for
 
 
@@ -105,6 +106,11 @@ def run(root, tools, account, fixture, user_command):
             f"label='{task}'\nexecutable='{runtime}/bin/python3'\ninputs=[]\n"
             f"arguments=[{{literal='-I'}},{{literal='-B'}},{{literal='probe.py'}},{{literal='{task}'}}]\n"
             "[repository]\nsource='operations'\nbranch='main'\ndirectory='playbooks'\n")
+    for task, mode in (("python-hold", "hold"), ("python-check", "check")):
+        (case / "tasks" / f"{task}.toml").write_text(
+            f"label='{task}'\npython_environment='shared-tools'\nexecutable='sample-tool'\ninputs=[]\n"
+            f"arguments=[{{literal='--run-probe'}},{{literal='{mode}'}}]\n"
+            "[repository]\nsource='operations'\nbranch='main'\ndirectory='playbooks'\n")
     exe = tools / "rustward"
 
     def request(command, **fields):
@@ -116,7 +122,13 @@ def run(root, tools, account, fixture, user_command):
     def complete(run_id, expected):
         status = wait_for(lambda: (s if (s := request("status", run_id=run_id))["phase"] == "Completed"
                                    else None), "Git run completion deadline", timeout=90)
-        require(status["result"] == expected, f"unexpected Git run result {status}")
+        if status["result"] != expected:
+            error = case / "logs" / run_id / "stderr.log"
+            diagnostic = error.read_text(errors="replace")[:4096] if error.exists() else ""
+            with sqlite3.connect(case / "state/state.db") as db:
+                reasons = db.execute("SELECT launch_failure, repository_failure FROM launches "
+                                     "WHERE run_id=?", (run_id,)).fetchone()
+            raise RuntimeError(f"unexpected Git run result {status}: {reasons}; {diagnostic}")
 
     with ExitStack() as stack:
         log = stack.enter_context((root / "evidence/repository-service.log").open("w"))
@@ -125,11 +137,15 @@ def run(root, tools, account, fixture, user_command):
         checked("systemctl", "daemon-reload")
         checked("systemctl", "start", socket.name)
         stack.callback(checked, "systemctl", "stop", socket.name)
-        service = subprocess.Popen(user_command(account, [exe, "serve", config, "git-case",
-            root / "runtimes", root / "hosts", case / "work", fixture["runtime_id"],
-            fixture["preparation_uid"]]), stdout=log, stderr=log)
-        stack.callback(stop, service)
-        wait_for(lambda: request("service_status", startup=True), "Git daemon startup deadline")
+        def start_service():
+            service = subprocess.Popen(user_command(account, [exe, "serve", config, "git-case",
+                root / "runtimes", root / "hosts", case / "work", fixture["runtime_id"],
+                fixture["preparation_uid"]]), stdout=log, stderr=log)
+            stack.callback(stop, service)
+            wait_for(lambda: request("service_status", startup=True), "Git daemon startup deadline")
+            return service
+
+        service = start_service()
         first = submit("hold")
         (tree / "version").write_text("B")
         git("commit", "-am", "queued update")
@@ -167,6 +183,87 @@ def run(root, tools, account, fixture, user_command):
         require((case / "work" / second / "observed").read_text() == "C", "playbook missed replacement")
         (work / "release").touch()
         complete(first, "Success")
+        catalog = root / "python-environments"
+        catalog.mkdir()
+        wheels = case / "wheels"
+        wheels.mkdir()
+        lock = case / "requirements.txt"
+
+        def environment(action, *args):
+            return subprocess.run([exe, "python-environment", action, catalog,
+                                   str(account.pw_uid), "shared-tools", *args],
+                                  text=True, capture_output=True, timeout=90)
+
+        def environment_output(action, *args):
+            result = environment(action, *args)
+            require(result.returncode == 0, f"Python environment {action} failed: {result.stderr}")
+            return result.stdout.strip()
+
+        def prepare_python(version, valid=True):
+            wheel = make_wheel(wheels, version)
+            checksum = hashlib.sha256(wheel.read_bytes()).hexdigest() if valid else "0" * 64
+            lock.write_text(f"sample-tool=={version} --hash=sha256:{checksum}\n")
+            args = (fixture["host_id"], runtime / "bin/python3", lock, wheels)
+            if valid:
+                return environment_output("prepare", *args)
+            result = environment("prepare", *args)
+            require(result.returncode != 0 and "DO NOT MATCH THE HASHES" in result.stderr,
+                    f"bad wheel hash did not fail preparation: {result.stderr}")
+
+        python_runs = {}
+
+        def check_python(run_id, version, package, mode, checkout, commit):
+            complete(run_id, "Success")
+            require((case / "work" / run_id / "observed").read_text() == checkout,
+                    "Python tool read the wrong Git checkout")
+            require((case / "logs" / run_id / "stdout.log").read_text() == f"{package}|{mode}\n",
+                    "Python tool loaded the wrong wheel or arguments")
+            with sqlite3.connect(case / "state/state.db") as db:
+                row = db.execute("SELECT python_environment_version, repository_commit FROM launches "
+                                 "WHERE run_id=?", (run_id,)).fetchone()
+            require(row == (version, commit), "wrong durable Python environment or Git selection")
+            python_runs[run_id] = {"version": version, "commit": commit}
+
+        version_one = prepare_python("1.0")
+        environment_output("activate", version_one)
+        git("branch", "-f", "main", b)
+        python_hold = submit("python-hold")
+        python_work = case / "work" / python_hold
+        def python_started():
+            status = request("status", run_id=python_hold)
+            if status["phase"] == "Completed":
+                complete(python_hold, "Success")
+                raise RuntimeError("Python hold task exited before release")
+            return status["phase"] == "Running" and (python_work / "observed").is_file()
+
+        wait_for(python_started, "Python hold task did not start", timeout=60)
+        check_python(submit("python-check"), version_one, "1.0", "check", "B", b)
+        prepare_python("2.0", valid=False)
+        require(json.loads(environment_output("inspect")) == {
+            "active": version_one, "versions": [version_one]}, "failed update changed the catalog")
+        check_python(submit("python-check"), version_one, "1.0", "check", "B", b)
+
+        version_two = prepare_python("2.0")
+        environment_output("activate", version_two)
+        git("branch", "-f", "main", c)
+        check_python(submit("python-check"), version_two, "2.0", "check", "C", c)
+        (python_work / "release").touch()
+        check_python(python_hold, version_one, "1.0", "hold", "B", b)
+
+        request("shutdown")
+        require(service.wait(timeout=30) == 0, "Python test service did not shut down cleanly")
+        start_service()
+        request("resume")
+        restarted = submit("python-check")
+        check_python(restarted, version_two, "2.0", "check", "C", c)
+        environment_output("activate", version_one)
+        rollback = submit("python-check")
+        check_python(rollback, version_one, "1.0", "check", "C", c)
+        (root / "evidence/python-environments.json").write_text(json.dumps({
+            "status": "passed", "runs": python_runs, "held": python_hold,
+            "after_restart": restarted, "after_rollback": rollback,
+        }) + "\n")
+
         known.write_text("")
         rejected = submit("play")
         complete(rejected, "Failure")

@@ -2,6 +2,7 @@ check: check-commit web-check
     just check-acceptance-fixtures
     bash tests/file-size.sh
     bash tests/file-size-isolation.sh
+    python3 -I -B tests/version_test.py
     cargo test --locked --all-targets
     just coverage
 
@@ -17,6 +18,9 @@ check-file-size:
 
 hooks-install:
     git config --local core.hooksPath .githooks
+
+bump kind:
+    python3 -I -B scripts/version.py bump {{quote(kind)}}
 
 # These commands use synthetic data on a prepared nspawn or Docker runner.
 acceptance-container: acceptance-nspawn

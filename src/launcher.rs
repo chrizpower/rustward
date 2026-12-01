@@ -36,17 +36,24 @@ fn command(
     } else {
         None
     };
+    let python = arguments
+        .next_if(|arg| arg == "--python-environment")
+        .map(|_| arguments.next().ok_or(Error::InvalidRequest))
+        .transpose()?;
     let runtime = arguments.next().ok_or(Error::InvalidRequest)?;
     let work = arguments.next().ok_or(Error::InvalidRequest)?;
     let executable = arguments.next().ok_or(Error::InvalidRequest)?;
     if !crate::runtime::normal_absolute(Path::new(&executable)) {
         return Err(Error::InvalidRequest);
     }
-    let profile = Profile::for_run(
+    let mut profile = Profile::for_run(
         rustix::process::geteuid().as_raw(),
         Path::new(&runtime),
         Path::new(&work),
     )?;
+    if let Some(path) = &python {
+        profile = profile.with_python_environment(Path::new(path))?;
+    }
     let mut command = Command::new(executable);
     command
         .args(arguments)

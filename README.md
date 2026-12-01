@@ -86,7 +86,7 @@ The [loader tests](tests/layout.rs) verify file limits and validation.
 ### Run from a private Git repository
 
 Use a repository table in place of the task's `working_directory`. The
-executable still comes from the admitted prepared runtime. The optional
+executable comes from the admitted runtime or a shared Python environment. The optional
 directory is relative to the checkout. For example, a playbook argument of
 `site.yml` below selects `playbooks/site.yml`.
 
@@ -112,6 +112,31 @@ Put output in `RUSTWARD_WORK_DIRECTORY`. Tracked symlinks, submodules and Git
 LFS pointers cause preparation to fail. Provision the separate preparation
 account and socket before dispatching repository tasks.
 [Repository preparation](docs/ARCHITECTURE.md#repository-preparation)
+
+### Share a Python environment
+
+Use `python_environment` with an executable filename in its `bin` directory.
+For example, two task definitions can select `operations` and run different
+playbooks with the same installed Ansible:
+
+```toml
+label = "Apply site configuration"
+python_environment = "operations"
+executable = "ansible-playbook"
+arguments = [{ literal = "site.yml" }]
+inputs = []
+
+[repository]
+source = "operations"
+branch = "main"
+directory = "playbooks"
+```
+
+Each dispatch still fetches its branch. Prepare and activate the environment
+separately with the [operator commands](docs/ARCHITECTURE.md#shared-python-environments).
+For the isolated Python test, Linux development checks also need Python venv
+support with bundled pip 22.3 or later. Set `RUSTWARD_TEST_PYTHON` to use a
+different absolute Python path for this test.
 
 ## Start and control the service
 
@@ -158,12 +183,14 @@ Both executables report the packaged version with `--version`.
 
 The [Linux build workflow](.github/workflows/linux-builds.yml) checks the project
 and browser console and builds both Linux architectures on the Debian 13 baseline.
-After a successful build on `main`, it verifies both archives against their
-checksums and source revision, tags the commit, and publishes a GitHub prerelease.
-Pull requests run the checks and builds. Earlier tags can have Actions artifacts only.
+After a successful product push to `main` with a package version increase, it
+verifies both archives against their checksums and source revision, tags the
+commit, and publishes a GitHub prerelease. Pull requests and manual runs can
+run the checks and builds. To retry publication, re-run the workflow from the
+original push. Earlier tags can have Actions artifacts only.
 
 Build tags use the package version and full commit ID, for example
-`v0.1.0-dev.g<full-commit-sha>`. Local builds report a `-dev.local` version.
+`v0.2.0-dev.g<full-commit-sha>`. Local builds report a `-dev.local` version.
 
 ## Development
 
@@ -178,6 +205,17 @@ Install the coverage tool and enable the repository Git hooks:
 cargo install cargo-llvm-cov --version 0.9.1 --locked
 just hooks-install
 ```
+
+Increase the package version once per batch of product changes sent to `main`.
+Use `just bump patch` for fixes and small interface changes. Use
+`just bump minor` for new capabilities. Commit both `Cargo.toml` and
+`Cargo.lock` with the change. Edits limited to Markdown at the repository root
+or in `docs/` can keep the current version.
+
+The pre-push hook compares the commits being sent to `main` with the previous
+remote commit. GitHub Actions checks the same range on direct pushes and
+checks the proposed merge on pull requests. A missing bump blocks packaging
+and publication. Markdown-only pushes do not publish a prerelease.
 
 ```sh
 just check
@@ -316,7 +354,7 @@ The hooks divide the checks as follows:
 | Hook | Checks | Manual command |
 | --- | --- | --- |
 | Pre-commit | Staged file size and whitespace errors, rustfmt, and Clippy with warnings treated as errors | `just check-file-size`, `git diff --cached --check`, and `just check-commit` |
-| Pre-push | Rust checks, the 95% line coverage minimum, and A01–A10 acceptance | `just check && just acceptance-nspawn` |
+| Pre-push | Package version, Rust checks, the 95% line coverage minimum, and A01–A10 acceptance | `python3 -I -B scripts/version.py check <base-sha> <head-sha>`, then `just check && just acceptance-nspawn` |
 
 Rust checks use the working tree. For a partial commit, run them with only the
 intended changes present. Before a push, run them on the commit to be pushed.
@@ -333,7 +371,7 @@ acceptance command as that account.
 
 Prepare a Debian 13 root filesystem with systemd as PID 1. Install `dbus`,
 `dbus-user-session`, `libpam-systemd`, `ansible-core`, `openssh-client`, `openssh-server`,
-`python3`, `python3-prometheus-client`, `python3-aiosmtpd`, `nginx`, `openssl`,
+`python3`, `python3-venv`, `python3-prometheus-client`, `python3-aiosmtpd`, `nginx`, `openssl`,
 `prometheus`, `prometheus-alertmanager`, `mount`, and `util-linux`. Create the
 non-root `rustward`
 account and enable linger. For that account's `user@UID.service`, set

@@ -80,6 +80,10 @@
           {:else}
             <dt>Working directory</dt><dd><code>{definition.working_directory}</code></dd>
           {/if}
+          {#if definition.python_environment}
+            <dt>Python environment</dt>
+            <dd><code>{definition.python_environment}</code></dd>
+          {/if}
           <dt>Credential file</dt>
           <dd>{#if definition.credential_file}<code>{definition.credential_file}</code>{:else}None configured{/if}</dd>
         </dl>

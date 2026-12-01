@@ -66,7 +66,7 @@ fn passes_only_the_declared_credential_path() {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(helper, fs::Permissions::from_mode(0o700)).unwrap();
-    let run = |name: &str, directory: Option<&std::path::Path>| {
+    let run = |name: &str, directory: Option<&std::path::Path>, python: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rustward-exec"));
         command
             .current_dir(root.path())
@@ -75,20 +75,21 @@ fn passes_only_the_declared_credential_path() {
         if let Some(path) = directory {
             command.env("RUNTIME_DIRECTORY", path);
         }
+        command.args([
+            "--credential-file",
+            name,
+            file.to_str().unwrap(),
+            root.path().to_str().unwrap(),
+        ]);
+        if python {
+            command.args(["--python-environment", "/shared/version"]);
+        }
         command
-            .args([
-                "--credential-file",
-                name,
-                file.to_str().unwrap(),
-                root.path().to_str().unwrap(),
-                root.path().to_str().unwrap(),
-                "/work",
-                "/usr/bin/env",
-            ])
+            .args([root.path().to_str().unwrap(), "/work", "/usr/bin/env"])
             .output()
             .unwrap()
     };
-    let result = run("sample", Some(root.path()));
+    let result = run("sample", Some(root.path()), true);
     assert!(result.status.success());
     let env = String::from_utf8(result.stdout).unwrap();
     assert!(env.lines().any(|s| s
@@ -96,6 +97,7 @@ fn passes_only_the_declared_credential_path() {
             "RUSTWARD_CREDENTIAL_FILE={}",
             root.path().join("sample").display()
         )));
+    assert!(env.lines().any(|s| s == "VIRTUAL_ENV=/shared/version"));
     assert!(!env.contains("RUNTIME_DIRECTORY") && !env.contains(value));
     assert_eq!(
         fs::read_to_string(root.path().join("sample")).unwrap(),
@@ -115,6 +117,6 @@ fn passes_only_the_declared_credential_path() {
         ("absent", Some(root.path())),
         ("../sample", Some(root.path())),
     ] {
-        assert!(!run(name, directory).status.success());
+        assert!(!run(name, directory, false).status.success());
     }
 }

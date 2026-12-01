@@ -16,6 +16,7 @@
   const navigation = [
     { id: 'tasks', label: 'Tasks' },
     { id: 'runs', label: 'Runs' },
+    { id: 'queue', label: 'Queue' },
     { id: 'schedules', label: 'Schedules' },
     { id: 'reviews', label: 'Review' },
   ];
@@ -42,6 +43,11 @@
     error = '';
     try {
       [section, id = ''] = (location.hash.slice(1) || 'tasks').split('/').map(decodeURIComponent);
+      if (section === 'runs' && id === 'queued') {
+        section = 'queue';
+        id = '';
+        history.replaceState(history.state, '', href('queue'));
+      }
     } catch (issue) {
       section = '';
       serviceActions.showError(issue);
@@ -114,8 +120,8 @@
         }} />
       {:else if section === 'task-definition'}
         <TaskDefinition {id} {actions} />
-      {:else if section === 'runs'}
-        {@const queued = id === 'queued'}
+      {:else if section === 'runs' || section === 'queue'}
+        {@const queued = section === 'queue'}
         <div class="page-heading">
           <h1>{queued ? 'Queue' : 'Runs'}</h1>
           {#if !queued}
@@ -126,7 +132,6 @@
           <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. {#if queued}Active runs continue.{/if}</p>
         {/if}
         {#if !queued}<h2>Run history</h2>{/if}
-        <div class="actions"><a href={href('runs', queued ? 'all' : 'queued')}>{queued ? 'All runs' : 'Queued runs'}</a></div>
         <PagedList {actions} load={(before: number | undefined, signal) => api('runs', { queued, before }, signal)} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
           {#snippet list(runs)}
             <RunTable {runs} {queued} />

@@ -65,6 +65,27 @@ fn nested_equal_basenames_and_separate_scopes() {
 }
 
 #[test]
+fn a_shared_python_environment_requires_a_name_and_an_executable_filename() {
+    let root = setup();
+    for (name, executable) in [
+        ("shared-tools", "sample-tool"),
+        ("../shared-tools", "sample-tool"),
+        ("shared-tools", "../sample-tool"),
+        ("shared-tools", "/absolute/tool"),
+        ("shared-tools", "bin/tool"),
+    ] {
+        let source = format!(
+            "label='Task'\npython_environment='{name}'\nexecutable='{executable}'\nworking_directory='/synthetic/runtime'\narguments=[]\ninputs=[]\n"
+        );
+        write(root.path(), "tasks/shared.toml", source);
+        assert_eq!(
+            read(root.path()).is_ok(),
+            name == "shared-tools" && executable == "sample-tool"
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_files_folders_and_input_names() {
     for path in [
         "Upper.toml",

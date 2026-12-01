@@ -208,6 +208,9 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
                     &absolute_directory,
                 ]);
             }
+            if let Some(path) = profile.python_environment() {
+                argv.extend(["--python-environment", path]);
+            }
             argv.extend([profile.runtime_directory(), profile.work_directory()]);
         } else if launch.credential_file.is_some() {
             return Err(Error::InvalidRequest);

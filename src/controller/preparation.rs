@@ -1,10 +1,11 @@
 use super::emergency::Registry;
 use crate::{
     capture::{self, Capture, OutputWriters},
-    dispatch::{LaunchFailure, Permit},
+    dispatch::{LaunchFailure, Permit, PythonSelection},
     runtime::{self, Catalog, WorkDirectory, WorkRoot},
     supervision::Profile,
 };
+use std::path::{Path, PathBuf};
 
 pub(super) enum Failure {
     Runtime(LaunchFailure),
@@ -19,6 +20,9 @@ pub(super) struct Prepared {
     pub failure: Option<Failure>,
 }
 pub(super) trait Preparation: Send + Sync + 'static {
+    fn select_python(&self, _: &str) -> PythonSelection {
+        Err(runtime::Error::Missing)
+    }
     fn prepare(&self, permit: Permit, limit: u64, registry: &Registry) -> Prepared;
     fn remove_expired_files(
         &self,
@@ -60,8 +64,8 @@ impl Roots {
                 })
             })
     }
-    fn repository_root(&self) -> Result<std::path::PathBuf, runtime::Error> {
-        let path = self.runtimes.path().with_file_name("task-repositories");
+    fn separate_root(&self, name: &str) -> Result<PathBuf, runtime::Error> {
+        let path = self.runtimes.path().with_file_name(name);
         if [
             self.runtimes.path(),
             self.hosts.path(),
@@ -77,7 +81,7 @@ impl Roots {
     }
     fn repository_catalog(&self) -> Result<Catalog, runtime::Error> {
         use std::os::unix::fs::MetadataExt;
-        let root = self.repository_root()?;
+        let root = self.separate_root("task-repositories")?;
         let publisher = root
             .symlink_metadata()
             .map_err(|_| runtime::Error::Missing)?
@@ -91,11 +95,38 @@ impl Roots {
         };
         Catalog::open_checkouts(&root.join("checkouts"), protection)
     }
-    fn verify(
-        &self,
-        permit: &Permit,
-    ) -> Result<(std::path::PathBuf, std::path::PathBuf), runtime::Error> {
+    fn python_catalog(&self, name: &str) -> Result<Catalog, runtime::Error> {
+        runtime::python::catalog(
+            &self.separate_root("python-environments")?,
+            name,
+            runtime::Protection {
+                preparation_uid: self.runtimes.preparation_uid(),
+                execution_uid: self.runtimes.execution_uid(),
+            },
+        )
+    }
+
+    fn python_path(&self, permit: &Permit) -> Result<Option<PathBuf>, runtime::Error> {
+        permit
+            .python_environment
+            .as_ref()
+            .map(|environment| {
+                let version = &environment
+                    .selection
+                    .as_ref()
+                    .map_err(|error| *error)?
+                    .version;
+                if !crate::config::valid_environment_executable(&permit.launch().executable) {
+                    return Err(runtime::Error::Command);
+                }
+                Ok(self.python_catalog(&environment.name)?.path().join(version))
+            })
+            .transpose()
+    }
+
+    fn verify(&self, permit: &Permit) -> Result<(PathBuf, PathBuf), runtime::Error> {
         let runtime = self.runtimes.verify(permit.runtime_id())?;
+        let host_id = runtime.host_id().ok_or(runtime::Error::Invalid)?;
         if let Some(repo) = &permit.repository {
             let checkout = repo.checkout.as_ref().ok_or(runtime::Error::Invalid)?;
             let catalog = self.repository_catalog()?;
@@ -113,16 +144,33 @@ impl Roots {
             {
                 return Err(runtime::Error::Changed);
             }
-            runtime.check_program(permit.launch())?;
         } else {
-            runtime.check_command(permit.launch())?;
+            runtime.check_directory(&permit.launch().working_directory)?;
         }
-        let host = runtime.host_id().ok_or(runtime::Error::Invalid)?;
-        let host = self.hosts.verify(host)?;
+        if let Some(environment) = &permit.python_environment {
+            let catalog = self.python_catalog(&environment.name)?;
+            let version = environment
+                .selection
+                .as_ref()
+                .map_err(|error| *error)?
+                .verify(&catalog)?;
+            if version.host_id() != Some(host_id) {
+                return Err(runtime::Error::Changed);
+            }
+            version.check_executable(Path::new(&permit.launch().executable))?;
+            runtime.check_credential_helper(permit.launch())?;
+        } else {
+            runtime.check_program(permit.launch())?;
+        }
+        let host = self.hosts.verify(host_id)?;
         Ok((runtime.path().to_owned(), host.launcher().to_owned()))
     }
 }
 impl Preparation for Roots {
+    fn select_python(&self, name: &str) -> PythonSelection {
+        runtime::python::Selection::active(&self.python_catalog(name)?)
+    }
+
     fn prepare(&self, permit: Permit, limit: u64, registry: &Registry) -> Prepared {
         let mut result = Prepared {
             permit,
@@ -134,8 +182,15 @@ impl Preparation for Roots {
         };
         let prepared = (|| {
             let run_id = result.permit.launch().run_id.clone();
+            let python = self.python_path(&result.permit)?;
+            if let Some(path) = &python {
+                let path = path.join("bin").join(&result.permit.launch().executable);
+                result
+                    .permit
+                    .set_executable(path.to_str().ok_or(runtime::Error::Invalid)?.into());
+            }
             if let Some(repo) = &mut result.permit.repository {
-                let root = self.repository_root()?;
+                let root = self.separate_root("task-repositories")?;
                 let checkout = crate::repository::fetch(
                     &root,
                     self.repository_catalog()?.preparation_uid(),
@@ -162,13 +217,18 @@ impl Preparation for Roots {
             }
             let (path, launcher) = self.verify(&result.permit)?;
             let work = self.work.create(&result.permit.launch().run_id)?;
-            let profile = Profile::with_launcher(
+            let mut profile = Profile::with_launcher(
                 self.runtimes.execution_uid(),
                 &path,
                 work.path(),
                 &launcher,
             )
             .map_err(|_| runtime::Error::Command)?;
+            if let Some(python) = &python {
+                profile = profile
+                    .with_python_environment(python)
+                    .map_err(|_| runtime::Error::Command)?;
+            }
             result.work = Some(work);
             result.profile = Some(profile);
             Ok::<_, runtime::Error>(())

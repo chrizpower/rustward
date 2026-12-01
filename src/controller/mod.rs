@@ -167,7 +167,10 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
     pub fn start_next(&mut self) -> Result<Start, Error> {
         let permit = match self
             .session
-            .claim_with_reclamation(|id| self.preparation.remove_expired_files(id))
+            .claim_with_reclamation(
+                |id| self.preparation.remove_expired_files(id),
+                |name| self.preparation.select_python(name),
+            )
             .map_err(Error::State)?
         {
             Claim::Blocked(block) => return Ok(Start::Blocked(block)),

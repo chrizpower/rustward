@@ -89,7 +89,7 @@ class Docker:
 def validate_bundle(fixture, require_daemon=False, require_scheduler=False, require_web=False, require_pilot=False):
     reports = ["A01", "A02", "local-recovery", "host-runner", "legacy-host"]
     if require_daemon:
-        reports.extend(("daemon", "credentials"))
+        reports.extend(("daemon", "credentials", "python-environments"))
     if require_scheduler:
         reports.append("scheduler")
     if require_web:

@@ -25,6 +25,7 @@ export type TaskDefinition = Task & {
     working_directory: string | null;
     repository: { source: string; branch: string; directory?: string } | null;
     credential_file: string | null;
+    python_environment?: string;
     arguments: ({ literal: string } | { input: string })[];
     timeout: TaskTiming;
     cleanup_grace: TaskTiming;
@@ -72,6 +73,7 @@ type Launch = {
   output_failed: boolean;
   repository_commit?: string;
   repository_failure?: string;
+  python_environment_version?: string;
   launch_failure?: string;
   capture_setup_failure?: string;
   output_evidence?: Record<StreamName, StreamEvidence> & {

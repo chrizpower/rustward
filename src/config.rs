@@ -30,6 +30,8 @@ struct TaskDefinition {
     label: String,
     executable: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    python_environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     working_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repository: Option<Repository>,
@@ -140,6 +142,19 @@ pub(crate) fn valid_credential_name(name: &str) -> bool {
     name.len() <= 64 && valid_id(name)
 }
 
+pub(crate) fn valid_environment_name(name: &str) -> bool {
+    name.len() <= 64 && valid_id(name)
+}
+
+pub(crate) fn valid_environment_executable(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 pub(crate) fn valid_definition_id(id: &str) -> bool {
     id.split('/').all(valid_id)
 }
@@ -166,12 +181,18 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
         {
             return Err(fail("invalid repository or conflicting working_directory"));
         }
-        if !valid_path(&task.executable)
-            || (task.repository.is_none()
-                && !task.working_directory.as_deref().is_some_and(valid_path))
-        {
+        if let Some(name) = &task.python_environment {
+            if !valid_environment_name(name) || !valid_environment_executable(&task.executable) {
+                return Err(fail(
+                    "invalid Python environment name or executable filename",
+                ));
+            }
+        } else if !valid_path(&task.executable) {
+            return Err(fail("executable must be an absolute path without NUL"));
+        }
+        if task.repository.is_none() && !task.working_directory.as_deref().is_some_and(valid_path) {
             return Err(fail(
-                "executable and working_directory must be absolute paths without NUL",
+                "working_directory must be an absolute path without NUL",
             ));
         }
         if task
@@ -326,6 +347,9 @@ impl Config {
                 "timeout": {"seconds": task.timeout_seconds, "matches_default": task.timeout_seconds == default_timeout()},
                 "cleanup_grace": {"seconds": task.cleanup_grace_seconds, "matches_default": task.cleanup_grace_seconds == default_grace()},
             });
+            if let Some(name) = &task.python_environment {
+                view["definition"]["python_environment"] = serde_json::json!(name);
+            }
         }
         Some(view)
     }

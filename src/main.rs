@@ -34,6 +34,8 @@ fn main() -> ExitCode {
         )
         .map(|()| true),
         #[cfg(target_os = "linux")]
+        Some("python-environment") => rustward::runtime::python::command(args).map(|()| true),
+        #[cfg(target_os = "linux")]
         Some("serve") => service::Options::parse(args)
             .ok_or_else(usage)
             .and_then(service::serve)
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
             _ => Err(usage()),
         },
         #[cfg(target_os = "macos")]
-        Some("serve" | "ctl" | "state" | "web-preview") => Err(
+        Some("serve" | "ctl" | "state" | "web-preview" | "python-environment") => Err(
             "This command requires Linux. For the synthetic console, run just web-preview.".into(),
         ),
         _ => Err(usage()),
@@ -73,6 +75,7 @@ fn usage() -> String {
   rustward validate <rustward.toml>
   rustward serve <rustward.toml> <name> <runtime-catalog> <host-catalog> <work-directory> <runtime-id> <preparation-uid>
     [--web <socket> <https-origin> <proxy-uid> | --web-tcp <ip:port> <public-origin> <proxy-token-file>]
+  rustward python-environment <prepare|activate|inspect> ...
   rustward repository-prepare <repository-root> <execution-uid>
   rustward state <backup|restore|reviews|decide|release|runtime-references|repository-references> ...
   rustward ctl <name> < request.json".into()

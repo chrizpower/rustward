@@ -23,7 +23,8 @@ requirements. Examples illustrate possible wording or layouts.
   when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run ID,
   state, and time. Label the time zone and identify runs that need review.
-  Put inputs and output in run detail.
+  Put inputs and output in run detail. Give Queue its own link in the main
+  navigation so the administrator can see which runs are waiting for dispatch.
 - **Show task definitions by purpose.** Group execution settings, timing,
   arguments, and the input schema. Show arguments in order and let the
   administrator open the declared input for a reference. Mark timing values

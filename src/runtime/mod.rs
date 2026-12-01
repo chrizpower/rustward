@@ -9,6 +9,7 @@ use crate::supervision::Launch;
 mod files;
 pub mod host;
 mod manifest;
+pub mod python;
 mod work;
 use manifest::Manifest;
 pub use work::{WorkDirectory, WorkRoot};
@@ -143,11 +144,15 @@ impl Catalog {
     }
 
     pub fn verify(&self, id: &str) -> Result<VerifiedRuntime, Error> {
-        if !manifest::valid_id(id) {
+        self.verify_version(id, id)
+    }
+
+    fn verify_version(&self, version: &str, id: &str) -> Result<VerifiedRuntime, Error> {
+        if !manifest::valid_id(version) || !manifest::valid_id(id) {
             return Err(Error::Invalid);
         }
         let catalog = self.open_root()?;
-        let root = files::open(&catalog, Path::new(id))?;
+        let root = files::open(&catalog, Path::new(version))?;
         files::protect(&root, self.protection, true, false)?;
         let source = files::manifest(&root, self.protection, self.limits)?;
         let manifest = Manifest::parse(&source, self.limits)?;
@@ -156,7 +161,7 @@ impl Catalog {
         }
         files::verify_tree(&root, &manifest, self.protection, self.limits)?;
         let current_catalog = self.open_root()?;
-        let current = files::open(&current_catalog, Path::new(id))?;
+        let current = files::open(&current_catalog, Path::new(version))?;
         if !files::same_file(&root, &current)? {
             return Err(Error::Changed);
         }
@@ -167,7 +172,7 @@ impl Catalog {
         }
         Ok(VerifiedRuntime {
             id: id.to_owned(),
-            path: self.path.join(id),
+            path: self.path.join(version),
             root,
             manifest,
         })
@@ -186,7 +191,12 @@ impl VerifiedRuntime {
     }
 
     pub fn check_command(&self, launch: &Launch) -> Result<(), Error> {
-        let directory = Path::new(&launch.working_directory);
+        self.check_directory(&launch.working_directory)?;
+        self.check_program(launch)
+    }
+
+    pub(crate) fn check_directory(&self, directory: &str) -> Result<(), Error> {
+        let directory = Path::new(directory);
         if !normal_absolute(directory) {
             return Err(Error::Command);
         }
@@ -198,11 +208,15 @@ impl VerifiedRuntime {
         if !cwd.is_empty() && !self.manifest.directories.iter().any(|path| path == cwd) {
             return Err(Error::Command);
         }
-        self.check_program(launch)
+        Ok(())
     }
 
     pub(crate) fn check_program(&self, launch: &Launch) -> Result<(), Error> {
-        let executable = Path::new(&launch.executable);
+        self.check_credential_helper(launch)?;
+        self.check_executable(Path::new(&launch.executable))
+    }
+
+    pub(crate) fn check_executable(&self, executable: &Path) -> Result<(), Error> {
         if !normal_absolute(executable) {
             return Err(Error::Command);
         }
@@ -219,6 +233,13 @@ impl VerifiedRuntime {
         {
             return Err(Error::Command);
         }
+        let file = files::open(&self.root, Path::new(program)).map_err(|_| Error::Command)?;
+        if !file.metadata().map_err(|_| Error::Command)?.is_file() {
+            return Err(Error::Command);
+        }
+        Ok(())
+    }
+    pub(crate) fn check_credential_helper(&self, launch: &Launch) -> Result<(), Error> {
         if launch.credential_file.is_some()
             && !self
                 .manifest
@@ -226,10 +247,6 @@ impl VerifiedRuntime {
                 .get("bin/systemd-creds")
                 .is_some_and(|file| file.executable)
         {
-            return Err(Error::Command);
-        }
-        let file = files::open(&self.root, Path::new(program)).map_err(|_| Error::Command)?;
-        if !file.metadata().map_err(|_| Error::Command)?.is_file() {
             return Err(Error::Command);
         }
         Ok(())

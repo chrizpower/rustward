@@ -158,7 +158,7 @@ configuration tests build without the Linux service.
 
 External preparation publishes immutable code and dependencies. The service
 verifies the selected runtime and pinned host dependencies before launch.
-Tasks use their admitted executable and working directory. Each run gets
+Tasks normally use their admitted executable and working directory. Each run gets
 separate writable data outside the prepared runtime. The execution account
 holds no privileges that bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
 
@@ -183,6 +183,69 @@ Runs share one UID. A task can read a credential accessible to that UID or
 disclose a value it receives. Host encryption and TPM binding protect the
 stored credential. A privileged process on the running host can capture the
 decrypted value. See [task configuration](../README.md#configure-tasks-and-schedules).
+
+## Shared Python environments
+
+A task can set `python_environment` to a lowercase name of up to 64 characters,
+starting with a letter and using only letters, digits, and hyphens. Set
+`executable` to a filename in that environment's `bin` directory. The same
+argument and input rules apply. Use the usual prepared-runtime working
+directory or a repository checkout. A task without `python_environment`
+continues to use an absolute executable path in its admitted runtime.
+
+Provision `python-environments` beside the runtime catalog. Give the runtime
+preparation account ownership and use the same path and permission rules as the
+runtime catalog. Use only letters, digits, spaces, periods, underscores, and
+hyphens in catalog path components so console script wrappers can use the path.
+Run the commands as the preparation account. Use the execution UID from
+`rustward serve`. Supply an absolute path to administrator-managed Linux
+CPython with the venv module and bundled pip 22.3 or later. Use the same host
+manifest ID as the admitted runtime. Pin the Python installation's host
+dependencies, including its standard library, shared libraries, and any
+launcher or interpreter needed by installed scripts. Use a pinned
+`rustward-exec` that supports shared Python environments.
+[Pip interpreter selection](https://pip.pypa.io/en/stable/topics/python-option/)
+
+```sh
+catalog=/srv/rustward/python-environments
+version=$(rustward python-environment prepare "$catalog" "$execution_uid" \
+  operations "$host_id" /usr/bin/python3 requirements.txt ./wheels)
+rustward python-environment inspect "$catalog" "$execution_uid" operations
+rustward python-environment activate "$catalog" "$execution_uid" operations "$version"
+```
+
+Prepare accepts a UTF-8 requirements file with exact `name==version` pins and
+one or more `--hash=sha256:<digest>` options per requirement. Use a lock for
+the runner's platform and Python version. Include all direct and transitive
+dependencies. The file supports comments and backslash continuations.
+Provide compatible wheel files in a local directory. Preparation uses the
+bundled pip in a temporary installer environment. The target receives only
+the locked wheels. Pip checks hashes and installed dependencies. Rustward
+rejects requirement directives, direct references, and unpinned entries.
+Preparation uses no package index, cache, or task credentials. Keep the lock
+in Git if desired and supply it explicitly to prepare. Git dispatch never
+installs packages.
+
+Prepare creates a fresh version at its final absolute path so installed
+console scripts keep their interpreter paths. Rustward verifies its files,
+permissions, and manifest before publishing it as ready. Inspect lists ready
+versions and the active version. Activate verifies the selected version and
+atomically replaces the active version pointer. Use the same command with a
+retained version ID to roll back. Rustward keeps all published versions. Keep
+them at their original paths for active runs, rollback, and restore. Store the
+catalog alongside other external runtime data when backing up the executor.
+An interrupted preparation can leave an unpublished directory. Only ready
+versions can be activated.
+
+Admission keeps the environment name and executable filename. Dispatch reads
+the active version once, records the version ID with the launch intent, and
+verifies that version against the admitted runtime's host manifest ID. Missing,
+changed, or unlisted executables fail before launch. Each run uses its selected
+directory in `VIRTUAL_ENV` and puts its `bin` directory before the admitted
+runtime's `bin` on `PATH`. The normal per-run credential helper still comes
+from the admitted runtime. Activation affects later dispatches, including
+admitted runs still in the queue. A restart reads the active pointer again
+for new dispatches and retains existing run evidence.
 
 ## Repository preparation
 

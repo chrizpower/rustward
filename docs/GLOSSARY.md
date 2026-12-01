@@ -59,7 +59,9 @@ declared type; it is not a separate input type.
 **Request input validation**: Checking supplied values against the selected
 task's input schema, including inputs that no argument references.
 
-**Executable**: The absolute path to the program selected by a task definition.
+**Executable**: The program selected by a task definition. The definition
+uses an absolute path for a prepared runtime or a filename for a shared
+Python environment.
 
 **Argument**: One value in the ordered list passed to a program. In version 1,
 each configured entry produces exactly one argument. A string with spaces
@@ -225,6 +227,13 @@ execution. Accepted work retains its selected runtime.
 
 **Runtime preparation**: The external step that prepares fixed code and
 dependency revisions before execution.
+
+**Shared Python environment**: A named set of prepared Python environment
+versions that several task definitions can use. For each run, dispatch
+selects the active version. An environment version is one fixed installation
+with its own ID. The administrator requested these relationships on 2026-12-01
+so tasks can share dependencies while fetching Git checkouts independently.
+See [shared Python environments](ARCHITECTURE.md#shared-python-environments).
 
 **Runtime identity**: Identifies one fixed selection of prepared code and
 dependencies. Changing that selection creates a different identity. New verified

@@ -7,6 +7,7 @@ use rustward::{
 };
 fn record() -> Record {
     Record {
+        python_environment_version: None,
         repository_commit: None,
         repository_failure: None,
         start_state: "accepted".into(),

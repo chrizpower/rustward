@@ -56,12 +56,15 @@ test('the console reconnects to the same output and cancels the run', async ({ p
 test('run history and the queue update in place', async ({ context, page, consoleUrl }) => {
   const operator = await context.newPage();
   await operator.goto(consoleUrl + '/#runs/queued');
+  await expect(operator).toHaveURL(/#queue$/);
+  await expect(operator.getByRole('link', { name: 'Queue', exact: true }))
+    .toHaveAttribute('aria-current', 'page');
   await operator.getByRole('button', { name: /Pause dispatch$/ }).click();
   await expect(operator.getByRole('button', { name: /Resume dispatch$/ })).toBeVisible();
   await task(operator, consoleUrl, 'Long task');
   await page.goto(consoleUrl + '/#runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
-  const queue = page.getByRole('link', { name: 'Queued runs' });
+  const queue = page.getByRole('link', { name: 'Queue', exact: true });
   await queue.focus();
 
   await operator.getByRole('button', { name: 'Run task' }).click();
@@ -69,10 +72,12 @@ test('run history and the queue update in place', async ({ context, page, consol
   await expect(row).toContainText('Queued');
   await expect(queue).toBeFocused();
   await queue.press('Enter');
+  await expect(page).toHaveURL(/#queue$/);
+  await expect(queue).toHaveAttribute('aria-current', 'page');
   await expect(row).toContainText('Queued');
   await page.getByRole('button', { name: /Resume dispatch$/ }).click();
   await expect(page.getByText('No queued runs.')).toBeVisible();
-  await page.getByRole('link', { name: 'All runs' }).click();
+  await page.getByRole('link', { name: 'Runs', exact: true }).click();
   await expect(row).toContainText('Running');
 
   await operator.getByRole('button', { name: 'Cancel run' }).click();
@@ -195,7 +200,7 @@ test('completed output shows when capture was truncated', async ({ page, console
   await expect(page.getByLabel('Standard output')).toContainText('Task started');
 });
 
-test('keyboard submission respects dispatch pause and the queued runs filter', async ({ page, consoleUrl }) => {
+test('keyboard submission respects dispatch pause and shows the run in Queue', async ({ page, consoleUrl }) => {
   await task(page, consoleUrl, 'Example task');
   const pause = page.getByRole('banner').getByRole('button', { name: /Pause dispatch$/ });
   await expect(pause).toBeEnabled();
@@ -206,10 +211,9 @@ test('keyboard submission respects dispatch pause and the queued runs filter', a
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
   const run = page.url();
 
-  const runs = page.getByRole('link', { name: 'Runs', exact: true });
-  await runs.press('Enter');
-  await expect(runs).toHaveAttribute('aria-current', 'page');
-  await page.getByRole('link', { name: 'Queued runs' }).press('Enter');
+  const queue = page.getByRole('link', { name: 'Queue', exact: true });
+  await queue.press('Enter');
+  await expect(queue).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'ordinary', exact: true })).toHaveCount(1);
   await expect(page.getByText('Runtime: synthetic', { exact: true })).toBeVisible();
@@ -339,8 +343,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('button', { name: 'Pause schedule', exact: true }))
       .toHaveAccessibleDescription(/Queued runs can still start/);
     await expect(page.getByRole('banner').getByRole('button', { name: /Pause dispatch$/ })).toBeEnabled();
-    await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
-    await page.getByRole('link', { name: 'Queued runs' }).press('Enter');
+    await page.getByRole('link', { name: 'Queue', exact: true }).press('Enter');
     await checkView('Queue');
     await expect(page.getByRole('banner').getByRole('button', { name: /Pause dispatch$/ }))
       .toHaveAccessibleDescription(/Active runs continue/);

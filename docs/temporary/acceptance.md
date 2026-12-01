@@ -121,6 +121,10 @@ normal failure limits. A timeout is a failure, not cleanup evidence.
   second workload start, completes local cleanup with Interruption and review,
   and checks that another admitted run stays queued. This does not pass A06,
   which requires remote-work evidence.
+- The shared Python environment check uses two Git task definitions and real
+  systemd units. It checks hash rejection, independent Git and environment
+  changes, the version held by an active run, service restart, and rollback.
+  The runner adds `python-environments.json` to the acceptance evidence.
 
 A01/A02 require Completed/Success, exit code 0, retained execution identity,
 confirmed cleanup, no review or capture failure, synchronized non-recovered

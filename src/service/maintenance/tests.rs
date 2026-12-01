@@ -434,6 +434,7 @@ fn backup_does_not_upgrade_the_source_database() {
         ALTER TABLE launches DROP COLUMN repository_commit;
         ALTER TABLE launches DROP COLUMN repository_manifest;
         ALTER TABLE launches DROP COLUMN repository_failure;
+        ALTER TABLE launches DROP COLUMN python_environment_version;
         PRAGMA user_version=8;",
         )
         .unwrap();

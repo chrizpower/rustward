@@ -54,6 +54,29 @@ impl Profile {
             runtime: runtime.into(),
         })
     }
+    pub(crate) fn with_python_environment(mut self, path: &Path) -> Result<Self, Error> {
+        let directory = path.to_str().ok_or(Error::InvalidRequest)?;
+        if !crate::runtime::normal_absolute(path)
+            || directory.len() > 4096
+            || directory.contains([':', '\0'])
+        {
+            return Err(Error::InvalidRequest);
+        }
+        self.environment.insert(
+            "PATH".into(),
+            format!("{directory}/bin:{}/bin", self.runtime),
+        );
+        self.environment
+            .insert("VIRTUAL_ENV".into(), directory.into());
+        self.environment
+            .insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());
+        Ok(self)
+    }
+
+    pub(crate) fn python_environment(&self) -> Option<&str> {
+        self.environment.get("VIRTUAL_ENV").map(String::as_str)
+    }
+
     pub fn launcher(&self) -> &str {
         &self.launcher
     }

@@ -100,6 +100,8 @@ decision on 2026-11-20.
   Admission fixes the source and branch. Before launch, record the commit
   observed by the fetch. Use its read-only checkout through completion,
   including after a force-push. Fetch failure prevents launch.
+- **Shared Python environments:** The operator prepares them offline.
+  Dispatch pins the active version per run.
 - **Reason and cost:** Keep runtimes stable and pick up branch updates while
   queued. Dispatch needs remote access. Referenced trees need storage.
 - **Check:** Change the runtime and branch while queued and again while active.
