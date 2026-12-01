@@ -4,10 +4,10 @@ Rustward is a small Rust task executor for one trusted administrator. The local
 service runs generic commands through a dedicated systemd user manager.
 It supports manual admission, UTC scheduling, live configuration reload,
 cancellation, recovery, review, and bounded output capture. Ansible is the
-first workload. A private web console supports task submission, run output,
-schedule controls, and review. Rustward expires eligible history by age and
-supports offline application-state backup and restore, structured service logs,
-and private monitoring routes.
+first workload. A private web console supports task definition inspection,
+task submission, run output, schedule controls, and review. Rustward expires
+eligible history by age and supports offline application-state backup and
+restore, structured service logs, and private monitoring routes.
 
 Validate the synthetic configuration:
 
@@ -29,6 +29,10 @@ the roots. Publish a complete configuration directory, then reload through
 `rustward ctl` with `{"command":"reload"}`.
 `rustward validate` checks definitions and their references without opening
 the state database or running commands.
+
+In the console, select **View definition** beside a task to inspect its
+execution settings, timing, arguments, and input schema. Select an input
+reference in **Arguments** to see its definition.
 
 Use the [example task](examples/tasks/synthetic-report.toml) as a template.
 Each argument specifies one literal or references one declared input. An input

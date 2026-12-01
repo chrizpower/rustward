@@ -18,6 +18,18 @@ export type Inputs = Record<string, FormValue>;
 
 export type TaskCard = { id: string; label: string };
 export type Task = TaskCard & { inputs: Input[] };
+export type TaskTiming = { seconds: number; matches_default: boolean };
+export type TaskDefinition = Task & {
+  definition: {
+    executable: string;
+    working_directory: string | null;
+    repository: { source: string; branch: string; directory?: string } | null;
+    credential_file: string | null;
+    arguments: ({ literal: string } | { input: string })[];
+    timeout: TaskTiming;
+    cleanup_grace: TaskTiming;
+  };
+};
 type Phase = 'Queued' | 'Launching' | 'Running' | 'CleaningUp' | 'Completed';
 type Result = 'Cancellation' | 'Success' | 'Failure' | 'Interruption' | 'Timeout';
 type RunState = { phase: Phase; result: Result | null };
@@ -123,6 +135,7 @@ export type ServiceStatus = {
 type Operations = {
   tasks: [{ after?: string }, TaskCard[]];
   task: [{ task_id: string }, Task];
+  task_definition: [{ task_id: string }, TaskDefinition];
   submit: [{ key: string; task_id: string; inputs: Inputs }, Admission];
   runs: [{ queued: boolean; before?: number }, RunRow[]];
   schedules: [{ after?: string }, Schedule[]];

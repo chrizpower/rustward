@@ -217,8 +217,28 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
         api(json!({"operation":"tasks","after":"synthetic-report"})).1["ok"],
         json!([])
     );
-    assert!(
-        api(json!({"operation":"task","task_id":"synthetic-report"})).1["ok"]["inputs"].is_array()
+    let form = api(json!({"operation":"task","task_id":"synthetic-report"})).1;
+    assert!(form["ok"]["inputs"].is_array());
+    assert!(form["ok"].get("definition").is_none());
+    assert_eq!(
+        api(json!({"operation":"task_definition","task_id":"missing"})).0,
+        422
+    );
+    let (status, details) =
+        api(json!({"operation":"task_definition","task_id":"synthetic-report"}));
+    assert_eq!(status, 200);
+    assert_eq!(details["ok"]["inputs"], form["ok"]["inputs"]);
+    assert_eq!(
+        details["ok"]["definition"],
+        json!({
+            "executable": "/synthetic/runtime/bin/report",
+            "working_directory": "/synthetic/runtime",
+            "repository": null,
+            "credential_file": null,
+            "arguments": [{"literal":"--name"},{"input":"name"},{"input":"count"},{"input":"enabled"}],
+            "timeout": {"seconds":3600,"matches_default":true},
+            "cleanup_grace": {"seconds":30,"matches_default":true},
+        })
     );
     assert!(api(json!({"operation":"schedules"})).1["ok"][0]["next_ms"].is_number());
     control(json!({"command":"schedule_pause"}));

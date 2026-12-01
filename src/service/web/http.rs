@@ -28,6 +28,7 @@ use super::{Call, Listener, Operation, Response, proxy_token::ProxyToken};
 
 const REQUEST_LIMIT: usize = 128 * 1024;
 const RESPONSE_LIMIT: usize = 512 * 1024;
+const TASK_DEFINITION_RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(3);
 
 pub(super) struct Site {
@@ -166,6 +167,11 @@ async fn route(
             let Ok(operation) = serde_json::from_slice::<Operation>(&body.to_bytes()) else {
                 return error(StatusCode::BAD_REQUEST, "Invalid request");
             };
+            let response_limit = if matches!(operation, Operation::TaskDefinition { .. }) {
+                TASK_DEFINITION_RESPONSE_LIMIT
+            } else {
+                RESPONSE_LIMIT
+            };
             let (send, receive) = oneshot::channel();
             if sender.try_send((operation, send)).is_err() {
                 return error(StatusCode::SERVICE_UNAVAILABLE, "Service is busy");
@@ -174,7 +180,7 @@ async fn route(
                 return error(StatusCode::SERVICE_UNAVAILABLE, "Service did not reply");
             };
             let body = serde_json::to_vec(&reply).expect("JSON response");
-            if body.len() > RESPONSE_LIMIT {
+            if body.len() > response_limit {
                 return error(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Response exceeds the size limit",

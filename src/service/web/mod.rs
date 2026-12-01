@@ -56,6 +56,9 @@ enum Operation {
     Task {
         task_id: String,
     },
+    TaskDefinition {
+        task_id: String,
+    },
     Submit {
         key: String,
         task_id: String,
@@ -274,7 +277,11 @@ impl Web {
             )),
             Operation::Task { task_id } => service
                 .config
-                .task_form(&task_id)
+                .task_view(&task_id, false)
+                .ok_or(Error::InvalidInputs),
+            Operation::TaskDefinition { task_id } => service
+                .config
+                .task_view(&task_id, true)
                 .ok_or(Error::InvalidInputs),
             Operation::Submit {
                 key,

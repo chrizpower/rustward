@@ -10,6 +10,7 @@
   import ServiceStatus from './ServiceStatus.svelte';
   import ThemeControl from './ThemeControl.svelte';
   import TaskForm from './TaskForm.svelte';
+  import TaskDefinition from './TaskDefinition.svelte';
   import { errorMessage, href, label, utc, type Actions } from './view';
 
   const navigation = [
@@ -32,7 +33,7 @@
     clearError: () => { error = ''; },
     showError: issue => { error = errorMessage(issue); },
   };
-  const activeSection = $derived(section === 'task' ? 'tasks' : section === 'run' ? 'runs' :
+  const activeSection = $derived(section === 'task' || section === 'task-definition' ? 'tasks' : section === 'run' ? 'runs' :
     section === 'schedule' ? 'schedules' : section);
 
   function render() {
@@ -110,6 +111,8 @@
           feedback = 'Request accepted.';
           location.hash = href('run', run.run_id);
         }} />
+      {:else if section === 'task-definition'}
+        <TaskDefinition {id} {actions} />
       {:else if section === 'runs'}
         {@const queued = id === 'queued'}
         <div class="page-heading">
@@ -203,6 +206,8 @@
             <div class="entry">
               <a href={href('task', task.id)}>{task.label}</a>
               <span class="muted">{task.id}</span>
+              <a class="task-definition-link" href={href('task-definition', task.id)}
+                aria-label={`View definition for ${task.label} (${task.id})`}>View definition</a>
             </div>
           {/snippet}
         </PagedList>

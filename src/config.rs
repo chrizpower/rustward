@@ -300,7 +300,11 @@ impl Config {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn task_form(&self, id: &str) -> Option<serde_json::Value> {
+    pub(crate) fn task_view(
+        &self,
+        id: &str,
+        include_definition: bool,
+    ) -> Option<serde_json::Value> {
         let task = self.tasks.iter().find(|task| task.id == id)?;
         let inputs: Vec<_> = task.inputs.iter().map(|input| {
             let display = |value: &Value| match value {
@@ -311,7 +315,19 @@ impl Config {
                 "default":input.default.as_ref().map(display),
                 "choices":input.choices.as_ref().map(|values| values.iter().map(display).collect::<Vec<_>>())})
         }).collect();
-        Some(serde_json::json!({"id":task.id,"label":task.label,"inputs":inputs}))
+        let mut view = serde_json::json!({"id":task.id,"label":task.label,"inputs":inputs});
+        if include_definition {
+            view["definition"] = serde_json::json!({
+                "executable": task.executable,
+                "working_directory": task.working_directory,
+                "repository": task.repository,
+                "credential_file": task.credential_file,
+                "arguments": task.arguments,
+                "timeout": {"seconds": task.timeout_seconds, "matches_default": task.timeout_seconds == default_timeout()},
+                "cleanup_grace": {"seconds": task.cleanup_grace_seconds, "matches_default": task.cleanup_grace_seconds == default_grace()},
+            });
+        }
+        Some(view)
     }
 
     #[cfg(target_os = "linux")]
@@ -382,6 +398,46 @@ impl TaskDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn task_view_preserves_repository_settings_and_exact_input_values() {
+        let mut config = load("examples/rustward.toml").unwrap();
+        config.tasks[0] = toml::from_str(
+            r#"
+label = "Repository report"
+executable = "/synthetic/runtime/bin/report"
+credential_file = "report-key"
+timeout_seconds = 75
+arguments = [{input = "count"}, {literal = ""}, {input = "count"}]
+inputs = [{id = "count", type = "integer", default = 9223372036854775807}]
+[repository]
+source = "operations"
+branch = "release/stable"
+directory = "reports"
+"#,
+        )
+        .unwrap();
+        config.tasks[0].id = "reports/repository".into();
+        validate_tasks(&config.tasks).unwrap();
+        let view = config.task_view("reports/repository", true).unwrap();
+        let definition = &view["definition"];
+        assert_eq!(view["inputs"][0]["default"], "9223372036854775807");
+        assert_eq!(definition["working_directory"], serde_json::Value::Null);
+        assert_eq!(definition["credential_file"], "report-key");
+        assert_eq!(
+            definition["repository"],
+            serde_json::json!({"source":"operations","branch":"release/stable","directory":"reports"})
+        );
+        assert_eq!(
+            definition["arguments"],
+            serde_json::json!([{"input":"count"},{"literal":""},{"input":"count"}])
+        );
+        assert_eq!(
+            definition["timeout"],
+            serde_json::json!({"seconds":75,"matches_default":false})
+        );
+    }
 
     #[test]
     fn checks_complete_identity_uniqueness_and_components() {

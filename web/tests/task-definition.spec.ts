@@ -1,0 +1,42 @@
+import { expect } from '@playwright/test';
+import { test } from './fixtures';
+
+test('view a task definition and inspect its input reference', async ({ page, consoleUrl }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(consoleUrl);
+  await page.getByRole('link', { name: 'View definition for Example task (ordinary)' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Example task' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Console' }).getByRole('link', { name: 'Tasks' }))
+    .toHaveAttribute('aria-current', 'page');
+  const execution = page.getByRole('region', { name: 'Execution' });
+  await expect(execution).toContainText('/synthetic/task');
+  await expect(execution).toContainText('None configured');
+  const timing = page.getByRole('region', { name: 'Timing' });
+  await expect(timing).toContainText('1 hour');
+  await expect(timing).toContainText('30 seconds');
+  await expect(timing.getByText('Default value')).toHaveCount(2);
+
+  const argumentsSection = page.getByRole('region', { name: 'Arguments' });
+  await expect(argumentsSection.getByRole('listitem')).toHaveText(['"ordinary"Literal', 'nameInput reference']);
+  const reference = argumentsSection.getByRole('button', { name: 'name Input reference' });
+  await reference.press('Enter');
+  await expect(reference).toHaveAttribute('aria-expanded', 'true');
+  await expect(argumentsSection.getByRole('heading', { name: 'Input name' })).toBeVisible();
+  await expect(reference).toBeFocused();
+  await reference.press('Enter');
+  await expect(reference).toHaveAttribute('aria-expanded', 'false');
+
+  const schema = page.getByRole('table', { name: 'Input schema' });
+  await expect(schema.getByRole('row', { name: /mode.*String.*"fast".*"slow"/ })).toBeVisible();
+  await expect(schema.getByRole('row', { name: /enabled.*Boolean.*true.*Both values/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByRole('link', { name: 'Run task', exact: true }).click();
+  await expect(page.getByLabel('name', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run task', exact: true })).toBeVisible();
+});
+
+test('a missing task definition reports its error', async ({ page, consoleUrl }) => {
+  await page.goto(consoleUrl + '/#task-definition/missing');
+  await expect(page.getByRole('alert')).toHaveText('This task definition is unavailable.');
+  await expect(page.getByRole('link', { name: 'Run task', exact: true })).toHaveCount(0);
+});

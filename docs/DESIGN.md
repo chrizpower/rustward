@@ -24,6 +24,10 @@ requirements. Examples illustrate possible wording or layouts.
 - **Put the next decision first.** In run history, show the task, run ID,
   state, and time. Label the time zone and identify runs that need review.
   Put inputs and output in run detail.
+- **Show task definitions by purpose.** Group execution settings, timing,
+  arguments, and the input schema. Show arguments in order and let the
+  administrator open the declared input for a reference. Mark timing values
+  that match the schema default.
 - **Use consistent controls and language.** Use the same state labels in list
   and detail views. Use sentence case for controls. Follow IBM Carbon
   patterns for tables and forms.

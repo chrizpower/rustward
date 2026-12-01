@@ -1,39 +1,6 @@
-import { test as base, expect, type Page, type Request } from '@playwright/test';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
+import { expect, type Page, type Request } from '@playwright/test';
+import { test } from './fixtures';
 import type { ApiRequest, ApiResponse } from '../src/api';
-
-const test = base.extend<{ consoleUrl: string }>({
-  consoleUrl: async ({}, use) => {
-    const binary = process.env.RUSTWARD_WEB_BINARY;
-    if (!binary) throw new Error('Run browser tests with just web-test.');
-    const daemon = spawn(binary, ['web-preview'], { stdio: ['ignore', 'pipe', 'inherit'] });
-    const exited = once(daemon, 'exit');
-    const lines = createInterface({input: daemon.stdout});
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const url = await Promise.race([
-        once(lines, 'line').then(([line]) => {
-          const match = /^Rustward preview: (http:\/\/127\.0\.0\.1:\d+)$/.exec(line);
-          if (!match) throw new Error(line);
-          return match[1];
-        }),
-        exited.then(([code]) => { throw new Error(`Preview exited with status ${code}`); }),
-        new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Preview startup timed out')), 5000); }),
-      ]);
-      clearTimeout(timeout);
-      await use(url);
-    } finally {
-      clearTimeout(timeout);
-      lines.close();
-      daemon.kill('SIGTERM');
-      const force = setTimeout(() => daemon.kill('SIGKILL'), 3500);
-      await exited;
-      clearTimeout(force);
-    }
-  },
-});
 
 async function task(page: Page, url: string, label: string) {
   await page.goto(url);
@@ -133,7 +100,7 @@ test('list refresh keeps loaded pages and retries after a failed request', async
 
   tasks.unshift({ id: 'task-00', label: 'New task' });
   fail = false;
-  await expect(page.getByRole('link', { name: 'New task' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New task', exact: true })).toBeVisible();
   await expect(last).toBeFocused();
   await expect(page.getByText('Could not refresh. TasksUnavailable')).toHaveCount(0);
 });
