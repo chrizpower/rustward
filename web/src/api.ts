@@ -140,7 +140,7 @@ type Operations = {
   task: [{ task_id: string }, Task];
   task_definition: [{ task_id: string }, TaskDefinition];
   submit: [{ key: string; task_id: string; inputs: Inputs }, Admission];
-  runs: [{ queued: boolean; before?: number }, RunRow[]];
+  runs: [{ queued?: boolean; unfinished?: boolean; before?: number }, RunRow[]];
   schedules: [{ after?: string }, Schedule[]];
   output: [{ run_id: string; include_inputs?: boolean } & Record<StreamName, number>, Output];
 };
@@ -149,6 +149,7 @@ type Commands = {
   service_status: [Record<never, never>, ServiceStatus];
   pause: [Record<never, never>, null];
   resume: [Record<never, never>, null];
+  status: [{ run_id: string }, RunState | null];
   cancel: [{ run_id: string }, { status: string }];
   reviews: [{ after: string | null }, Review[]];
   acknowledge: [{ acknowledgement_id: string; review: Review; note: string }, Acknowledgement];

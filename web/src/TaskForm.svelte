@@ -2,19 +2,21 @@
   import { onMount, tick } from 'svelte';
   import { api, ApiError, control, inputChoices, type Admission, type Input, type Inputs, type Task } from './api';
   import TaskInput from './TaskInput.svelte';
-  import { readSession, type Actions } from './view';
+  import { readSession, submissionKey, type Actions } from './view';
 
   type Pending = { key: string; inputs: Inputs };
   type Field = { input: Input; value: string; empty: boolean };
-  let { id, actions, openRun }: {
+  let { id, definition, actions, openRun, busy = $bindable(false) }: {
     id: string;
+    definition?: Task;
     actions: Actions;
     openRun: (run: Admission) => void;
+    busy?: boolean;
   } = $props();
   let task = $state<Task>();
+  let loading = $state(true);
   let fields = $state<Field[]>([]);
   let pending = $state(false);
-  let busy = $state(false);
   let errors = $state<{ id: string; message: string }[]>([]);
   let summary = $state<HTMLDivElement>();
 
@@ -32,11 +34,12 @@
     }
     return '';
   }
-  const stash = $derived('rustward-submit-' + id);
+  const stash = $derived(submissionKey(id));
   const finalErrors = ['InvalidInputs', 'QueueFull', 'TooLarge', 'InvalidKey', 'PayloadConflict'];
 
   onMount(() => {
-    api('task', { task_id: id }).then(value => {
+    const controller = new AbortController();
+    function initialize(value: Task) {
       const previous = readSession<Pending>(stash);
       fields = value.inputs.map(input => {
         const initial = previous ? (previous.inputs[input.id]?.value ?? null) : input.default;
@@ -50,7 +53,16 @@
       });
       pending = previous !== null;
       task = value;
-    }).catch(actions.showError);
+    }
+    if (definition) {
+      initialize(definition);
+    } else {
+      api('task', { task_id: id }, controller.signal)
+        .then(initialize)
+        .catch(error => { if (!controller.signal.aborted) actions.showError(error); })
+        .finally(() => { loading = false; });
+    }
+    return () => controller.abort();
   });
 
   async function focusErrors() {
@@ -71,6 +83,7 @@
       return;
     }
     busy = true;
+    let admitted: Admission | undefined;
     try {
       const inputs: Inputs = Object.create(null);
       for (const { input, value, empty } of fields) {
@@ -95,9 +108,9 @@
         saved = { key: (await control('issue_key', {})).key, inputs };
         sessionStorage.setItem(stash, JSON.stringify(saved));
       }
-      const run = await api('submit', { key: saved.key, task_id: id, inputs: saved.inputs });
+      admitted = await api('submit', { key: saved.key, task_id: id, inputs: saved.inputs });
       sessionStorage.removeItem(stash);
-      openRun(run);
+      pending = false;
     } catch (error) {
       if (error instanceof ApiError && error.serviceError && finalErrors.includes(error.message)) {
         sessionStorage.removeItem(stash);
@@ -114,11 +127,11 @@
     } finally {
       busy = false;
     }
+    if (admitted) openRun(admitted);
   }
 </script>
 
 {#if task}
-  <h1>{task.label}</h1>
   <form class="panel" novalidate onsubmit={submit}>
     {#if errors.length}
       <div class="error-summary" role="group" aria-labelledby="input-error-heading" tabindex="-1" bind:this={summary}>
@@ -141,6 +154,6 @@
     {/if}
     <button type="submit" class="primary" disabled={busy}>{pending ? 'Retry submission' : 'Run task'}</button>
   </form>
-{:else}
-  <h1>Run task</h1>
+{:else if loading}
+  <p class="muted">Loading inputs…</p>
 {/if}

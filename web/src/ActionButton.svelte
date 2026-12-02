@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import type { Actions } from './view';
 
-  let { action, actions, children, disabled = false, primary = false, destructive = false, describedBy }: {
+  let { action, actions, children, disabled = false, primary = false, destructive = false, describedBy, name }: {
     action: () => Promise<unknown>;
     actions: Actions;
     children: Snippet;
@@ -10,6 +10,7 @@
     primary?: boolean;
     destructive?: boolean;
     describedBy?: string;
+    name?: string;
   } = $props();
   let busy = $state(false);
 
@@ -27,6 +28,7 @@
   }
 </script>
 
-<button type="button" class:primary class:destructive disabled={disabled} aria-disabled={busy || undefined} aria-describedby={describedBy} onclick={click}>
+<button type="button" class:primary class:destructive disabled={disabled} aria-disabled={busy || undefined}
+  aria-describedby={describedBy} aria-label={name} onclick={click}>
   {@render children()}
 </button>

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, control, type StreamName } from './api';
   import ActionButton from './ActionButton.svelte';
-  import { href, label, type Actions } from './view';
+  import { cancellationMessage, href, label, type Actions } from './view';
 
   let { id, actions }: { id: string; actions: Actions } = $props();
   const names: StreamName[] = ['stdout', 'stderr'];
@@ -93,14 +93,7 @@
   {#if canCancel}
     <ActionButton {actions} destructive action={async () => {
       const reply = await control('cancel', { run_id: id });
-      result = ({
-        Recorded: 'Cancellation requested. Rustward is stopping the local processes.',
-        Cancelled: 'Run cancelled.',
-        AlreadyCancelled: 'The run was already cancelled.',
-        AlreadyEnded: 'The run already ended.',
-        NotActive: 'The run is no longer active.',
-        NotFound: 'Rustward could not find the run.',
-      } as Record<string, string>)[reply.status] ?? reply.status;
+      result = cancellationMessage(reply.status);
     }}>Cancel run</ActionButton>
   {/if}
 </div>

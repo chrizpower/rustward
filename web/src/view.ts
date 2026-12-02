@@ -33,3 +33,20 @@ export function href(section: string, id?: string) {
 export function readSession<T>(key: string): T | null {
   return JSON.parse(sessionStorage.getItem(key) ?? 'null');
 }
+
+export function submissionKey(taskId: string) {
+  return 'rustward-submit-' + taskId;
+}
+
+const cancellationMessages: ReadonlyMap<string, string> = new Map([
+  ['Recorded', 'Cancellation requested. Rustward is stopping the local processes.'],
+  ['Cancelled', 'Run cancelled.'],
+  ['AlreadyCancelled', 'The run was already cancelled.'],
+  ['AlreadyEnded', 'The run already ended.'],
+  ['NotActive', 'The run is no longer active.'],
+  ['NotFound', 'Rustward could not find the run.'],
+]);
+
+export function cancellationMessage(status: string) {
+  return cancellationMessages.get(status) ?? status;
+}

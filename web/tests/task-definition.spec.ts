@@ -4,7 +4,8 @@ import { test } from './fixtures';
 test('view a task definition and inspect its input reference', async ({ page, consoleUrl }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(consoleUrl);
-  await page.getByRole('link', { name: 'View definition for Example task (ordinary)' }).click();
+  await page.getByRole('link', { name: 'Example task', exact: true }).click();
+  await expect(page).toHaveURL(/#task\/ordinary$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Example task' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Console' }).getByRole('link', { name: 'Tasks' }))
     .toHaveAttribute('aria-current', 'page');
@@ -30,13 +31,16 @@ test('view a task definition and inspect its input reference', async ({ page, co
   await expect(schema.getByRole('row', { name: /mode.*String.*"fast".*"slow"/ })).toBeVisible();
   await expect(schema.getByRole('row', { name: /enabled.*Boolean.*true.*Both values/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  await page.getByRole('link', { name: 'Run task', exact: true }).click();
+  await page.getByRole('button', { name: 'Run task', exact: true }).click();
+  await expect(page).toHaveURL(/#task\/ordinary$/);
+  await expect(execution).toBeVisible();
   await expect(page.getByLabel('name', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run task', exact: true })).toBeVisible();
 });
 
-test('a missing task definition reports its error', async ({ page, consoleUrl }) => {
+test('an old definition link redirects and reports a missing task', async ({ page, consoleUrl }) => {
   await page.goto(consoleUrl + '/#task-definition/missing');
+  await expect(page).toHaveURL(/#task\/missing$/);
   await expect(page.getByRole('alert')).toHaveText('This task definition is unavailable.');
-  await expect(page.getByRole('link', { name: 'Run task', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run task', exact: true })).toHaveCount(0);
 });

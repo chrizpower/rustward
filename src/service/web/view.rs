@@ -20,6 +20,7 @@ pub(super) fn runs(
     config: &Config,
     before: Option<i64>,
     queued: bool,
+    unfinished: bool,
 ) -> Result<Value, Error> {
     store.perform(|db| {
         let mut query = db
@@ -27,11 +28,12 @@ pub(super) fn runs(
                 "SELECT sequence,runs.run_id,task_id,phase,result,schedule_id,due_ms,runtime_id,
                     dispatched_at,completed_at,coalesce(review_required,0),admitted_at,json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),repository_commit
              FROM runs LEFT JOIN occurrences USING(run_id) LEFT JOIN launches USING(run_id)
-             WHERE sequence<?1 AND (?2=0 OR phase='queued') ORDER BY sequence DESC LIMIT 20",
+             WHERE sequence<?1 AND (?2=0 OR phase='queued') AND (?3=0 OR phase!='completed')
+             ORDER BY sequence DESC LIMIT 20",
             )
             .map_err(storage)?;
         let rows = query
-            .query_map(params![before.unwrap_or(i64::MAX), queued], |row| {
+            .query_map(params![before.unwrap_or(i64::MAX), queued, unfinished], |row| {
                 let task_id: String = row.get(2)?;
                 Ok(json!({
                     "sequence": row.get::<_, i64>(0)?,

@@ -68,6 +68,8 @@ enum Operation {
         before: Option<i64>,
         #[serde(default)]
         queued: bool,
+        #[serde(default)]
+        unfinished: bool,
     },
     Schedules {
         after: Option<String>,
@@ -309,9 +311,17 @@ impl Web {
                 }
                 Ok(super::requests::submission_response(result?))
             }
-            Operation::Runs { before, queued } => {
-                view::runs(&mut service.store, &service.config, before, queued)
-            }
+            Operation::Runs {
+                before,
+                queued,
+                unfinished,
+            } => view::runs(
+                &mut service.store,
+                &service.config,
+                before,
+                queued,
+                unfinished,
+            ),
             Operation::Schedules { after } => {
                 let now = chrono::DateTime::from_timestamp_millis(crate::admission::utc_ms()?)
                     .ok_or(Error::Storage)?;

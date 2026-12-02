@@ -1,0 +1,89 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { api, control, type Admission, type RunRow } from './api';
+  import ActionButton from './ActionButton.svelte';
+  import PagedList from './PagedList.svelte';
+  import RunTable from './RunTable.svelte';
+  import TaskForm from './TaskForm.svelte';
+  import { cancellationMessage, href, label, type Actions } from './view';
+
+  let { actions }: { actions: Actions } = $props();
+  let selectedTask = $state<string>();
+  let busy = $state(false);
+  let feedback = $state('');
+  let feedbackRun = $state<string>();
+  let status: HTMLDivElement;
+
+  async function showResult(message: string, runId?: string) {
+    feedback = message;
+    feedbackRun = runId;
+    await tick();
+    status?.focus();
+  }
+
+  async function submitted(run: Admission) {
+    selectedTask = undefined;
+    if (run.status === 'history_removed') {
+      await showResult(`Request accepted. Run ${run.run_id} has expired from history.`);
+      return;
+    }
+    const accepted = 'Request accepted.';
+    await showResult(accepted, run.run_id);
+    try {
+      const state = await control('status', { run_id: run.run_id });
+      if (state && feedback === accepted && feedbackRun === run.run_id) {
+        feedback = [accepted, label(state.phase), state.result].filter(Boolean).join(' · ');
+      }
+    } catch (error) {
+      if (feedback === accepted && feedbackRun === run.run_id) actions.showError(error);
+    }
+  }
+
+  async function cancel(run: RunRow) {
+    const reply = await control('cancel', { run_id: run.run_id });
+    await showResult(cancellationMessage(reply.status), reply.status === 'NotFound' ? undefined : run.run_id);
+  }
+</script>
+
+<h1>Tasks</h1>
+<div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
+  {feedback}{#if feedbackRun} <a href={href('run', feedbackRun)}>Run {feedbackRun}</a>{/if}
+</div>
+<PagedList {actions} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
+  {#snippet row(task)}
+    {@const open = selectedTask === task.id}
+    <div class="entry">
+      <a href={href('task', task.id)}>{task.label}</a>
+      <span class="muted">{task.id}</span>
+      <button class="task-run-button" type="button" aria-expanded={open} aria-controls={'run-form-' + task.id}
+        aria-label={open ? `Hide run form for ${task.id}` : `Run task ${task.id}`} disabled={busy}
+        onclick={() => { selectedTask = open ? undefined : task.id; }}>
+        {open ? 'Hide run form' : 'Run task'}
+      </button>
+      <div class="task-run-form" id={'run-form-' + task.id} hidden={!open}>
+        {#if open}<TaskForm id={task.id} {actions} openRun={submitted} bind:busy />{/if}
+      </div>
+    </div>
+  {/snippet}
+</PagedList>
+
+<h2>Queued and active runs</h2>
+<PagedList {actions} load={(before: number | undefined, signal) => api('runs', { unfinished: true, before }, signal)}
+  cursor={run => run.sequence} empty="No queued or active runs." more="Show more runs">
+  {#snippet list(runs)}
+    <RunTable {runs} name="Queued and active runs">
+      {#snippet runAction(run)}
+        {#if !run.result}
+          <ActionButton {actions} destructive action={() => cancel(run)} name={`Cancel run ${run.run_id}`}>Cancel run</ActionButton>
+        {/if}
+      {/snippet}
+    </RunTable>
+  {/snippet}
+</PagedList>
+
+<style>
+  .task-run-button { margin-inline-start: auto; }
+  .task-run-form { flex-basis: 100%; min-width: 0; }
+  .entry .muted, .feedback { overflow-wrap: anywhere; }
+  .task-run-form :global(form) { border: 0; padding: 0; }
+</style>

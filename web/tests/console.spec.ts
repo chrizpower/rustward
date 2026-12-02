@@ -5,6 +5,7 @@ import type { ApiRequest, ApiResponse } from '../src/api';
 async function task(page: Page, url: string, label: string) {
   await page.goto(url);
   await page.getByRole('link', {name: label, exact: true}).click();
+  await page.getByRole('button', { name: 'Run task', exact: true }).click();
   await page.getByLabel('name', {exact: true}).fill('sample');
 }
 
@@ -37,7 +38,7 @@ test('a lost response and page reload reuse the same admission', async ({ page, 
   await page.getByRole('link', {name: 'Runs', exact: true}).click();
   const history = page.getByRole('table', { name: 'Run history' });
   await expect(history.getByRole('link', { name: `View run ${firstRun}`, exact: true })).toHaveCount(1);
-  await expect(history.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task-definition/ordinary');
+  await expect(history.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task/ordinary');
 });
 
 test('the console reconnects to the same output and cancels the run', async ({ page, consoleUrl }) => {
@@ -165,7 +166,7 @@ test('schedule details refresh and schedule and dispatch pauses are independent'
   await page.getByRole('link', {name: 'Schedules', exact: true}).click();
   await page.getByRole('button', {name: 'Resume all schedules'}).click();
   await expect(page.getByText(/Next: .* UTC/)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task-definition/ordinary');
+  await expect(page.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task/ordinary');
   await page.getByRole('link', {name: 'example', exact: true}).click();
   await expect(page.getByText(/First installation/)).toBeVisible();
   await page.getByRole('button', {name: 'Pause schedule', exact: true}).click();
@@ -317,6 +318,7 @@ for (const theme of ['light', 'dark'] as const) {
     await checkView('Tasks');
     await page.getByRole('link', { name: 'Interrupted task', exact: true }).press('Enter');
     await checkView('Interrupted task');
+    await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await page.getByLabel('name', { exact: true }).fill('screen review');
     await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();

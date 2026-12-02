@@ -94,7 +94,8 @@ separate file store for bounded stdout and stderr.
 The task definition view reads the validated definition currently loaded by the
 service. It shows the effective timing values and the configured credential
 file name. Its arguments are the ordered literals and input references in the
-definition.
+definition. The same page opens the task submission form. The Tasks overview
+also offers submission and lists queued and active runs by ID for cancellation.
 
 An admitted run fixes its task definition, generated arguments, and prepared
 runtime. Definition changes affect future admissions. Normalize definitions

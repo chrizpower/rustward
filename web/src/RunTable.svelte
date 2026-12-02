@@ -1,17 +1,19 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { RunRow } from './api';
   import { href, label, utc } from './view';
 
-  let { runs, queued }: { runs: RunRow[]; queued: boolean } = $props();
+  let { runs, name, runAction }: { runs: RunRow[]; name: string; runAction?: Snippet<[RunRow]> } = $props();
 </script>
 
 <!-- Children can overflow at narrow widths. Keyboard users need to focus the scroll region. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="table-frame" role="region" aria-label={queued ? 'Queued runs' : 'Run history'} tabindex="0">
-  <table aria-label={queued ? 'Queued runs' : 'Run history'}>
+<div class="table-frame" role="region" aria-label={name} tabindex="0">
+  <table aria-label={name}>
     <thead>
       <tr><th scope="col">Run ID</th><th scope="col">Task</th><th scope="col">State</th>
-        <th scope="col">Trigger</th><th scope="col">Latest event (UTC)</th></tr>
+        <th scope="col">Trigger</th><th scope="col">Latest event (UTC)</th>
+        {#if runAction}<th scope="col">Actions</th>{/if}</tr>
     </thead>
     <tbody>
       {#each runs as run (run.run_id)}
@@ -22,7 +24,7 @@
           </a></td>
           <td>
             {#if run.task_definition_available}
-              <a href={href('task-definition', run.task_id)}>{run.task_id}</a>
+              <a href={href('task', run.task_id)}>{run.task_id}</a>
             {:else}
               {run.task_id}
             {/if}
@@ -49,6 +51,7 @@
                 run.dispatched_ms !== null ? 'Dispatched' : run.admitted_ms !== null ? 'Admitted' : 'Due'}</span>
             {/if}
           </td>
+          {#if runAction}<td>{@render runAction(run)}</td>{/if}
         </tr>
       {/each}
     </tbody>

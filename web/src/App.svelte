@@ -9,8 +9,8 @@
   import ScheduleDetails from './ScheduleDetails.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
   import ThemeControl from './ThemeControl.svelte';
-  import TaskForm from './TaskForm.svelte';
   import TaskDefinition from './TaskDefinition.svelte';
+  import TaskOverview from './TaskOverview.svelte';
   import { errorMessage, href, label, utc, type Actions } from './view';
 
   const navigation = [
@@ -35,7 +35,7 @@
     clearError: () => { error = ''; },
     showError: issue => { error = errorMessage(issue); },
   };
-  const activeSection = $derived(section === 'task' || section === 'task-definition' ? 'tasks' : section === 'run' ? 'runs' :
+  const activeSection = $derived(section === 'task' ? 'tasks' : section === 'run' ? 'runs' :
     section === 'schedule' ? 'schedules' : section);
 
   function render() {
@@ -43,6 +43,10 @@
     error = '';
     try {
       [section, id = ''] = (location.hash.slice(1) || 'tasks').split('/').map(decodeURIComponent);
+      if (section === 'task-definition') {
+        section = 'task';
+        history.replaceState(history.state, '', href(section, id));
+      }
       if (section === 'runs' && id === 'queued') {
         section = 'queue';
         id = '';
@@ -108,7 +112,7 @@
       {@const at = version}
       {@const actions = viewActions(at)}
       {#if section === 'task'}
-        <TaskForm {id} {actions} openRun={run => {
+        <TaskDefinition {id} {actions} openRun={run => {
           if (at !== version) return;
           if (run.status === 'history_removed') {
             feedback = `Request accepted. Run ${run.run_id} has expired from history.`;
@@ -118,8 +122,6 @@
           feedback = 'Request accepted.';
           location.hash = href('run', run.run_id);
         }} />
-      {:else if section === 'task-definition'}
-        <TaskDefinition {id} {actions} />
       {:else if section === 'runs' || section === 'queue'}
         {@const queued = section === 'queue'}
         <div class="page-heading">
@@ -134,7 +136,7 @@
         {#if !queued}<h2>Run history</h2>{/if}
         <PagedList {actions} load={(before: number | undefined, signal) => api('runs', { queued, before }, signal)} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
           {#snippet list(runs)}
-            <RunTable {runs} {queued} />
+            <RunTable {runs} name={queued ? 'Queued runs' : 'Run history'} />
           {/snippet}
         </PagedList>
       {:else if section === 'run'}
@@ -167,7 +169,7 @@
                     <tr>
                       <td><a href={href('schedule', schedule.id)}>{schedule.id}</a>
                         <code class="table-secondary">{schedule.cron} UTC</code></td>
-                      <td><a href={href('task-definition', schedule.task_id)}>{schedule.task_id}</a></td>
+                      <td><a href={href('task', schedule.task_id)}>{schedule.task_id}</a></td>
                       <td><span class="status" class:attention={schedule.paused}>{schedule.paused ? 'Paused' : 'Enabled'}</span></td>
                       <td><code>{utc(schedule.last_ms)}</code></td>
                       <td><code>Next: {utc(schedule.next_ms)}</code></td>
@@ -194,17 +196,7 @@
           {/snippet}
         </PagedList>
       {:else if section === 'tasks'}
-        <h1>Tasks</h1>
-        <PagedList {actions} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
-          {#snippet row(task)}
-            <div class="entry">
-              <a href={href('task', task.id)}>{task.label}</a>
-              <span class="muted">{task.id}</span>
-              <a class="task-definition-link" href={href('task-definition', task.id)}
-                aria-label={`View definition for ${task.label} (${task.id})`}>View definition</a>
-            </div>
-          {/snippet}
-        </PagedList>
+        <TaskOverview {actions} />
       {:else}
         <h1>View unavailable</h1>
         <a href={href('tasks')}>Return to tasks</a>
