@@ -19,6 +19,8 @@
     status.failed ? 'Service failed' : status.draining ? 'Draining' :
     status.paused ? 'Dispatch paused' : reason ? 'Dispatch blocked' : 'Dispatch enabled');
   const action = $derived(!status || status.failed || status.draining ? '' : status.paused ? 'Resume' : 'Pause');
+  const icon = $derived(status?.failed || unavailable ? '!' : action === 'Resume' ? '▶' :
+    action === 'Pause' || status?.draining ? 'Ⅱ' : '…');
   const dispatchStatus = $derived(message === 'Dispatch blocked' ? `${message}. ${reason}` : message);
 
   export async function refresh(signal?: AbortSignal) {
@@ -61,7 +63,7 @@
   aria-describedby={action ? 'dispatch-effect' : undefined}
   class:attention={status?.paused || status?.draining || !!reason} class:failure={status?.failed || unavailable}
   onclick={toggleDispatch}>
-  <span aria-hidden="true">{status?.failed || unavailable ? '!' : status?.paused || status?.draining ? 'Ⅱ' : reason ? '!' : status ? '▶' : '…'}</span>
+  <span aria-hidden="true">{icon}</span>
   <span>
     <span>{message}</span>
     {#if message === 'Dispatch blocked'} <span class="dispatch-reason">{reason}</span>{/if}

@@ -205,6 +205,7 @@ test('keyboard submission respects dispatch pause and shows the run in Queue', a
   await task(page, consoleUrl, 'Example task');
   const pause = page.getByRole('banner').getByRole('button', { name: /Pause dispatch$/ });
   await expect(pause).toBeEnabled();
+  await expect(pause.locator('[aria-hidden="true"]')).toHaveText('Ⅱ');
   await pause.press('Enter');
   await expect(page.getByRole('button', { name: 'Dispatch paused. Resume dispatch', exact: true })).toBeFocused();
   await expect(page.getByLabel('name', { exact: true })).toHaveValue('sample');
@@ -222,6 +223,8 @@ test('keyboard submission respects dispatch pause and shows the run in Queue', a
   for (const theme of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: theme }).check();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
+    const resume = page.getByRole('banner').getByRole('button', { name: /Resume dispatch$/ });
+    await expect(resume.locator('[aria-hidden="true"]')).toHaveText('▶');
     await expect(page.getByText('Queued runs will wait.', { exact: false })).toBeVisible();
     const table = page.getByRole('table', { name: 'Queued runs' });
     await expect(table.getByText('Queued', { exact: true })).toBeVisible();
@@ -237,6 +240,7 @@ test('keyboard submission respects dispatch pause and shows the run in Queue', a
   await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
 
   await page.getByRole('button', { name: /Resume dispatch$/ }).press('Enter');
+  await expect(pause.locator('[aria-hidden="true"]')).toHaveText('Ⅱ');
   await page.goto(run);
   await expect(page.getByText('Completed · Success')).toBeVisible();
 });

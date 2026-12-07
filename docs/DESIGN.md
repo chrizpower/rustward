@@ -18,7 +18,8 @@ requirements. Examples illustrate possible wording or layouts.
   “Pause schedule” and “Pause dispatch.” Beside “Pause schedule,” the text
   “Queued runs can still start” explains the scope of the pause.
 - **Keep dispatch state visible.** Use the dispatch control in the header on
-  every page to show status and offer Pause or Resume. Use a neutral color for
+  every page to show status and offer Pause or Resume. Show the pause icon for
+  Pause and the play icon for Resume. Use a neutral color for
   enabled dispatch and lavender for paused or blocked dispatch. Show the reason
   when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run ID,
