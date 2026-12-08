@@ -2,11 +2,10 @@
   import { onMount } from 'svelte';
   import { api, ApiError, type Admission, type Input, type TaskDefinition } from './api';
   import TaskForm from './TaskForm.svelte';
-  import { href, label, submissionKey, type Actions } from './view';
+  import { href, label, type Actions } from './view';
 
   let { id, actions, openRun }: { id: string; actions: Actions; openRun: (run: Admission) => void } = $props();
   let task = $state<TaskDefinition>();
-  let formOpen = $state(false);
   let selected = $state<number>();
   let selectedInput = $derived.by(() => {
     if (!task || selected === undefined) return;
@@ -18,7 +17,6 @@
     const controller = new AbortController();
     api('task_definition', { task_id: id }, controller.signal).then(definition => {
       task = definition;
-      formOpen = sessionStorage.getItem(submissionKey(id)) !== null;
     }).catch(error => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.serviceError && error.message === 'InvalidInputs') {
@@ -63,13 +61,9 @@
       <h1>{task.label}</h1>
       <code>{task.id}</code>
     </div>
-    <button class:primary={!formOpen} type="button" aria-expanded={formOpen} aria-controls="task-run-form"
-      onclick={() => { formOpen = !formOpen; }}>
-      {formOpen ? 'Hide run form' : 'Run task'}
-    </button>
   </div>
 
-  <div id="task-run-form" hidden={!formOpen}>
+  <div class="task-run-form">
     <TaskForm {id} definition={task} {actions} {openRun} />
   </div>
 
@@ -188,7 +182,7 @@
 <style>
   .breadcrumb { color: var(--muted); margin: 0 0 .4rem; }
   .page-heading code { overflow-wrap: anywhere; }
-  #task-run-form { margin-block-end: 1rem; }
+  .task-run-form { margin-block-end: 1rem; }
   .definition, .definition-facts { display: grid; gap: 1rem; }
   .definition-facts { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .definition-panel { border: 1px solid var(--ink); background: var(--surface); }

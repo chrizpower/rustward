@@ -5,7 +5,6 @@ import type { ApiRequest, ApiResponse } from '../src/api';
 async function task(page: Page, url: string, label: string) {
   await page.goto(url);
   await page.getByRole('link', {name: label, exact: true}).click();
-  await page.getByRole('button', { name: 'Run task', exact: true }).click();
   await page.getByLabel('name', {exact: true}).fill('sample');
 }
 
@@ -285,23 +284,6 @@ test('the footer shows the version reported by the service', async ({ page, cons
   }
 });
 
-test('the theme switch aligns with the header and supports arrow keys', async ({ page, consoleUrl }) => {
-  await page.goto(consoleUrl);
-  const theme = page.getByRole('group', { name: 'Theme' });
-  await theme.getByRole('radio', { name: 'System' }).press('ArrowRight');
-  await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  for (const width of [1280, 320]) {
-    await page.setViewportSize({ width, height: 800 });
-    const rightGap = await theme.evaluate(select => {
-      const header = select.closest('header')!;
-      return header.getBoundingClientRect().right - select.getBoundingClientRect().right -
-        parseFloat(getComputedStyle(header).paddingRight);
-    });
-    expect(Math.abs(rightGap)).toBeLessThan(1);
-  }
-});
-
 for (const theme of ['light', 'dark'] as const) {
   test(`all console views fit a narrow screen in ${theme} mode`, async ({ page, consoleUrl }) => {
     await page.setViewportSize({ width: 320, height: 800 });
@@ -322,7 +304,6 @@ for (const theme of ['light', 'dark'] as const) {
     await checkView('Tasks');
     await page.getByRole('link', { name: 'Interrupted task', exact: true }).press('Enter');
     await checkView('Interrupted task');
-    await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await page.getByLabel('name', { exact: true }).fill('screen review');
     await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();

@@ -45,7 +45,10 @@ a { color: var(--blue); text-underline-offset: .18em; }
   padding: .85rem max(1rem, calc((100% - 68rem) / 2));
 }
 .top-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.5rem; }
-.top-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-inline-start: auto; }
+.top-controls {
+  --theme-option-size: 2rem;
+  display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto;
+}
 @media (max-width: 50rem) {
   .top-controls { flex-basis: 100%; }
 }
@@ -56,8 +59,9 @@ nav a { padding: .25rem .5rem; border: 1px solid transparent; }
 nav a:hover { text-decoration: underline; }
 nav a[aria-current] { background: var(--subtle); border-color: var(--ink); font-weight: 750; }
 #service {
-  display: flex; align-items: baseline; gap: .4rem;
-  padding: .4rem .55rem; background: var(--subtle); text-align: start;
+  display: flex; align-items: center; gap: .4rem;
+  min-block-size: calc(var(--theme-option-size) + 6px);
+  padding: .25rem .55rem; background: var(--subtle); text-align: start;
   font-size: .875rem; font-weight: 750; line-height: 1.25;
 }
 #service.attention, .notice, .status.attention {
@@ -67,7 +71,7 @@ nav a[aria-current] { background: var(--subtle); border-color: var(--ink); font-
 .dispatch-reason { display: block; font-weight: 500; }
 .dispatch-action { border-inline-start: 1px solid currentColor; padding-inline-start: .4rem; }
 @media (pointer: coarse) {
-  #service { min-height: 44px; }
+  .top-controls { --theme-option-size: 44px; }
 }
 main { flex: 1; width: 100%; max-width: 70rem; margin-inline: auto; padding: 2rem 1rem; }
 .console-footer {

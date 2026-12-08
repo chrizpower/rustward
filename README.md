@@ -30,11 +30,11 @@ the roots. Publish a complete configuration directory, then reload through
 `rustward validate` checks definitions and their references without opening
 the state database or running commands.
 
-In the console, select a task name to inspect its execution settings, timing,
-arguments, and input schema. Select an input reference in **Arguments** to see
-its definition. Select **Run task** on the task page or in the **Tasks** overview
-to open the submission form. In the overview, select **Cancel run** beside the
-queued or active run you want to stop.
+Select a task name to inspect its execution settings, timing, arguments, and
+input schema. Select an input reference in **Arguments** to see its definition.
+On the task page, fill in inputs and select **Run task** to submit. In the
+**Tasks** overview, **Run task** opens the form and **Cancel run** stops a
+queued or active run.
 
 Use the [example task](examples/tasks/synthetic-report.toml) as a template.
 Each argument specifies one literal or references one declared input. An input

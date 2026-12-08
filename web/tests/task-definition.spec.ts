@@ -31,11 +31,10 @@ test('view a task definition and inspect its input reference', async ({ page, co
   await expect(schema.getByRole('row', { name: /mode.*String.*"fast".*"slow"/ })).toBeVisible();
   await expect(schema.getByRole('row', { name: /enabled.*Boolean.*true.*Both values/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  await page.getByRole('button', { name: 'Run task', exact: true }).click();
-  await expect(page).toHaveURL(/#task\/ordinary$/);
-  await expect(execution).toBeVisible();
   await expect(page.getByLabel('name', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run task', exact: true })).toBeVisible();
+  const run = page.getByRole('button', { name: 'Run task', exact: true });
+  await expect(run).toHaveCount(1);
+  await expect(run).toHaveAttribute('type', 'submit');
 });
 
 test('an old definition link redirects and reports a missing task', async ({ page, consoleUrl }) => {

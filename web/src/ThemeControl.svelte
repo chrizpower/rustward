@@ -49,9 +49,9 @@
 
 <style>
   .theme-control {
-    --choice-width: 2rem;
     position: relative;
     display: flex;
+    align-items: center;
     flex: none;
     min-inline-size: 0;
     margin: 0;
@@ -64,7 +64,7 @@
     content: '';
     position: absolute;
     inset: 2px auto 2px 2px;
-    width: var(--choice-width);
+    width: var(--theme-option-size);
     box-sizing: border-box;
     border: 1px solid var(--ink);
     background: var(--surface);
@@ -80,14 +80,10 @@
     position: relative;
     display: grid;
     place-items: center;
-    width: var(--choice-width);
-    height: 2rem;
+    width: var(--theme-option-size);
+    height: var(--theme-option-size);
   }
   input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
   label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -3px; }
   svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  @media (pointer: coarse) {
-    .theme-control { --choice-width: 44px; }
-    label { height: 44px; }
-  }
 </style>

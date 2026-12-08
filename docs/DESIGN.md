@@ -48,7 +48,8 @@ data easy to scan.
   text in dark mode. Keep the meaning of each state color consistent.
 - Keep the theme switch at the right edge of the header. Use a sun, monitor,
   and moon for Light, System, and Dark. Highlight the selected icon and give
-  each option an accessible name.
+  each option an accessible name. Match the height of the dispatch control and
+  the theme switch.
 - Use square corners in both modes. Put a
   strong outer border around a table and thin dividers between rows. Align
   values within each column and use a consistent spacing scale.
