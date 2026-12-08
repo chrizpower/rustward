@@ -59,6 +59,9 @@ enum Operation {
     TaskDefinition {
         task_id: String,
     },
+    RunTaskDefinition {
+        run_id: String,
+    },
     Submit {
         key: String,
         task_id: String,
@@ -285,6 +288,10 @@ impl Web {
                 .config
                 .task_view(&task_id, true)
                 .ok_or(Error::InvalidInputs),
+            Operation::RunTaskDefinition { run_id } => {
+                let id = RunId::new(&run_id).map_err(|_| Error::InvalidInputs)?;
+                view::run_task_definition(&mut service.store, &id).map(Value::String)
+            }
             Operation::Submit {
                 key,
                 task_id,

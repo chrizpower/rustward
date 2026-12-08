@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, control, type StreamName } from './api';
   import ActionButton from './ActionButton.svelte';
+  import RunTaskDefinition from './RunTaskDefinition.svelte';
   import { cancellationMessage, href, label, type Actions } from './view';
 
   let { id, actions }: { id: string; actions: Actions } = $props();
@@ -98,6 +99,7 @@
   {/if}
 </div>
 {#if inputs !== null}
+  <RunTaskDefinition {id} />
   <details class="panel">
     <summary>Submitted inputs</summary>
     <pre>{inputs}</pre>

@@ -76,6 +76,22 @@ pub(super) fn run_inputs(store: &mut Store, id: &str) -> Result<Option<String>, 
     })
 }
 
+pub(super) fn run_task_definition(store: &mut Store, id: &RunId) -> Result<String, Error> {
+    store.perform(|db| {
+        let snapshot: Vec<u8> = db
+            .query_row(
+                "SELECT task_snapshot FROM runs WHERE run_id=?1",
+                [id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or(Error::InvalidInputs)?;
+        let definition: Value = serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
+        serde_json::to_string_pretty(&definition).map_err(|_| Error::Storage)
+    })
+}
+
 pub(super) fn schedule(store: &mut Store, id: &str) -> Result<(bool, i64, Option<i64>), Error> {
     store.perform(|db| {
         db.query_row(

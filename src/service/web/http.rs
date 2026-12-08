@@ -167,7 +167,10 @@ async fn route(
             let Ok(operation) = serde_json::from_slice::<Operation>(&body.to_bytes()) else {
                 return error(StatusCode::BAD_REQUEST, "Invalid request");
             };
-            let response_limit = if matches!(operation, Operation::TaskDefinition { .. }) {
+            let response_limit = if matches!(
+                operation,
+                Operation::TaskDefinition { .. } | Operation::RunTaskDefinition { .. }
+            ) {
                 TASK_DEFINITION_RESPONSE_LIMIT
             } else {
                 RESPONSE_LIMIT

@@ -35,6 +35,14 @@ test('view a task definition and inspect its input reference', async ({ page, co
   const run = page.getByRole('button', { name: 'Run task', exact: true });
   await expect(run).toHaveCount(1);
   await expect(run).toHaveAttribute('type', 'submit');
+  await page.getByLabel('name', { exact: true }).fill('retained sample');
+  await run.click();
+  await expect(page.getByRole('heading', { name: 'Run details', exact: true })).toBeVisible();
+  const definition = page.locator('details').filter({ hasText: 'Task definition at admission' });
+  await definition.getByText('Task definition at admission', { exact: true }).click();
+  await expect(definition.locator('pre')).toContainText('"executable": "/synthetic/task"');
+  await expect(definition.locator('pre')).toContainText('"timeout_seconds": 3600');
+  await expect(definition.locator('pre')).toContainText('"working_directory": "/synthetic"');
 });
 
 test('an old definition link redirects and reports a missing task', async ({ page, consoleUrl }) => {

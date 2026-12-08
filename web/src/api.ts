@@ -139,6 +139,7 @@ type Operations = {
   tasks: [{ after?: string }, TaskCard[]];
   task: [{ task_id: string }, Task];
   task_definition: [{ task_id: string }, TaskDefinition];
+  run_task_definition: [{ run_id: string }, string];
   submit: [{ key: string; task_id: string; inputs: Inputs }, Admission];
   runs: [{ queued?: boolean; unfinished?: boolean; before?: number }, RunRow[]];
   schedules: [{ after?: string }, Schedule[]];

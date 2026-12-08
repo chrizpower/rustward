@@ -94,11 +94,12 @@ separate file store for bounded stdout and stderr.
 The task definition view reads the validated definition currently loaded by the
 service. It shows the effective timing values and the configured credential
 file name. Its arguments are the ordered literals and input references in the
-definition. The same page opens the task submission form. The Tasks overview
+definition. The same page shows the task submission form. The Tasks overview
 also offers submission and lists queued and active runs by ID for cancellation.
 
 An admitted run fixes its task definition, generated arguments, and prepared
-runtime. Definition changes affect future admissions. Normalize definitions
+runtime. Run details shows the stored task definition as read-only JSON.
+Definition changes affect future admissions. Normalize definitions
 before computing revisions. Schema defaults participate in the revision, and
 formatting does not. Preserve stored revision meanings across changes.
 See [configuration ownership](GRAVITY.md#accepted-configuration-ownership-and-identity).

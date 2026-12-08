@@ -296,6 +296,14 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
         || api(json!({"operation":"output","run_id":id,"stdout":0,"stderr":0})).1["ok"].clone();
     assert_eq!(output()["streams"]["stdout"], Value::Null);
     assert_eq!(output()["submitted_inputs"], Value::Null);
+    let (status, definition) = api(json!({"operation":"run_task_definition","run_id":id}));
+    assert_eq!(status, 200);
+    assert!(
+        definition["ok"]
+            .as_str()
+            .unwrap()
+            .contains("\n  \"arguments\"")
+    );
     let with_inputs =
         api(json!({"operation":"output","run_id":id,"stdout":0,"stderr":0,"include_inputs":true}));
     assert_eq!(
@@ -327,6 +335,65 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     control(json!({"command":"cancel","run_id":id}));
     stop.store(true, Ordering::Release);
     worker.join().unwrap();
+}
+
+#[test]
+fn run_details_use_the_retained_task_definition_after_changes() {
+    let mut fixture = Fixture::new();
+    let (_, run_id) = fixture.admit();
+    let root = fixture.path.parent().unwrap();
+    std::fs::create_dir(root.join("tasks")).unwrap();
+    std::fs::create_dir(root.join("schedules")).unwrap();
+    std::fs::write(
+        root.join("rustward.toml"),
+        "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+    )
+    .unwrap();
+    let changed = include_str!("../../../examples/tasks/synthetic-report.toml")
+        .replace("/synthetic/runtime/bin/report", "/synthetic/changed");
+    std::fs::write(root.join("tasks/synthetic-report.toml"), changed).unwrap();
+    let mut service = Service::new(
+        config::load(root.join("rustward.toml")).unwrap(),
+        "runtime-1".into(),
+        Store::open_with_safety(&fixture.path, fixture.safety.clone()).unwrap(),
+        fixture.controller(Limits::default()),
+        fixture.safety.clone(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let web = Web::preview(listener, WorkRoot::open(fixture.log_path()).unwrap(), None).unwrap();
+    let mut fields = BTreeMap::new();
+    let current = web
+        .handle(
+            &mut service,
+            Operation::TaskDefinition {
+                task_id: "synthetic-report".into(),
+            },
+            &mut fields,
+        )
+        .unwrap();
+    assert_eq!(current["definition"]["executable"], "/synthetic/changed");
+    let retained = web
+        .handle(
+            &mut service,
+            Operation::RunTaskDefinition { run_id },
+            &mut fields,
+        )
+        .unwrap();
+    let definition: Value = serde_json::from_str(retained.as_str().unwrap()).unwrap();
+    assert_eq!(definition["executable"], "/synthetic/runtime/bin/report");
+    assert_eq!(definition["timeout_seconds"], 3600);
+    assert_eq!(definition["inputs"][1]["default"], 2);
+    assert_eq!(
+        web.handle(
+            &mut service,
+            Operation::RunTaskDefinition {
+                run_id: "a".repeat(64)
+            },
+            &mut fields,
+        ),
+        Err(Error::InvalidInputs)
+    );
 }
 
 #[test]
