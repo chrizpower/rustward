@@ -57,7 +57,7 @@
     margin: 0;
     margin-inline-start: auto;
     padding: 2px;
-    border: 1px solid var(--ink);
+    border: 1px solid var(--control-edge);
     background: var(--subtle);
   }
   .theme-control::before {
@@ -66,7 +66,7 @@
     inset: 2px auto 2px 2px;
     width: var(--theme-option-size);
     box-sizing: border-box;
-    border: 1px solid var(--ink);
+    border: 1px solid var(--control-edge);
     background: var(--surface);
     transform: translateX(100%);
     pointer-events: none;

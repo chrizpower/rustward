@@ -7,11 +7,19 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
   await theme.getByRole('radio', { name: 'System' }).press('ArrowRight');
   await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('link', { name: 'Runs', exact: true }).click();
+  const chooseTask = page.getByRole('link', { name: 'Choose task', exact: true });
   const dispatch = page.getByRole('banner').getByRole('button', { name: /Pause dispatch$|Resume dispatch$/ });
   await expect(dispatch).toHaveAccessibleName(/Pause dispatch$/);
-  for (const [width, choice] of [[1280, 'Dark'], [320, 'Light']] as const) {
+  for (const [width, choice, background, actionBackground, actionText] of [
+    [1280, 'Dark', 'rgb(28, 34, 41)', 'rgb(175, 200, 229)', 'rgb(23, 39, 57)'],
+    [320, 'Light', 'rgb(240, 243, 246)', 'rgb(52, 78, 109)', 'rgb(255, 255, 255)'],
+  ] as const) {
     await page.setViewportSize({ width, height: 800 });
     await theme.getByRole('radio', { name: choice }).check();
+    await expect(page.locator('html')).toHaveCSS('background-color', background);
+    await expect(chooseTask).toHaveCSS('background-color', actionBackground);
+    await expect(chooseTask).toHaveCSS('color', actionText);
     const rightGap = await theme.evaluate(select => {
       const header = select.closest('header')!;
       return header.getBoundingClientRect().right - select.getBoundingClientRect().right -

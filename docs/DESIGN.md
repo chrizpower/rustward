@@ -44,9 +44,10 @@ requirements. Examples illustrate possible wording or layouts.
 Use restrained neo-brutalism. Give the screen a clear frame and keep repeated
 data easy to scan.
 
-- Support light and dark modes on every console screen. Use warm off-white
-  surfaces with near-black text in light mode and dark surfaces with light
-  text in dark mode. Keep the meaning of each state color consistent.
+- Support light and dark modes on every console screen. Use Porcelain in
+  light mode with cool off-white surfaces and dark blue-gray text. Use
+  Blue-gray in dark mode with dark blue-gray surfaces and light text. Keep
+  the meaning of each state color consistent.
 - Keep the theme switch at the right edge of the header. Use a sun, monitor,
   and moon for Light, System, and Dark. Highlight the selected icon and give
   each option an accessible name. Match the height of the dispatch control and
