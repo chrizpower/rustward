@@ -24,6 +24,34 @@ systemd. The private proxy serves read-only metrics, health, and readiness
 from bounded in-process measurements.
 [Gravity](GRAVITY.md) owns the accepted constraints and principles.
 
+## Email alerts
+
+To enable email, add this table to `rustward.toml` and restart the service.
+Use a trusted relay that accepts plain SMTP without authentication or TLS.
+Specify a host name or IP address, an optional port (default 25), and one
+ASCII address each for sender and recipient. Omit the table to disable email.
+
+```toml
+[email]
+relay = "mail.example.org"
+port = 25
+from = "rustward@example.org"
+to = "admin@example.org"
+```
+
+After a run completes with failure, timeout, or interruption, Rustward sends
+the task ID, run ID, and result. It omits inputs and output. Each schedule
+activation or evaluation sends one summary if any schedule missed occurrences
+or the count is unknown. The summary lists up to 20 schedules. First installation
+and gaps with zero missed occurrences produce no email.
+
+Delivery works independently of metrics and the web console. After the database
+commit, the service queues mail for a separate worker. The queue holds 64
+messages in memory. The worker makes one delivery attempt per message.
+Rustward logs `email_failed` for queue or delivery errors. The run result
+stands. Shutdown waits up to two seconds for pending mail. A full queue,
+a crash, or a shutdown timeout can cause lost alerts.
+
 ## System diagram
 
 ```mermaid

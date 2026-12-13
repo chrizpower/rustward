@@ -22,6 +22,51 @@ pub struct Service {
     pub run_resources: RunResources,
     #[serde(default)]
     pub telemetry: Telemetry,
+    pub email: Option<Email>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Email {
+    pub relay: String,
+    #[serde(default = "smtp_port")]
+    pub port: std::num::NonZeroU16,
+    #[serde(deserialize_with = "address")]
+    pub from: lettre::Address,
+    #[serde(deserialize_with = "address")]
+    pub to: lettre::Address,
+}
+
+fn smtp_port() -> std::num::NonZeroU16 {
+    std::num::NonZeroU16::new(25).unwrap()
+}
+
+fn address<'de, D: serde::Deserializer<'de>>(source: D) -> Result<lettre::Address, D::Error> {
+    let value = String::deserialize(source)?;
+    if value.is_ascii()
+        && !value.contains(char::is_control)
+        && let Ok(address) = value.parse()
+    {
+        return Ok(address);
+    }
+    Err(serde::de::Error::custom("expected one ASCII email address"))
+}
+
+fn valid_relay(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || (host.len() <= 253
+            && host
+                .strip_suffix('.')
+                .unwrap_or(host)
+                .split('.')
+                .all(|label| {
+                    (1..=63).contains(&label.len())
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                }))
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -96,6 +141,13 @@ pub struct Telemetry {
 impl Service {
     pub(super) fn parse(source: &str, base: &Path) -> Result<Self, String> {
         let mut service: Self = toml::from_str(source).map_err(|e| e.to_string())?;
+        if service
+            .email
+            .as_ref()
+            .is_some_and(|email| !valid_relay(&email.relay))
+        {
+            return Err("email.relay must be a host name or IP address".into());
+        }
         if service.version != 2 {
             return Err(
                 "version: only version 2 is supported; split legacy task lists into files".into(),
@@ -150,5 +202,27 @@ mod tests {
         ] {
             assert!(parse(&format!("[run_resources]\n{invalid}")).is_err());
         }
+    }
+    #[test]
+    fn validate_email_settings() {
+        let parse = |extra: &str| {
+            Service::parse(
+                &format!(
+                    "version=2\n[storage]\nstate_database='db'\nlog_directory='logs'\n[email]\nfrom='rustward@example.org'\n{extra}"
+                ),
+                Path::new("/"),
+            )
+        };
+        let valid = "relay='mail.example.org'\nto='admin@example.org'";
+        assert_eq!(parse(valid).unwrap().email.unwrap().port.get(), 25);
+        for invalid in [
+            "relay='host:25'\nto='admin@example.org'",
+            "relay='localhost'",
+            "relay='localhost'\nto='bad'",
+            "relay='localhost'\nto=\"a@example.org\\r\\nBcc: b@example.org\"",
+        ] {
+            assert!(parse(invalid).is_err());
+        }
+        assert!(parse(&format!("{valid}\nport=0")).is_err());
     }
 }

@@ -70,6 +70,20 @@ class Mailbox:
 
 
 @contextmanager
+def local_relay():
+    from aiosmtpd.controller import Controller
+
+    mailbox = Mailbox()
+    port, = ports(1)
+    smtp = Controller(mailbox, hostname="127.0.0.1", port=port)
+    smtp.start()
+    try:
+        yield port, mailbox.mail
+    finally:
+        smtp.stop()
+
+
+@contextmanager
 def bridge(target):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):

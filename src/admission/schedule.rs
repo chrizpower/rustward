@@ -168,9 +168,7 @@ impl Store {
         })?;
         #[cfg(target_os = "linux")]
         if let Some(telemetry) = telemetry {
-            for (id, reason, count) in gaps {
-                telemetry.gap(id, reason, count);
-            }
+            telemetry.gaps(&gaps);
         }
         Ok(())
     }
@@ -251,9 +249,7 @@ impl Store {
         })?;
         #[cfg(target_os = "linux")]
         if let Some(telemetry) = safety.telemetry() {
-            for (id, reason, count) in gaps {
-                telemetry.gap(id, reason, count);
-            }
+            telemetry.gaps(&gaps);
             for (id, task, decision, run) in events {
                 telemetry.occurrence(id, task, decision, run.as_deref());
             }

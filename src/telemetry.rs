@@ -1,3 +1,4 @@
+mod email;
 mod metrics;
 pub(crate) use metrics::{Counter, Probe, State};
 
@@ -19,7 +20,10 @@ const LOG_QUEUE: usize = 128;
 const LOG_BYTES: usize = 4096;
 
 #[derive(Clone)]
-pub(crate) struct Telemetry(Arc<Inner>);
+pub(crate) struct Telemetry {
+    inner: Arc<Inner>,
+    email: Option<email::Worker>,
+}
 
 struct Inner {
     metrics: metrics::Metrics,
@@ -132,40 +136,46 @@ impl Telemetry {
                     }
                 }
             })?;
-        Ok(Self(Arc::new(Inner {
-            metrics: metrics::Metrics::default(),
-            dropped,
-            output,
-        })))
+        Ok(Self {
+            email: None,
+            inner: Arc::new(Inner {
+                metrics: metrics::Metrics::default(),
+                dropped,
+                output,
+            }),
+        })
     }
 
     pub(crate) fn log(&self, event: Event) {
-        if self.0.output.try_send(Message::Record(event)).is_err() {
-            self.0.dropped.fetch_add(1, Relaxed);
+        if self.inner.output.try_send(Message::Record(event)).is_err() {
+            self.inner.dropped.fetch_add(1, Relaxed);
         }
     }
 
     pub(crate) fn flush(&self) {
+        if let Some(worker) = &self.email {
+            worker.flush(self);
+        }
         let (send, receive) = mpsc::sync_channel(1);
-        if self.0.output.try_send(Message::Flush(send)).is_ok() {
+        if self.inner.output.try_send(Message::Flush(send)).is_ok() {
             let _ = receive.recv_timeout(Duration::from_millis(100));
         }
     }
 
     pub(crate) fn add(&self, counter: Counter, amount: u64) {
-        self.0.metrics.add(counter, amount);
+        self.inner.metrics.add(counter, amount);
     }
 
     pub(crate) fn seed_queue(&self, queue: Option<u32>) {
-        self.0.metrics.seed_queue(queue);
+        self.inner.metrics.seed_queue(queue);
     }
 
     pub(crate) fn queue_change(&self, admitted: bool) {
-        self.0.metrics.queue_change(admitted);
+        self.inner.metrics.queue_change(admitted);
     }
 
     pub(crate) fn state(&self, active: usize, state: State) {
-        self.0.metrics.state(active, state);
+        self.inner.metrics.state(active, state);
     }
 
     pub(crate) fn completed(
@@ -186,10 +196,15 @@ impl Telemetry {
         };
         self.add(counter, 1);
         if let Some(duration) = duration_ms {
-            self.0.metrics.duration(duration);
+            self.inner.metrics.duration(duration);
         }
         if truncated {
             self.add(Counter::Truncated, 1);
+        }
+        if matches!(reason, "failure" | "timeout" | "interruption")
+            && let Some(worker) = &self.email
+        {
+            worker.run(self, run, task, reason);
         }
         let event = Event::new("run_completed", "execution")
             .run(run)
@@ -239,7 +254,16 @@ impl Telemetry {
         });
     }
 
-    pub(crate) fn gap(&self, schedule: &str, reason: &'static str, missed: Option<u32>) {
+    pub(crate) fn gaps(&self, gaps: &[(&str, &'static str, Option<u32>)]) {
+        for &(schedule, reason, missed) in gaps {
+            self.gap(schedule, reason, missed);
+        }
+        if let Some(worker) = &self.email {
+            worker.gaps(self, gaps);
+        }
+    }
+
+    fn gap(&self, schedule: &str, reason: &'static str, missed: Option<u32>) {
         let mut event = Event::new("schedule_gap", "scheduler")
             .schedule(schedule)
             .reason(reason);
@@ -257,18 +281,18 @@ impl Telemetry {
                 self.add(Counter::UnknownGap, 1);
             }
             if let Some(timestamp) = event.timestamp_ms.and_then(|ms| u64::try_from(ms).ok()) {
-                self.0.metrics.gap_at(timestamp);
+                self.inner.metrics.gap_at(timestamp);
             }
         }
         self.log(event);
     }
 
     pub(crate) fn probe(&self) -> Probe {
-        self.0.metrics.probe()
+        self.inner.metrics.probe()
     }
 
     pub(crate) fn scrape(&self) -> String {
-        self.0.metrics.render(self.0.dropped.load(Relaxed))
+        self.inner.metrics.render(self.inner.dropped.load(Relaxed))
     }
 }
 

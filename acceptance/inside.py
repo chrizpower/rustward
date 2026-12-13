@@ -154,7 +154,8 @@ def run(root, tools, user, revision):
         status["phase"] = "credential-acceptance"
         credential_case.run(root, tools, account, fixture, user_command)
         status["phase"] = "daemon-acceptance"
-        service_case.run(root, tools, account, fixture, user_command)
+        with pilot_alerts.local_relay() as (port, mail):
+            service_case.run(root, tools, account, fixture, user_command, port, mail)
         status["phase"] = "scheduler-acceptance"
         service_case.run_schedules(root, tools, account, fixture, user_command)
         status["phase"] = "web-acceptance"

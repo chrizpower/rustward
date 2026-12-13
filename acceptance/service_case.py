@@ -38,7 +38,7 @@ def control(account, executable, name, user_command, command, startup=False, err
     return json.loads(result.stdout)["ok"]
 
 
-def run(root, tools, account, fixture, user_command):
+def run(root, tools, account, fixture, user_command, port, mail):
     service_root = root / "daemon"
     create_root(service_root, account)
     runtime = root / "runtimes" / fixture["runtime_id"]
@@ -46,7 +46,11 @@ def run(root, tools, account, fixture, user_command):
     config = service_root / "configuration/rustward.toml"
     with config.open("a") as output:
         output.write("\n[limits]\nactive_runs=1\nqueued_runs=2\nlog_bytes_per_run=32\nretained_log_bytes=54\n")
+        output.write(f"\n[email]\nrelay='127.0.0.1'\nport={port}\n"
+                     "from='rustward@rustward.invalid'\nto='pilot@rustward.invalid'\n")
     task = service_root / "configuration/tasks"
+    (task / "fail.toml").write_text((task / "ordinary.toml").read_text().replace(
+        'literal="complete"', 'literal="fail"'))
     (task / "drain.toml").write_text((task / "recovery.toml").read_text().replace(
         'label="recovery"', 'label="drain"').replace('literal="hold"', 'literal="drain"'))
     executable = tools / "rustward"
@@ -101,6 +105,9 @@ def run(root, tools, account, fixture, user_command):
             require(not logs(first).exists() and logs(second).is_dir(), "reclamation order differs")
             require(request("status", run_id=first)["result"] == "Success", "reclamation lost history")
 
+            _, _, failed = submit("fail")
+            completed(failed, "Failure")
+            require(mail.get(timeout=10) == "Rustward failure - fail", "missing failure email")
             _, _, interrupted = submit("recovery")
             _, _, queued = submit()
             wait_for(lambda: (work(interrupted) / "ready.json").is_file()
@@ -112,6 +119,7 @@ def run(root, tools, account, fixture, user_command):
             require(ready()["paused"], "restarted daemon did not start paused")
             request("resume")
             completed(interrupted, "Interruption")
+            require(mail.get(timeout=10) == "Rustward interruption - recovery", "missing recovery email")
             wait_for(lambda: request("service_status")["dispatch_block"] == "ReviewRequired",
                      "dispatch did not report review block")
             require(request("status", run_id=queued)["phase"] == "Queued", "queued work started during review")
@@ -136,6 +144,7 @@ def run(root, tools, account, fixture, user_command):
                 process.kill()
                 process.wait(timeout=10)
 
+    require(mail.empty(), "unexpected daemon email")
     path = service_root / "state/state.db"
     with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as database:
         require(database.execute("PRAGMA integrity_check").fetchone() == ("ok",), "daemon database integrity")
@@ -148,6 +157,7 @@ def run(root, tools, account, fixture, user_command):
     require((logs(draining) / "stdout.log").read_bytes() == b"A02_STDOUT\n", "drained output is missing")
     (evidence / "daemon.json").write_text(json.dumps({
         "status": "passed", "reclaimed": first, "interrupted": interrupted,
+        "email_run_ids": [failed, interrupted],
         "recovered_successor": queued, "drained": draining, "preserved": preserved,
     }) + "\n")
 

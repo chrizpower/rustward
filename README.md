@@ -15,9 +15,11 @@ Validate the synthetic configuration:
 cargo run --locked -- validate examples/rustward.toml
 ```
 
-The loader reads version 2 TOML service settings and one file per task and
-schedule. Relative paths under the definition roots supply IDs. The service
-loads the complete set at startup and supports explicit reload. See the [synthetic settings](examples/rustward.toml).
+Use version 2 TOML service settings and one file per task and schedule.
+See the [example](examples/rustward.toml).
+
+To receive [email alerts](docs/ARCHITECTURE.md#email-alerts), set
+`[email]` in `rustward.toml` and restart the service.
 
 ## Configure tasks and schedules
 

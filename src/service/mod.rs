@@ -217,6 +217,9 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         log_bytes_per_run: settings.limits.log_bytes_per_run,
         retained_log_bytes: settings.limits.retained_log_bytes,
     };
+    let telemetry = telemetry
+        .with_email(settings.email.clone())
+        .map_err(|error| format!("Email worker: {error}"))?;
     let safety = Safety::observed(telemetry.clone());
     let controller = open_controller(path, roots, limits, settings.run_resources, safety.clone())?;
     let store = Store::open_with_safety(path, safety.clone()).map_err(state_error)?;
@@ -513,6 +516,7 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
             || new.run_resources != old.run_resources
             || new.retention != old.retention
             || new.telemetry != old.telemetry
+            || new.email != old.email
         {
             self.event(
                 Event::new("configuration_rejected", "configuration").reason("restart_required"),

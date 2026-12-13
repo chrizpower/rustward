@@ -27,3 +27,10 @@ log_directory = "/synthetic/logs"
 
 # [telemetry]
 # metrics = false
+
+# Optional email alerts through a trusted, unauthenticated plain SMTP relay.
+# [email]
+# relay = "mail.example.org"
+# port = 25
+# from = "rustward@example.org"
+# to = "admin@example.org"
