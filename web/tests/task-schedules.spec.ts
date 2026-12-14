@@ -35,7 +35,7 @@ test('global and individual schedule pauses are independent of dispatch and task
   await pause.click();
   await expect(header.getByRole('button', { name: /Resume dispatch$/ })).toBeVisible();
   await task.getByRole('button', { name: 'Run task', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Request accepted.' })).toContainText('Queued');
+  await expect(page.getByRole('status').filter({ hasText: 'Run #1 · Queued' })).toBeVisible();
 });
 
 test('schedule controls show failures and keep the current state', async ({ page, consoleUrl }) => {

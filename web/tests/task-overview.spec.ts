@@ -5,8 +5,8 @@ test('one click submits a task without inputs and keeps Tasks open', async ({ pa
   await page.goto(consoleUrl + '/#tasks');
   await page.getByRole('button', { name: /Pause dispatch$/ }).click();
   await page.getByRole('button', { name: 'Run task simple', exact: true }).click();
-  const accepted = page.getByRole('status').filter({ hasText: 'Request accepted.' });
-  await expect(accepted).toContainText('Queued');
+  const accepted = page.getByRole('status').filter({ has: page.getByRole('link', { name: 'Run #1' }) });
+  await expect(accepted).toHaveText('Run #1 · Queued');
   await expect(page).toHaveURL(/#tasks$/);
   await expect(page.getByRole('button', { name: 'Run task', exact: true })).toHaveCount(0);
   const runs = page.getByRole('table', { name: 'Queued and active runs' });
@@ -49,8 +49,8 @@ test('submit and cancel specific runs from Tasks', async ({ page, consoleUrl }) 
     await page.getByLabel('name', { exact: true }).fill('sample');
     await page.getByRole('button', { name: 'Run task', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Configure and run hold', exact: true })).toBeEnabled();
-    const accepted = page.getByRole('status').filter({ hasText: 'Request accepted.' });
-    await expect(accepted).toContainText('Queued');
+    const accepted = page.getByRole('status').filter({ hasText: /^Run #\d+ · Queued$/ });
+    await expect(accepted).toBeVisible();
     const run = await accepted.getByRole('link').getAttribute('href');
     expect(run).toMatch(/^#run\//);
     await expect(page).toHaveURL(/#tasks$/);
@@ -63,7 +63,7 @@ test('submit and cancel specific runs from Tasks', async ({ page, consoleUrl }) 
   await expect(second.getByRole('link', { name: 'View run #2' })).toBeVisible();
   await expect(runs.getByRole('row').filter({ hasText: 'Queued' })).toHaveCount(2);
   await first.getByRole('button', { name: /^Cancel run / }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Run cancelled.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Run #1 · Run cancelled.' })).toBeVisible();
   await expect(first).toHaveCount(0);
   await expect(second).toContainText('Queued');
 

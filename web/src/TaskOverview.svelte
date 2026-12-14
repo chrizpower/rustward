@@ -28,12 +28,12 @@
       await showResult('Request accepted. The run has expired from history.');
       return;
     }
-    const accepted = 'Request accepted.';
+    const accepted = 'Request accepted';
     await showResult(accepted, run);
     try {
       const state = await control('status', { run_id: run.run_id });
       if (state && feedback === accepted && feedbackRun === run) {
-        feedback = [accepted, label(state.phase), state.result].filter(Boolean).join(' · ');
+        feedback = [label(state.phase), state.result].filter(Boolean).join(' · ');
       }
     } catch (error) {
       if (feedback === accepted && feedbackRun === run) actions.showError(error);
@@ -55,7 +55,9 @@
 {/if}
 <span class="visually-hidden" id="task-schedule-effect">A schedule pause stops new requests from that schedule. Queued runs can still start.</span>
 <div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
-  {feedback}{#if feedbackRun} <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{/if}
+  {#if feedbackRun}
+    <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{' · '}
+  {/if}{feedback}
 </div>
 <PagedList {actions} bind:this={tasks} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
   {#snippet row(task)}
@@ -111,6 +113,7 @@
   .entry > :global(button) { grid-area: run; justify-self: end; }
   .task-run-form { grid-column: 1 / -1; min-width: 0; }
   .feedback { overflow-wrap: anywhere; }
+  .feedback .run-id { white-space: nowrap; font-weight: 650; }
   .task-run-form :global(form) { border: 0; padding: 0; }
   @media (max-width: 47.5rem) {
     .entry { grid-template-columns: 1fr auto; grid-template-areas: "task run" "schedule schedule"; }
