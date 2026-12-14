@@ -1,13 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { api, control, type Admission, type RunReference, type RunRow } from './api';
+  import { api, control, type Admission, type RunReference, type RunRow, type ServiceStatus } from './api';
   import ActionButton from './ActionButton.svelte';
   import PagedList from './PagedList.svelte';
   import RunTable from './RunTable.svelte';
+  import TaskSchedules from './TaskSchedules.svelte';
   import TaskForm from './TaskForm.svelte';
   import { cancellationMessage, href, label, type Actions } from './view';
 
-  let { actions }: { actions: Actions } = $props();
+  let { actions, status: service }: { actions: Actions; status?: ServiceStatus } = $props();
+  let tasks: { reload(): Promise<void> };
   let selectedTask = $state<string>();
   let busy = $state(false);
   let feedback = $state('');
@@ -45,15 +47,25 @@
 </script>
 
 <h1>Tasks</h1>
+{#if service?.scheduling_paused}
+  <p class="notice"><strong>Scheduling paused.</strong> You can still submit manual runs. Rustward skips missed occurrences.</p>
+{/if}
+{#if service?.paused}
+  <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. Active runs continue.</p>
+{/if}
+<span class="visually-hidden" id="task-schedule-effect">A schedule pause stops new requests from that schedule. Queued runs can still start.</span>
 <div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
   {feedback}{#if feedbackRun} <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{/if}
 </div>
-<PagedList {actions} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
+<PagedList {actions} bind:this={tasks} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
   {#snippet row(task)}
     {@const open = selectedTask === task.id}
     <div class="entry">
-      <a href={href('task', task.id)}>{task.label}</a>
-      <span class="muted">{task.id}</span>
+      <div class="identity">
+        <a href={href('task', task.id)}>{task.label}</a>
+        <div class="muted">{task.id}</div>
+      </div>
+      <TaskSchedules {task} {actions} paused={service?.scheduling_paused} reload={() => tasks?.reload()} />
       {#if task.has_inputs === false && !open}
         <TaskForm id={task.id} direct {actions} openRun={submitted} bind:busy />
       {:else}
@@ -90,8 +102,22 @@
 </PagedList>
 
 <style>
-  .entry > :global(button) { margin-inline-start: auto; }
-  .task-run-form { flex-basis: 100%; min-width: 0; }
-  .entry .muted, .feedback { overflow-wrap: anywhere; }
+  .entry {
+    display: grid; grid-template-columns: 40% 1fr auto; grid-template-areas: "task schedule run";
+    gap: .75rem; padding: .875rem 1rem;
+  }
+  .identity { grid-area: task; min-width: 0; }
+  .identity .muted { font-size: .875rem; overflow-wrap: anywhere; }
+  .entry > :global(button) { grid-area: run; justify-self: end; }
+  .task-run-form { grid-column: 1 / -1; min-width: 0; }
+  .feedback { overflow-wrap: anywhere; }
   .task-run-form :global(form) { border: 0; padding: 0; }
+  @media (max-width: 47.5rem) {
+    .entry { grid-template-columns: 1fr auto; grid-template-areas: "task run" "schedule schedule"; }
+    .entry > :global(button) { max-width: 8rem; font-size: .875rem; }
+  }
+  @media (max-width: 24.5rem) {
+    .entry { grid-template-columns: 1fr; grid-template-areas: "task" "schedule" "run"; }
+    .entry > :global(button) { max-width: none; justify-self: start; }
+  }
 </style>

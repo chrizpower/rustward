@@ -10,6 +10,7 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
   await page.getByRole('link', { name: 'Runs', exact: true }).click();
   const chooseTask = page.getByRole('link', { name: 'Choose task', exact: true });
   const dispatch = page.getByRole('banner').getByRole('button', { name: /Pause dispatch$|Resume dispatch$/ });
+  const scheduling = page.getByRole('banner').getByRole('button', { name: /Resume all schedules$/ });
   await expect(dispatch).toHaveAccessibleName(/Pause dispatch$/);
   for (const [width, choice, background, actionBackground, actionText] of [
     [1280, 'Dark', 'rgb(28, 34, 41)', 'rgb(175, 200, 229)', 'rgb(23, 39, 57)'],
@@ -27,6 +28,9 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
     });
     expect(Math.abs(rightGap)).toBeLessThan(1);
     expect((await dispatch.boundingBox())?.height).toBe((await theme.boundingBox())?.height);
+    const box = await scheduling.boundingBox();
+    expect(box?.height).toBe((await dispatch.boundingBox())?.height);
+    expect(box?.y).toBe((await dispatch.boundingBox())?.y);
     await dispatch.click();
     await expect(dispatch).toHaveAccessibleName(/Resume dispatch$/);
     expect((await dispatch.boundingBox())?.height).toBe((await theme.boundingBox())?.height);

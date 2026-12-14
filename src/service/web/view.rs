@@ -121,13 +121,77 @@ pub(super) fn run_task_definition(store: &mut Store, id: &RunId) -> Result<Strin
     })
 }
 
-pub(super) fn schedule(store: &mut Store, id: &str) -> Result<(bool, i64, Option<i64>), Error> {
+pub(super) fn scheduling_paused(store: &mut Store) -> Result<bool, Error> {
     store.perform(|db| {
         db.query_row(
-            "SELECT state.paused OR control.paused, state.checkpoint_ms,
+            "SELECT paused FROM schedule_control WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage)
+    })
+}
+
+pub(super) fn next_due(
+    matcher: &croner::Cron,
+    now: i64,
+    checkpoint: i64,
+) -> Result<Option<i64>, Error> {
+    let after =
+        chrono::DateTime::from_timestamp_millis(now.max(checkpoint)).ok_or(Error::Storage)?;
+    Ok(matcher
+        .find_next_occurrence(&after, false)
+        .ok()
+        .map(|date| date.timestamp_millis()))
+}
+
+pub(super) fn tasks(
+    store: &mut Store,
+    config: &Config,
+    matchers: &[(croner::Cron, Vec<u8>)],
+    after: &str,
+) -> Result<Value, Error> {
+    let now = crate::admission::utc_ms()?;
+    let mut cards = config.task_cards(after);
+    store.perform(|db| {
+        let mut state = db
+            .prepare("SELECT paused,checkpoint_ms FROM schedule_state WHERE schedule_id=?1")
+            .map_err(storage)?;
+        for card in &mut cards {
+            let mut count = 0;
+            let mut enabled = 0;
+            let mut next = None;
+            for (schedule, (matcher, _)) in config.schedules().iter().zip(matchers) {
+                if card["id"] != schedule.task() {
+                    continue;
+                }
+                count += 1;
+                let (paused, checkpoint): (bool, i64) = state
+                    .query_row([schedule.id()], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(storage)?;
+                if !paused {
+                    enabled += 1;
+                    if let Some(due) = next_due(matcher, now, checkpoint)? {
+                        next = Some(next.map_or(due, |current: i64| current.min(due)));
+                    }
+                }
+            }
+            card["schedules"] = json!({"count":count,"enabled":enabled,"next_ms":next});
+        }
+        Ok(Value::Array(cards))
+    })
+}
+
+pub(super) fn schedule(
+    store: &mut Store,
+    id: &str,
+) -> Result<(bool, bool, i64, Option<i64>), Error> {
+    store.perform(|db| {
+        db.query_row(
+            "SELECT state.paused, control.paused, state.checkpoint_ms,
              (SELECT max(due_ms) FROM occurrences WHERE schedule_id=?1)
              FROM schedule_state state CROSS JOIN schedule_control control WHERE state.schedule_id=?1",
-            [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).map_err(storage)
     })
 }
@@ -194,6 +258,55 @@ pub(super) fn output(
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn task_summary_uses_the_earliest_enabled_schedule_across_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        std::fs::create_dir(path.join("tasks")).unwrap();
+        std::fs::create_dir(path.join("schedules")).unwrap();
+        std::fs::write(
+            path.join("rustward.toml"),
+            "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+        )
+        .unwrap();
+        for task in ["manual", "scheduled"] {
+            std::fs::write(path.join(format!("tasks/{task}.toml")),
+                "label='Task'\nexecutable='/synthetic/task'\nworking_directory='/synthetic'\narguments=[]\ninputs=[]\n").unwrap();
+        }
+        for i in 0..21 {
+            let minute = 21 - i;
+            std::fs::write(
+                path.join(format!("schedules/s{i:02}.toml")),
+                format!("task='scheduled'\ncron='{minute} * * * *'\n"),
+            )
+            .unwrap();
+        }
+        let config = crate::config::load(path.join("rustward.toml")).unwrap();
+        let matchers = crate::admission::schedule::matchers(&config);
+        let mut store = Store::open(path.join("state.db")).unwrap();
+        let checkpoint = chrono::DateTime::parse_from_rfc3339("2100-01-01T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        store
+            .activate_schedules(&config, &matchers, checkpoint)
+            .unwrap();
+        let page = tasks(&mut store, &config, &matchers, "").unwrap();
+        assert_eq!(
+            page[0]["schedules"],
+            json!({"count":0,"enabled":0,"next_ms":null})
+        );
+        assert_eq!(
+            page[1]["schedules"],
+            json!({"count":21,"enabled":21,"next_ms":checkpoint+60_000})
+        );
+        store.pause_schedule(Some("s20"), true).unwrap();
+        let page = tasks(&mut store, &config, &matchers, "manual").unwrap();
+        assert_eq!(
+            page[0]["schedules"],
+            json!({"count":21,"enabled":20,"next_ms":checkpoint+120_000})
+        );
+    }
 
     #[test]
     fn tail_and_history_reads_are_bounded_and_do_not_overlap_live_output() {

@@ -57,6 +57,11 @@
     return update(signal);
   }));
 
+  export async function reload() {
+    await pending;
+    if (!lifetime.aborted) await update(lifetime);
+  }
+
   async function showMore() {
     loadingMore = true;
     try {

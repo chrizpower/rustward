@@ -137,9 +137,10 @@ The task definition view reads the validated definition currently loaded by the
 service. It shows the effective timing values and the configured credential
 file name. Its arguments are the ordered literals and input references in the
 definition. The same page shows the task submission form. The Tasks overview
-submits tasks without inputs directly. It opens a form for any declared inputs,
-including optional inputs and those with defaults. It lists queued and active
-runs by number for cancellation.
+submits tasks without inputs directly. It opens a form for all other tasks,
+including those with optional inputs. It lists queued and active runs for
+cancellation. Schedule summaries separate the global pause from individual
+pauses. The header controls scheduling and dispatch independently.
 
 An admitted run fixes its task definition, generated arguments, and prepared
 runtime. Run details shows the stored task definition as read-only JSON.

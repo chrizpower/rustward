@@ -96,7 +96,7 @@ test('list refresh keeps loaded pages and retries after a failed request', async
     if (data.operation !== 'tasks') return route.continue();
     if (fail) return route.fulfill({ json: { error: 'TasksUnavailable' } });
     const after = data.after ?? '';
-    return route.fulfill({ json: { ok: tasks.filter(task => task.id > after).slice(0, 20) } });
+    return route.fulfill({ json: { ok: tasks.filter(task => task.id > after).slice(0, 20).map(task => ({ ...task, schedules: { count: 0 } })) } });
   });
   await page.goto(consoleUrl);
   await page.getByRole('button', { name: 'Show more' }).click();
@@ -171,13 +171,13 @@ test('schedule details refresh and schedule and dispatch pauses are independent'
   await expect(page.getByText(/First installation/)).toBeVisible();
   await page.getByRole('button', {name: 'Pause schedule', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Resume schedule', exact: true})).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dispatch enabled. Pause dispatch', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dispatch on. Pause dispatch', exact: true })).toBeVisible();
 
   const operator = await context.newPage();
   await operator.goto(consoleUrl + '/#schedules');
   await operator.getByRole('button', {name: 'Pause all schedules'}).click();
   await expect(page.getByText('All schedules paused', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dispatch enabled. Pause dispatch', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dispatch on. Pause dispatch', exact: true })).toBeVisible();
 });
 
 test('the form preserves signed 64-bit integer input', async ({ page, consoleUrl }) => {

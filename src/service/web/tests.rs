@@ -209,9 +209,17 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     let control = |request: Value| api(json!({"operation":"control","request":request}));
     assert_eq!(control(json!({"command":"reload"})).0, 422);
     assert_eq!(api(json!({"operation":"task","task_id":"missing"})).0, 422);
+    let task = || api(json!({"operation":"tasks"})).1["ok"][0].clone();
+    let card = task();
+    assert_eq!(card["id"], "synthetic-report");
+    assert_eq!(card["label"], "Synthetic report");
+    assert_eq!(card["has_inputs"], true);
+    assert_eq!(card["schedules"]["count"], 1);
+    assert_eq!(card["schedules"]["enabled"], 1);
+    assert!(card["schedules"]["next_ms"].is_number());
     assert_eq!(
-        api(json!({"operation":"tasks"})).1["ok"],
-        json!([{"id":"synthetic-report","label":"Synthetic report","has_inputs":true}])
+        api(json!({"operation":"schedules","task_id":"missing"})).1["ok"],
+        json!([])
     );
     assert_eq!(
         api(json!({"operation":"tasks","after":"synthetic-report"})).1["ok"],
@@ -241,10 +249,20 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
         })
     );
     assert!(api(json!({"operation":"schedules"})).1["ok"][0]["next_ms"].is_number());
+    let global =
+        || control(json!({"command":"service_status"})).1["ok"]["scheduling_paused"].clone();
+    assert_eq!(global(), false);
     control(json!({"command":"schedule_pause"}));
+    assert_eq!(global(), true);
+    let schedule =
+        api(json!({"operation":"schedules","task_id":"synthetic-report"})).1["ok"][0].clone();
+    assert_eq!(schedule["paused"], true);
+    assert_eq!(schedule["individually_paused"], false);
+    assert_eq!(task()["schedules"]["enabled"], 1);
+    control(json!({"command":"schedule_pause","schedule_id":"report-daily"}));
     assert_eq!(
-        api(json!({"operation":"schedules"})).1["ok"][0]["paused"],
-        true
+        task()["schedules"],
+        json!({"count":1,"enabled":0,"next_ms":null})
     );
     let key = control(json!({"command":"issue_key"})).1["ok"]["key"].clone();
     let submitted = control(

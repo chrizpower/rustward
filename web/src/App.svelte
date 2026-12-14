@@ -2,7 +2,6 @@
   import Timestamp from './Timestamp.svelte';
   import { onMount, tick } from 'svelte';
   import { api, control, type ServiceStatus as Status } from './api';
-  import ActionButton from './ActionButton.svelte';
   import PagedList from './PagedList.svelte';
   import ReviewPanel from './ReviewPanel.svelte';
   import RunTable from './RunTable.svelte';
@@ -144,17 +143,9 @@
         <RunDetails {id} {actions} />
       {:else if section === 'schedules'}
         <h1>Schedules</h1>
-        <div class="actions">
-          <ActionButton {actions} describedBy="schedules-effect" action={async () => {
-            await control('schedule_pause', {});
-            finish(at, 'All schedules paused.');
-          }}>Pause all schedules</ActionButton>
-          <ActionButton {actions} describedBy="schedules-effect" action={async () => {
-            await control('schedule_resume', {});
-            finish(at, 'All schedules resumed.');
-          }}>Resume all schedules</ActionButton>
-        </div>
-        <p id="schedules-effect" class="muted">A schedule pause stops new scheduled requests. Queued runs can still start.</p>
+        {#if serviceStatus?.scheduling_paused}
+          <p class="notice">Scheduling paused. Resume scheduling in the header to allow new scheduled requests.</p>
+        {/if}
         <PagedList {actions} load={(after: string | undefined, signal) => api('schedules', { after }, signal)} cursor={schedule => schedule.id}>
           {#snippet list(schedules)}
             <!-- Keyboard users need to focus the scroll region at narrow widths. -->
@@ -171,7 +162,11 @@
                       <td><a href={href('schedule', schedule.id)}>{schedule.id}</a>
                         <code class="table-secondary">{schedule.cron} UTC</code></td>
                       <td><a href={href('task', schedule.task_id)}>{schedule.task_id}</a></td>
-                      <td><span class="status" class:attention={schedule.paused}>{schedule.paused ? 'Paused' : 'Enabled'}</span></td>
+                      <td>
+                        <span class="status" class:attention={schedule.paused}>
+                          {schedule.individually_paused ? 'Paused' : schedule.paused ? 'Paused globally' : 'Enabled'}
+                        </span>
+                      </td>
                       <td><Timestamp ms={schedule.last_ms} /></td>
                       <td><Timestamp ms={schedule.next_ms} /></td>
                     </tr>
@@ -197,7 +192,7 @@
           {/snippet}
         </PagedList>
       {:else if section === 'tasks'}
-        <TaskOverview {actions} />
+        <TaskOverview {actions} status={serviceStatus} />
       {:else}
         <h1>View unavailable</h1>
         <a href={href('tasks')}>Return to tasks</a>

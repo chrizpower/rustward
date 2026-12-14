@@ -17,11 +17,15 @@ requirements. Examples illustrate possible wording or layouts.
   explain its effect beside the control. For example, label the controls
   “Pause schedule” and “Pause dispatch.” Beside “Pause schedule,” the text
   “Queued runs can still start” explains the scope of the pause.
-- **Keep dispatch state visible.** Use the dispatch control in the header on
-  every page to show status and offer Pause or Resume. Show the pause icon for
-  Pause and the play icon for Resume. Use a neutral color for
-  enabled dispatch and lavender for paused or blocked dispatch. Show the reason
-  when review or log capacity blocks dispatch.
+- **Keep dispatch and scheduling visible.** Put their independent controls
+  together in the header on every page. Show the pause icon for Pause and the
+  play icon for Resume. Use a neutral color for enabled controls and lavender
+  for paused or blocked states. Show the reason when review or log capacity
+  blocks dispatch.
+- **Show schedules on Tasks.** Show the active count and earliest due time
+  in local time. Distinguish a global pause from an individual pause and a
+  task without a schedule. Expand the summary to show each schedule link,
+  UTC cron expression, and individual pause or resume control.
 - **Put the next decision first.** In run history, show the task, run number,
   state, and time. Identify runs that need review. Show each timestamp in
   local time with its UTC offset. Show UTC on hover.

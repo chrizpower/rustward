@@ -4,12 +4,13 @@
     hour: '2-digit', minute: '2-digit', second: '2-digit',
     hourCycle: 'h23', timeZoneName: 'shortOffset',
   };
+  const minutes = new Intl.DateTimeFormat(undefined, { ...options, year: undefined, second: undefined });
   const seconds = new Intl.DateTimeFormat(undefined, options);
   const milliseconds = new Intl.DateTimeFormat(undefined, { ...options, fractionalSecondDigits: 3 });
 </script>
 
 <script lang="ts">
-  let { ms }: { ms: number | null } = $props();
+  let { ms, compact = false }: { ms: number | null; compact?: boolean } = $props();
 </script>
 
 {#if ms === null}
@@ -17,5 +18,6 @@
 {:else}
   {@const iso = new Date(ms).toISOString()}
   {@const utc = iso.replace('T', ' ').replace(/(?:\.000)?Z$/, ' UTC')}
-  <time datetime={iso} title={utc}>{(ms % 1000 ? milliseconds : seconds).format(ms)}</time>
+  {@const format = compact ? minutes : ms % 1000 ? milliseconds : seconds}
+  <time datetime={iso} title={utc}>{format.format(ms)}</time>
 {/if}

@@ -17,7 +17,10 @@ export type FormValue = { type: 'string' | 'integer'; value: string } |
 export type Inputs = Record<string, FormValue>;
 
 type TaskSummary = { id: string; label: string };
-export type TaskCard = TaskSummary & { has_inputs: boolean };
+export type TaskCard = TaskSummary & {
+  has_inputs: boolean;
+  schedules: { count: number; enabled: number; next_ms: number | null };
+};
 export type Task = TaskSummary & { inputs: Input[] };
 export type TaskTiming = { seconds: number; matches_default: boolean };
 export type TaskDefinition = Task & {
@@ -102,6 +105,7 @@ export type Schedule = {
   task_id: string;
   cron: string;
   paused: boolean;
+  individually_paused: boolean;
   last_ms: number | null;
   next_ms: number | null;
 };
@@ -136,6 +140,7 @@ type Acknowledgement = {
 export type ServiceStatus = {
   version: string;
   paused: boolean;
+  scheduling_paused?: boolean;
   draining: boolean;
   failed: boolean;
   active_runs: number;
@@ -149,7 +154,7 @@ type Operations = {
   run_task_definition: [{ run_id: string }, string];
   submit: [{ key: string; task_id: string; inputs: Inputs }, Admission];
   runs: [{ queued?: boolean; unfinished?: boolean; before?: number }, RunRow[]];
-  schedules: [{ after?: string }, Schedule[]];
+  schedules: [{ after?: string; task_id?: string }, Schedule[]];
   output: [{
     run_id: string; include_inputs?: boolean; stdout_tail?: boolean; stdout_history?: [number, number];
   } & Record<StreamName, number>, Output];

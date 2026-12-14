@@ -60,6 +60,9 @@
     border: 1px solid var(--control-edge);
     background: var(--subtle);
   }
+  @media (max-width: 47.5rem) {
+    .theme-control { position: absolute; right: 1rem; top: .85rem; }
+  }
   .theme-control::before {
     content: '';
     position: absolute;

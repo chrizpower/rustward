@@ -75,6 +75,7 @@ enum Operation {
         unfinished: bool,
     },
     Schedules {
+        task_id: Option<String>,
         after: Option<String>,
     },
     Output {
@@ -280,9 +281,12 @@ impl Web {
         field_errors: &mut BTreeMap<String, &'static str>,
     ) -> Result<Value, Error> {
         match operation {
-            Operation::Tasks { after } => Ok(json!(
-                service.config.task_cards(after.as_deref().unwrap_or(""))
-            )),
+            Operation::Tasks { after } => view::tasks(
+                &mut service.store,
+                &service.config,
+                &service.matchers,
+                after.as_deref().unwrap_or(""),
+            ),
             Operation::Task { task_id } => service
                 .config
                 .task_view(&task_id, false)
@@ -334,29 +338,24 @@ impl Web {
                 queued,
                 unfinished,
             ),
-            Operation::Schedules { after } => {
-                let now = chrono::DateTime::from_timestamp_millis(crate::admission::utc_ms()?)
-                    .ok_or(Error::Storage)?;
+            Operation::Schedules { after, task_id } => {
+                let now = crate::admission::utc_ms()?;
                 let mut page = Vec::new();
                 for (schedule, (matcher, _)) in service
                     .config
                     .schedules()
                     .iter()
                     .zip(&service.matchers)
+                    .filter(|(s, _)| task_id.as_deref().is_none_or(|id| s.task() == id))
                     .filter(|(s, _)| s.id() > after.as_deref().unwrap_or(""))
                     .take(20)
                 {
-                    let (paused, checkpoint, last) =
+                    let (individual, global, checkpoint, last) =
                         view::schedule(&mut service.store, schedule.id())?;
-                    let checkpoint = chrono::DateTime::from_timestamp_millis(checkpoint)
-                        .ok_or(Error::Storage)?;
-                    let next = matcher
-                        .find_next_occurrence(&now.max(checkpoint), false)
-                        .ok()
-                        .map(|date| date.timestamp_millis());
+                    let next = view::next_due(matcher, now, checkpoint)?;
                     page.push(
                         json!({"id":schedule.id(),"task_id":schedule.task(),"cron":schedule.cron(),
-                        "paused":paused,"next_ms":next,"last_ms":last}),
+                        "paused":individual || global,"individually_paused":individual,"next_ms":next,"last_ms":last}),
                     );
                 }
                 Ok(json!(page))
@@ -387,6 +386,16 @@ impl Web {
                 details["record"] = json!(record);
                 details["streams"] = streams;
                 Ok(details)
+            }
+            Operation::Control {
+                request: Request::ServiceStatus,
+            } => {
+                let mut status = service.handle(Request::ServiceStatus)?;
+                if !service.safety.failed() {
+                    status["scheduling_paused"] =
+                        json!(view::scheduling_paused(&mut service.store)?);
+                }
+                Ok(status)
             }
             Operation::Control {
                 request: request @ Request::Reviews { .. },
