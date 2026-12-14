@@ -1,18 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, control, type StreamName } from './api';
+  import { lineBreaks } from './output';
   import ActionButton from './ActionButton.svelte';
+  import StandardOutput from './StandardOutput.svelte';
+  import StandardError from './StandardError.svelte';
   import RunTaskDefinition from './RunTaskDefinition.svelte';
   import { cancellationMessage, href, label, type Actions } from './view';
 
   let { id, actions }: { id: string; actions: Actions } = $props();
   const names: StreamName[] = ['stdout', 'stderr'];
-  const streamLabels: Record<StreamName, string> = {
-    stdout: 'Standard output',
-    stderr: 'Standard error',
-  };
   const limit = 262144;
-  const stream = () => ({ offset: 0, decoder: new TextDecoder(), text: '', info: '' });
+  const stream = () => ({ offset: 0, first: 1, dropped: 0, decoder: new TextDecoder(), text: '', info: '' });
   let streams = $state({ stdout: stream(), stderr: stream() });
   let inputs = $state<string | null>(null);
   let failed = $state(false);
@@ -63,10 +62,14 @@
           more ||= chunk.more;
           const text = output.decoder.decode(new Uint8Array(chunk.bytes), { stream: !completed || chunk.more });
           const combined = output.text + text;
+          if (combined.length > limit) {
+            output.dropped += combined.length - limit;
+            output.first += lineBreaks(combined.slice(0, -limit));
+          }
           output.text = combined.slice(-limit);
           output.info = [
             evidence?.truncated ? 'Output truncated' : null,
-            combined.length > limit || output.offset > output.text.length + limit ? 'Showing recent output' : null,
+            output.dropped ? 'Showing recent output' : null,
           ].filter(Boolean).join(' · ');
         }
         timer = setTimeout(poll, more ? 40 : completed ? 3000 : 700);
@@ -82,21 +85,25 @@
   });
 </script>
 
-<h1>Run details</h1>
-<p class="muted run-id">{id}</p>
-<p class="status" class:attention={needsReview} class:failure={failed} role="status">{phase}</p>
-{#if branch}<p>Branch: <code>{branch}</code>{#if commit} · Commit: <code>{commit}</code>{/if}</p>{/if}
-{#if pythonVersion}<p>Python environment version: <code>{pythonVersion}</code></p>{/if}
-{#if repositoryFailure}<p>Repository preparation failed: {repositoryFailure}</p>{/if}
-{#if needsReview}<a href={href('reviews')}>Open pending reviews</a>{/if}
-<p class:visually-hidden={!result} role="status">{result}</p>
-<div class="actions">
+<div class="actions run-heading">
+  <h1>Run details</h1>
+  <span class="muted run-id">{id}</span>
+  <span class="status" class:attention={needsReview} class:failure={failed} role="status">{phase}</span>
   {#if canCancel}
     <ActionButton {actions} destructive action={async () => {
       const reply = await control('cancel', { run_id: id });
       result = cancellationMessage(reply.status);
     }}>Cancel run</ActionButton>
   {/if}
+</div>
+{#if branch}<p>Branch: <code>{branch}</code>{#if commit} · Commit: <code>{commit}</code>{/if}</p>{/if}
+{#if pythonVersion}<p>Python environment version: <code>{pythonVersion}</code></p>{/if}
+{#if repositoryFailure}<p>Repository preparation failed: {repositoryFailure}</p>{/if}
+{#if needsReview}<a href={href('reviews')}>Open pending reviews</a>{/if}
+<p class:visually-hidden={!result} role="status">{result}</p>
+<div class="output">
+  <StandardOutput {...streams.stdout} />
+  <StandardError text={streams.stderr.text} info={streams.stderr.info} />
 </div>
 {#if inputs !== null}
   <RunTaskDefinition {id} />
@@ -105,14 +112,18 @@
     <pre>{inputs}</pre>
   </details>
 {/if}
-<div class="output">
-  {#each names as name}
-    <div>
-      <h2 id={'stream-' + name}>{streamLabels[name]}</h2>
-      <p class="muted">{streams[name].info}</p>
-      <!-- Keyboard users need to scroll retained output. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre role="region" aria-labelledby={'stream-' + name} tabindex="0">{streams[name].text}</pre>
-    </div>
-  {/each}
-</div>
+
+<style>
+  .run-heading { margin-top: 0; }
+  h1 { font-size: 2.25rem; margin: 0; }
+  .status { background: var(--subtle); padding: .2rem .55rem; }
+  .run-heading :global(button) { margin-inline-start: auto; }
+  .output {
+    display: flex;
+    flex-direction: column;
+    height: max(30rem, 100dvh - 12rem);
+    margin-block: 1rem;
+    background: var(--surface);
+    border: 2px solid var(--frame);
+  }
+</style>

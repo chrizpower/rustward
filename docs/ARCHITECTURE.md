@@ -13,6 +13,15 @@ Rustward records admission time for
 new runs. Earlier records can still show dispatch, completion, or schedule
 due time when available.
 
+Run details follow standard output until the administrator scrolls up.
+Polling continues while scrolling is paused. The browser keeps a bounded
+copy of the displayed text if new output displaces it from the live buffer.
+Scroll to the bottom or select **Jump to latest** to resume.
+**Find in output** searches the displayed standard output without regard to
+case. Enter and Shift+Enter select the next and previous matches.
+**Standard error** starts collapsed and shows the number of lines available
+in its browser buffer. Standard error alone does not indicate a failed run.
+
 The service expires eligible completed runs, their logs, and their writable
 run directories in bounded batches.
 Offline state commands preserve SQLite and retained output in a checked backup.

@@ -114,7 +114,6 @@ button:hover:not(:disabled), .button:hover { text-decoration: underline; }
 .destructive, .error-text { color: var(--error); }
 button:disabled { opacity: .65; cursor: default; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
-.output { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
 code, pre, time, .run-id { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 pre { background: var(--subtle); border: 1px solid var(--ink); padding: 1rem; margin: 0; max-height: 30rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #error, .error-summary, .notice {

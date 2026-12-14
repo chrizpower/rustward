@@ -44,7 +44,15 @@ test('the console reconnects to the same output and cancels the run', async ({ p
   await task(page, consoleUrl, 'Long task');
   await page.getByRole('button', {name: 'Run task'}).click();
   await expect(page.getByLabel('Standard output')).toContainText('Task started');
-  await expect(page.getByLabel('Standard error')).toContainText('Synthetic diagnostic');
+  const toggle = page.getByRole('button', { name: /Standard error.*1 line/ });
+  const error = page.getByRole('region', { name: 'Standard error' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(error).toBeHidden();
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(error).toContainText('Synthetic diagnostic');
+  await toggle.press('Space');
+  await expect(error).toBeHidden();
   const run = page.url();
   await page.reload();
   await expect(page).toHaveURL(run);
@@ -308,7 +316,11 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();
     await checkView('Run details');
+    await page.getByRole('searchbox', { name: 'Find in output' }).fill('task');
+    await page.getByRole('button', { name: /Standard error.*1 line/ }).press('Enter');
     await expect(page.getByRole('region', { name: 'Standard output' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Standard error' })).toBeVisible();
+    await checkView('Run details');
 
     await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
     await expect(page.getByRole('table', { name: 'Run history' }).getByText('Review required')).toBeVisible();
