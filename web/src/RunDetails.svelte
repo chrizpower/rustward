@@ -27,6 +27,7 @@
     async function poll() {
       try {
         const { streams: chunks, submitted_inputs, ...run } = await api('output', {
+          stdout_tail: !streams.stdout.offset, stdout_history: streams.stdout.history,
           run_id: id, include_inputs: inputs === null, stdout: streams.stdout.offset, stderr: streams.stderr.offset,
         });
         if (!active) return;
@@ -57,10 +58,10 @@
             more = true;
             continue;
           }
-          output.append(chunk.bytes, completed && !chunk.more);
-          output.loading = chunk.more;
-          output.info = evidence?.truncated ? 'Output truncated' : '';
-          more ||= chunk.more;
+          const updated = output.append(chunk, completed);
+          updated.info = evidence?.truncated ? 'Output truncated' : '';
+          streams[name] = updated;
+          more ||= updated.loading;
         }
         timer = setTimeout(poll, more ? 0 : completed ? 3000 : 700);
       } catch (error) {

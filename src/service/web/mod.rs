@@ -79,6 +79,9 @@ enum Operation {
     },
     Output {
         run_id: String,
+        #[serde(default)]
+        stdout_tail: bool,
+        stdout_history: Option<(u64, u64)>,
         stdout: u64,
         stderr: u64,
         #[serde(default)]
@@ -360,6 +363,8 @@ impl Web {
             }
             Operation::Output {
                 run_id,
+                stdout_tail,
+                stdout_history,
                 stdout,
                 stderr,
                 include_inputs,
@@ -373,8 +378,9 @@ impl Web {
                     .controller
                     .record(&run_id)
                     .map_err(super::controller_error)?;
-                let streams = view::output(&self.logs, &id, stdout, stderr)
-                    .map_err(|_| Error::OutputUnavailable)?;
+                let streams =
+                    view::output(&self.logs, &id, stdout, stderr, stdout_tail, stdout_history)
+                        .map_err(|_| Error::OutputUnavailable)?;
                 let mut details = view::run_details(&mut service.store, &run_id, include_inputs)?;
                 details["observed_ms"] = json!(crate::admission::utc_ms()?);
                 details["state"] = json!(state);

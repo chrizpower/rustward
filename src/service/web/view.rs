@@ -132,7 +132,14 @@ pub(super) fn schedule(store: &mut Store, id: &str) -> Result<(bool, i64, Option
     })
 }
 
-pub(super) fn output(root: &WorkRoot, id: &RunId, out: u64, err: u64) -> Result<Value, io::Error> {
+pub(super) fn output(
+    root: &WorkRoot,
+    id: &RunId,
+    out: u64,
+    err: u64,
+    stdout_tail: bool,
+    stdout_history: Option<(u64, u64)>,
+) -> Result<Value, io::Error> {
     let root = root
         .checked_directory()
         .map_err(|_| io::Error::other("log root changed"))?;
@@ -145,7 +152,7 @@ pub(super) fn output(root: &WorkRoot, id: &RunId, out: u64, err: u64) -> Result<
             ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
         )
     };
-    let read = |name, offset: u64| -> io::Result<Value> {
+    let read = |name, offset: u64, tail: bool, history: Option<(u64, u64)>| -> io::Result<Value> {
         let file = match open(name) {
             Ok(file) => File::from(file),
             Err(rustix::io::Errno::NOENT) => return Ok(Value::Null),
@@ -159,12 +166,65 @@ pub(super) fn output(root: &WorkRoot, id: &RunId, out: u64, err: u64) -> Result<
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let offset = offset.min(meta.len());
         let mut bytes = [0; 16_384];
+        let offset = if tail {
+            meta.len().saturating_sub(bytes.len() as u64)
+        } else {
+            offset.min(meta.len())
+        };
         let read = file.read_at(&mut bytes, offset)?;
-        Ok(
-            json!({"next": offset + read as u64, "bytes": &bytes[..read], "more": offset + (read as u64) < meta.len()}),
-        )
+        let next = offset + read as u64;
+        let mut chunk = json!({"next": next, "bytes": &bytes[..read], "more": next < meta.len()});
+        if let Some((start, end)) = history {
+            // Keep room for both live streams in the bounded JSON response.
+            let size = end.min(offset).saturating_sub(start).min(65_536);
+            let mut earlier = vec![0; size as usize];
+            file.read_exact_at(&mut earlier, start)?;
+            chunk["history"] = json!(earlier);
+        }
+        Ok(chunk)
     };
-    Ok(json!({"stdout":read("stdout.log", out)?, "stderr":read("stderr.log", err)?}))
+    let mut streams = json!({});
+    streams["stdout"] = read("stdout.log", out, stdout_tail, stdout_history)?;
+    streams["stderr"] = read("stderr.log", err, false, None)?;
+    Ok(streams)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn tail_and_history_reads_are_bounded_and_do_not_overlap_live_output() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let logs = WorkRoot::open(root.path()).unwrap();
+        let id = RunId::new(&"a".repeat(64)).unwrap();
+        let dir = root.path().join(id.as_str());
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("stdout.log");
+        let mut bytes = vec![b'a'; 100_000];
+        bytes.extend([b'b'; 16_384]);
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let read =
+            |tail, history| output(&logs, &id, 116_384, 0, tail, history).unwrap()["stdout"].take();
+        let tail = read(true, None);
+        assert_eq!(tail["next"], bytes.len());
+        assert_eq!(tail["more"], false);
+        assert_eq!(tail["bytes"], json!(&bytes[100_000..]));
+        bytes.extend(b"new");
+        std::fs::write(&path, &bytes).unwrap();
+        let next = read(false, Some((0, 100_000)));
+        assert_eq!(next["history"], json!(&bytes[..65_536]));
+        assert_eq!(next["bytes"], json!(b"new"));
+        assert_eq!(
+            read(false, Some((65_536, 100_000)))["history"],
+            json!(&bytes[65_536..100_000])
+        );
+        assert_eq!(read(false, Some((116_384, u64::MAX)))["history"], json!([]));
+        std::fs::write(&path, b"short").unwrap();
+        assert_eq!(read(true, None)["bytes"], json!(b"short"));
+    }
 }

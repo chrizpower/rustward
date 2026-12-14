@@ -84,7 +84,7 @@ type Launch = {
     recovered: boolean;
   };
 };
-type Chunk = { next: number; bytes: number[]; more: boolean };
+export type Chunk = { next: number; bytes: number[]; more: boolean; history?: number[] };
 export type RunInfo = RunTimes & {
   run_number: string;
   task_id: string;
@@ -150,7 +150,9 @@ type Operations = {
   submit: [{ key: string; task_id: string; inputs: Inputs }, Admission];
   runs: [{ queued?: boolean; unfinished?: boolean; before?: number }, RunRow[]];
   schedules: [{ after?: string }, Schedule[]];
-  output: [{ run_id: string; include_inputs?: boolean } & Record<StreamName, number>, Output];
+  output: [{
+    run_id: string; include_inputs?: boolean; stdout_tail?: boolean; stdout_history?: [number, number];
+  } & Record<StreamName, number>, Output];
 };
 type Commands = {
   issue_key: [Record<never, never>, { key: string }];

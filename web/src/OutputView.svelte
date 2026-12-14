@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { flushSync, tick } from 'svelte';
   import { outputParts, pageLines, type OutputBuffer } from './output.svelte';
 
   let { output, label, follow = false, query = '', matchPage = -1, matchIndex = -1,
@@ -30,6 +30,27 @@
       paused = undefined;
     }
     bottom();
+  });
+
+  // Keep the same line in view if the user scrolled up before history arrived.
+  let preview: OutputBuffer | undefined;
+  $effect.pre(() => {
+    const previous = preview;
+    preview = output.partial ? output : undefined;
+    if (!previous || preview || !output.offset || paused === undefined) return;
+    const added = output.lines - previous.lines;
+    paused += added;
+    const top = view.getBoundingClientRect().top;
+    const anchor = Array.from(view.querySelectorAll<HTMLElement>('[data-line]'))
+      .find(line => line.getBoundingClientRect().bottom > top);
+    if (!anchor) return;
+    const line = Number(anchor.dataset.line) + added;
+    const position = anchor.getBoundingClientRect().top;
+    startPage = Math.max(0, Math.floor((line - 1) / pageLines) - 1);
+    void tick().then(() => {
+      const current = view?.querySelector(`[data-line="${line}"]`);
+      if (current) view.scrollTop += current.getBoundingClientRect().top - position;
+    });
   });
 
   function toEnd() {
@@ -113,7 +134,7 @@
 
 <!-- The scroll region needs keyboard focus for Home and End to load distant pages. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<pre bind:this={view} role="region" aria-label={label} tabindex="0" onscroll={track} onkeydown={navigate}
+<pre class:partial={output.partial} bind:this={view} role="region" aria-label={label} tabindex="0" onscroll={track} onkeydown={navigate}
   bind:clientHeight={null, bottom}
 ><span class="space" style:height={before + 'px'}></span>{#each visible as text, i (first + i)}{@const page = first + i}{@const current = page === matchPage ? matchIndex : -1}<span
   class="page" data-page={page}
@@ -133,6 +154,7 @@
   }
   pre:focus-visible { outline-offset: -3px; }
   .space, .page { display: block; }
+  .partial .number::before { visibility: hidden; }
   .number::before {
     content: attr(data-line); display: inline-block; width: 9ch; margin: 0 1ch 0 -10ch;
     border-right: 1px solid var(--line); text-align: right; padding-right: 1ch;

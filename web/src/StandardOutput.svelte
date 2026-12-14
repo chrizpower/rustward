@@ -46,7 +46,8 @@
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="10" cy="10" r="7" /><path d="M15 15l6 6" />
     </svg>
-    <input type="search" placeholder="Find in output" aria-label="Find in output"
+    <input type="search" disabled={output.partial}
+      placeholder={output.partial ? 'Loading earlier output…' : 'Find in output'} aria-label="Find in output"
       value={query} oninput={event => { query = event.currentTarget.value; void find(0); }}
       onkeydown={event => { if (event.key === 'Enter') void find(event.shiftKey ? -1 : 1); }} />
     <span role="status">{query ? matches.count ? `${selected + 1} / ${matches.count}` : 'No matches' : ''}</span>

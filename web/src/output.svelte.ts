@@ -1,3 +1,5 @@
+import type { Chunk } from './api';
+
 export const pageLines = 256;
 
 // Only the last page can change. A new page always starts on a line boundary.
@@ -11,8 +13,36 @@ export class OutputBuffer {
   info = $state('');
   loading = $state(false);
 
-  append(chunk: number[], final: boolean) {
-    const data = new Uint8Array(chunk);
+  private earlier = $state.raw<OutputBuffer>();
+  private start = 0;
+
+  get partial() { return this.earlier !== undefined; }
+
+  get history(): [number, number] | undefined {
+    return this.earlier && [this.earlier.offset, this.start];
+  }
+
+  append(chunk: Chunk, completed: boolean): OutputBuffer {
+    if (!this.offset && chunk.next > chunk.bytes.length) {
+      this.start = chunk.next - chunk.bytes.length;
+      this.offset = this.start;
+      this.earlier = new OutputBuffer();
+    }
+    const final = completed && !chunk.more;
+    this.write(new Uint8Array(chunk.bytes), final);
+    this.loading = this.partial || chunk.more;
+    if (!this.earlier || !chunk.history) return this;
+    const full = this.earlier;
+    full.write(new Uint8Array(chunk.history), false);
+    if (full.offset < this.start) return this;
+    // Decode the tail again because it can start inside a UTF-8 character.
+    for (const data of this.bytes) full.write(data, false);
+    if (final) full.write(new Uint8Array(), true);
+    full.loading = chunk.more;
+    return full;
+  }
+
+  private write(data: Uint8Array<ArrayBuffer>, final: boolean) {
     if (data.length) {
       this.bytes.push(data);
       this.offset += data.length;

@@ -154,3 +154,64 @@ test('downloads preserve all bytes of both streams even with a search and a clos
   await diagnostics.press('Home');
   await expect(diagnostics.locator('[data-line="1"]')).toBeInViewport();
 });
+
+for (const completed of [true, false]) {
+  test(`${completed ? 'completed' : 'active'} run opens at the end before history arrives`, async ({ page, consoleUrl }) => {
+    const prefix = Buffer.from('First line\n' + 'Before\n'.repeat(25_000) + 'Split ☀');
+    const tail = Buffer.from('\n' + 'Latest\n'.repeat(1000) + 'Last line\n');
+    const data = Buffer.concat([prefix, tail]);
+    const start = prefix.length - 1;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => release = resolve);
+    const live = Buffer.from(completed ? '' : 'New line\n');
+    await page.route('**/api', async route => {
+      const request: ApiRequest = route.request().postDataJSON();
+      if (request.operation !== 'output') return route.continue();
+      const range = request.stdout_history;
+      if (range) await blocked;
+      const bytes = request.stdout_tail ? data.subarray(start) :
+        request.stdout === data.length ? live : Buffer.alloc(0);
+      const history = range && [...data.subarray(range[0], Math.min(range[0] + 65_536, range[1]))];
+      return route.fulfill({ json: { ok: {
+        task_id: 'simple', run_number: '1', admitted_ms: 0, dispatched_ms: 10, observed_ms: 100,
+        completed_ms: completed ? 100 : null, record: null, submitted_inputs: null,
+        state: completed ? { phase: 'Completed', result: 'Success' } : { phase: 'Running', result: null },
+        streams: {
+          stdout: { next: (request.stdout_tail ? start : request.stdout) + bytes.length,
+            bytes: [...bytes], more: false, history },
+          stderr: null,
+        },
+      } } });
+    });
+    await page.goto(consoleUrl + '/#run/1');
+    const region = page.getByRole('region', { name: 'Standard output' });
+    const download = page.getByRole('button', { name: 'Download standard output' });
+    await expect(region).toContainText('Last line');
+    await expectLatest(region);
+    await expect(download).toBeDisabled();
+    if (!completed) {
+      await region.evaluate(node => node.scrollTop -= 300);
+      await expect(page.getByText('Follow paused')).toBeVisible();
+    }
+    const distance = () => region.evaluate(node => node.scrollHeight - node.scrollTop);
+    const before = await distance();
+    const lineHeight = await region.evaluate(node => parseFloat(getComputedStyle(node).lineHeight));
+    release();
+    await expect(download).toBeEnabled();
+    if (completed) {
+      await expectLatest(region);
+    } else {
+      await expect(page.getByText(/Follow paused · 1 new line/)).toBeVisible();
+      await expect(region).toContainText('New line');
+      expect(Math.abs(await distance() - before - lineHeight)).toBeLessThan(2);
+    }
+    await expect(region.locator('[data-line]').last()).toHaveAttribute('data-line', completed ? '26003' : '26004');
+    await page.getByRole('searchbox').fill('Split ☀');
+    await expect(region.locator('mark.current')).toBeInViewport();
+    await region.press('Home');
+    await expect(region).toContainText('First line');
+    const ready = page.waitForEvent('download');
+    await download.click();
+    expect((await readFile(await (await ready).path())).equals(Buffer.concat([data, live]))).toBe(true);
+  });
+}

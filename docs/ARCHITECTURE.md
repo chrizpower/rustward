@@ -15,17 +15,17 @@ commands still use the full run ID. Duration and queue time use the recorded
 UTC timestamps and the service clock for active runs. Missing timestamps or
 a clock change that reverses an interval give no duration for that interval.
 
-Run details follow standard output until the administrator scrolls up.
-Polling continues while scrolling is paused. Scroll to the bottom or select
-**Jump to latest** to resume. The browser keeps both streams up to the
-capture limit and renders only pages near the viewport. Each line has one
-number, even when the text wraps. **Find in output** searches all loaded
-standard output without regard to case. Enter and Shift+Enter select the
-next and previous matches. **Standard error** starts collapsed and shows
-its line count. Standard error alone does not indicate a failed run.
-**Download** saves the original bytes of the selected stream through the
-latest poll. It is disabled for empty streams and while more chunks remain.
-The console indicates when capture stopped at the limit or output was reclaimed.
+Run details open at the end of standard output. Earlier text loads in the
+background. Line numbers, search, and download become available when it
+arrives. Scrolling up pauses automatic scrolling. Polling continues. Scroll
+to the bottom or select **Jump to latest** to resume. The browser keeps
+both streams up to the capture limit and renders only nearby pages.
+Wrapped lines keep one number. **Find in output** ignores case. Enter and
+Shift+Enter select the next and previous matches. **Standard error** starts
+collapsed and shows its line count. Standard error alone does not mean failure.
+**Download** saves the original bytes through the latest poll. It is disabled
+for empty or incomplete streams. The console indicates truncation and
+reclamation.
 
 The service expires eligible completed runs, their logs, and their writable
 run directories in bounded batches.
