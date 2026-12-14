@@ -16,16 +16,16 @@ UTC timestamps and the service clock for active runs. Missing timestamps or
 a clock change that reverses an interval give no duration for that interval.
 
 Run details open at the end of standard output. Earlier text loads in the
-background. Line numbers, search, and download become available when it
-arrives. Scrolling up pauses automatic scrolling. Polling continues. Scroll
-to the bottom or select **Jump to latest** to resume. The browser keeps
-both streams up to the capture limit and renders only nearby pages.
+background before line numbers and search appear. Scrolling up pauses
+automatic scrolling. Polling continues. Scroll to the bottom or select
+**Jump to latest** to resume. The browser keeps both streams up to the
+capture limit and renders only nearby pages.
 Wrapped lines keep one number. **Find in output** ignores case. Enter and
 Shift+Enter select the next and previous matches. **Standard error** starts
 collapsed and shows its line count. Standard error alone does not mean failure.
-**Download** saves the original bytes through the latest poll. It is disabled
-for empty or incomplete streams. The console indicates truncation and
-reclamation.
+**Copy** puts all retained text on the clipboard. **Download** saves the
+original bytes. Both use the latest poll and require a loaded, nonempty
+stream. The console indicates truncation and reclamation.
 
 The service expires eligible completed runs, their logs, and their writable
 run directories in bounded batches.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { OutputBuffer } from './output.svelte';
-  import DownloadOutput from './DownloadOutput.svelte';
+  import OutputActions from './OutputActions.svelte';
   import OutputView from './OutputView.svelte';
 
   let { output, number }: { output: OutputBuffer; number?: string } = $props();
@@ -19,7 +19,7 @@
       </span>
       {#if output.info}<span class="muted">{output.info}</span>{/if}
     </button>
-    <DownloadOutput {output} {number} stream="stderr" />
+    <OutputActions {output} {number} stream="stderr" />
   </div>
   <div {id} class="body" hidden={!expanded}>
     {#if expanded}<OutputView {output} label="Standard error" />{/if}

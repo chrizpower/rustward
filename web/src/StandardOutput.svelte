@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { pattern, type OutputBuffer } from './output.svelte';
-  import DownloadOutput from './DownloadOutput.svelte';
+  import OutputActions from './OutputActions.svelte';
   import OutputView from './OutputView.svelte';
 
   let { output, number }: { output: OutputBuffer; number?: string } = $props();
@@ -54,7 +54,7 @@
     <button aria-label="Previous match" disabled={!matches.count} onclick={() => find(-1)}>↑</button>
     <button aria-label="Next match" disabled={!matches.count} onclick={() => find(1)}>↓</button>
   </div>
-  <DownloadOutput {output} {number} stream="stdout" />
+  <OutputActions {output} {number} stream="stdout" />
 </div>
 {#if output.info}<div class="info muted" role="note" aria-label="Standard output status">{output.info}</div>{/if}
 <OutputView bind:this={view} {output} label="Standard output" follow bind:paused
@@ -88,7 +88,7 @@
   .live::before { content: "● "; }
   .info, .footer { font-size: .875rem; padding: .375rem .875rem; }
   .footer { border-top: 1px solid var(--line); min-height: 3.5rem; color: var(--muted); }
-  @media (max-width: 50rem) {
+  @media (max-width: 56rem) {
     .search { width: 100%; order: 1; }
     input { flex: 1; }
     .toolbar, .footer { padding: .5rem; }

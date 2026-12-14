@@ -189,6 +189,7 @@ for (const completed of [true, false]) {
     await expect(region).toContainText('Last line');
     await expectLatest(region);
     await expect(download).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Copy standard output' })).toBeDisabled();
     if (!completed) {
       await region.evaluate(node => node.scrollTop -= 300);
       await expect(page.getByText('Follow paused')).toBeVisible();
@@ -215,3 +216,38 @@ for (const completed of [true, false]) {
     expect((await readFile(await (await ready).path())).equals(Buffer.concat([data, live]))).toBe(true);
   });
 }
+
+test('copy includes all text outside the viewport and works with standard error collapsed', async ({ page, context, consoleUrl }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: consoleUrl });
+  const initial = 'Starting\n';
+  const rest = 'Progress ☀\n'.repeat(4000) + 'Done\n';
+  const error = 'Warning: check the log\n'.repeat(1000);
+  const { region, append } = await liveOutput(page, consoleUrl, initial, Buffer.from(error));
+  append(rest);
+  await expect(region).toContainText('Done');
+  await page.getByRole('searchbox').fill('Starting');
+  await expect(region.locator('mark.current')).toBeInViewport();
+  await expect(region).not.toContainText('Done');
+  for (const [label, text] of [['standard output', initial + rest], ['standard error', error]]) {
+    const copy = page.getByRole('button', { name: `Copy ${label}` });
+    await copy.click();
+    await expect(copy).toHaveText('Copied');
+    await expect(page.getByRole('status').filter({ hasText: `Copied ${label}.` })).toHaveCount(1);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  }
+  await expect(page.getByRole('button', { name: /^Standard error/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(region.locator('mark.current')).toBeInViewport();
+});
+
+test('copy is disabled for empty streams and reports clipboard errors', async ({ page, consoleUrl }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async () => { throw new DOMException('Denied', 'NotAllowedError'); },
+    } });
+  });
+  await liveOutput(page, consoleUrl, 'Only standard output');
+  await expect(page.getByRole('button', { name: 'Copy standard error' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Copy standard output' }).press('Enter');
+  await expect(page.getByText('Could not copy standard output. Try Download.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download standard output' })).toBeEnabled();
+});
