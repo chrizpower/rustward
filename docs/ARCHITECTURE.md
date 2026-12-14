@@ -8,7 +8,8 @@ Vite builds the Svelte console during the Linux Rust build. The Rust service
 embeds and serves these assets in the same process. See the
 [console design rules](DESIGN.md) for presentation and interaction. The console
 refreshes lists, schedule details, and run output automatically. Open task forms
-keep their input values. Run history shows the latest recorded event in UTC.
+keep their input values. The console shows timestamps in the browser’s local
+time zone. Hover over a timestamp to see UTC. Cron expressions use UTC.
 The console displays the admission sequence as the run number. Links and
 commands still use the full run ID. Duration and queue time use the recorded
 UTC timestamps and the service clock for active runs. Missing timestamps or

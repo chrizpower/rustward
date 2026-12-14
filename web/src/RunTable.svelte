@@ -1,7 +1,8 @@
 <script lang="ts">
+  import Timestamp from './Timestamp.svelte';
   import type { Snippet } from 'svelte';
   import type { RunRow } from './api';
-  import { duration, href, label, utc } from './view';
+  import { duration, href, label } from './view';
 
   let { runs, name, queued = false, runAction }: {
     runs: RunRow[];
@@ -17,7 +18,7 @@
   <table aria-label={name}>
     <thead>
       <tr><th scope="col">Run</th><th scope="col">Task</th><th scope="col">State</th>
-        <th scope="col">{queued ? 'Queue time' : 'Duration'}</th><th scope="col">Trigger</th><th scope="col">Latest event (UTC)</th>
+        <th scope="col">{queued ? 'Queue time' : 'Duration'}</th><th scope="col">Trigger</th><th scope="col">Latest event</th>
         {#if runAction}<th scope="col">Actions</th>{/if}</tr>
     </thead>
     <tbody>
@@ -50,10 +51,8 @@
           <td><code>{duration(queued ? run.admitted_ms : run.dispatched_ms, end)}</code></td>
           <td>{#if run.schedule_id}<a href={href('schedule', run.schedule_id)}>{run.schedule_id}</a>{:else}Manual{/if}</td>
           <td>
-            {#if event === null}
-              <span class="muted">Unknown</span>
-            {:else}
-              <time datetime={new Date(event).toISOString()}>{utc(event)}</time>
+            <Timestamp ms={event} />
+            {#if event !== null}
               <span class="table-secondary">{run.completed_ms !== null ? 'Completed' :
                 run.dispatched_ms !== null ? 'Dispatched' : run.admitted_ms !== null ? 'Admitted' : 'Due'}</span>
             {/if}

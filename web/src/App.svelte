@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Timestamp from './Timestamp.svelte';
   import { onMount, tick } from 'svelte';
   import { api, control, type ServiceStatus as Status } from './api';
   import ActionButton from './ActionButton.svelte';
@@ -11,7 +12,7 @@
   import ThemeControl from './ThemeControl.svelte';
   import TaskDefinition from './TaskDefinition.svelte';
   import TaskOverview from './TaskOverview.svelte';
-  import { errorMessage, href, label, utc, type Actions } from './view';
+  import { errorMessage, href, label, type Actions } from './view';
 
   const navigation = [
     { id: 'tasks', label: 'Tasks' },
@@ -162,7 +163,7 @@
               <table aria-label="Schedules">
                 <thead>
                   <tr><th scope="col">Schedule</th><th scope="col">Task</th><th scope="col">State</th>
-                    <th scope="col">Last occurrence (UTC)</th><th scope="col">Next due (UTC)</th></tr>
+                    <th scope="col">Last occurrence</th><th scope="col">Next due</th></tr>
                 </thead>
                 <tbody>
                   {#each schedules as schedule (schedule.id)}
@@ -171,8 +172,8 @@
                         <code class="table-secondary">{schedule.cron} UTC</code></td>
                       <td><a href={href('task', schedule.task_id)}>{schedule.task_id}</a></td>
                       <td><span class="status" class:attention={schedule.paused}>{schedule.paused ? 'Paused' : 'Enabled'}</span></td>
-                      <td><code>{utc(schedule.last_ms)}</code></td>
-                      <td><code>Next: {utc(schedule.next_ms)}</code></td>
+                      <td><Timestamp ms={schedule.last_ms} /></td>
+                      <td><Timestamp ms={schedule.next_ms} /></td>
                     </tr>
                   {/each}
                 </tbody>

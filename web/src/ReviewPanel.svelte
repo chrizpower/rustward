@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Timestamp from './Timestamp.svelte';
   import { onMount, tick } from 'svelte';
   import ActionButton from './ActionButton.svelte';
   import { control, type Review, type RunReference } from './api';
@@ -51,7 +52,9 @@
   <details>
     <summary>Review evidence</summary>
     <p class="run-id">Run ID <code>{review.run_id}</code></p>
-    <pre>{JSON.stringify({ launch: review.launch, times: review.times }, null, 2)}</pre>
+    <p>Dispatched <Timestamp ms={review.times.dispatched_at_ms} /></p>
+    <p>Completed <Timestamp ms={review.times.completed_at_ms} /></p>
+    <pre>{JSON.stringify({ launch: review.launch }, null, 2)}</pre>
   </details>
   {#if review.state.phase === 'Completed'}
     <p id={id + "-effect"}>Acknowledgement allows dispatch to resume when other dispatch blocks clear.</p>

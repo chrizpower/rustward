@@ -23,7 +23,8 @@ requirements. Examples illustrate possible wording or layouts.
   enabled dispatch and lavender for paused or blocked dispatch. Show the reason
   when review or log capacity blocks dispatch.
 - **Put the next decision first.** In run history, show the task, run number,
-  state, and time. Label the time zone and identify runs that need review.
+  state, and time. Identify runs that need review. Show each timestamp in
+  local time with its UTC offset. Show UTC on hover.
   Put the saved definition at admission, submitted inputs, and output in run
   detail. Show duration first and queue time separately. Keep the full run ID,
   branch, commit, and Python environment version in a collapsed **Details**

@@ -3,6 +3,8 @@ import type { ApiRequest } from '../src/api';
 import { duration } from '../src/view';
 import { test } from './fixtures';
 
+test.use({ timezoneId: 'America/New_York', locale: 'en-US' });
+
 test('duration handles unavailable times, clock changes and unit boundaries', () => {
   expect(duration(null, 100)).toBe('—');
   expect(duration(100, null)).toBe('—');
@@ -61,7 +63,10 @@ test('completed run shows timing, exit and output size with IDs behind a disclos
   for (const text of [id, 'main', commit, version]) await expect(page.getByText(text, { exact: true })).toBeHidden();
   await page.getByText('Details').press('Enter');
   for (const text of [id, 'main', commit, version]) await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText('1970-01-01 00:01:24.500 UTC')).toBeVisible();
+  const completed = page.locator('time[datetime="1970-01-01T00:01:24.500Z"]');
+  await expect(completed).toHaveText('Dec 31, 1969, 19:01:24.500 GMT-5');
+  await completed.hover();
+  await expect(completed).toHaveAttribute('title', '1970-01-01 00:01:24.500 UTC');
   await page.setViewportSize({ width: 320, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
@@ -77,4 +82,21 @@ test('history and run details show the same duration after completion', async ({
   await page.getByRole('link', { name: 'Runs', exact: true }).click();
   const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'View run #1' }) });
   await expect(row.getByRole('cell', { name: elapsed, exact: true })).toBeVisible();
+});
+
+test('schedule timestamps distinguish repeated local hours and keep the UTC cron rule', async ({ page, consoleUrl }) => {
+  await page.route('**/api', route => {
+    const request: ApiRequest = route.request().postDataJSON();
+    if (request.operation !== 'schedules') return route.continue();
+    return route.fulfill({ json: { ok: [{
+      id: 'hourly', task_id: 'simple', paused: false, cron: '30 * * * *',
+      last_ms: Date.parse('2025-11-02T05:30:00Z'), next_ms: Date.parse('2025-11-02T06:30:00Z'),
+    }] } });
+  });
+  await page.goto(consoleUrl + '/#schedules');
+  await expect(page.getByText('30 * * * * UTC')).toBeVisible();
+  const times = page.locator('table time');
+  await expect(times).toHaveText(['Nov 2, 2025, 01:30:00 GMT-4', 'Nov 2, 2025, 01:30:00 GMT-5']);
+  await expect(times.first()).toHaveAttribute('title', '2025-11-02 05:30:00 UTC');
+  await expect(times.last()).toHaveAttribute('title', '2025-11-02 06:30:00 UTC');
 });

@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Timestamp from './Timestamp.svelte';
   import { onMount } from 'svelte';
   import ActionButton from './ActionButton.svelte';
   import PagedList from './PagedList.svelte';
   import { control, type Gap, type Occurrence, type ScheduleHistory } from './api';
   import { poll } from './poll';
-  import { errorMessage, href, label, utc, type Actions } from './view';
+  import { errorMessage, href, label, type Actions } from './view';
 
   let { id, actions, updated }: { id: string; actions: Actions; updated: (message: string) => void } = $props();
   let history = $state<ScheduleHistory>();
@@ -44,7 +45,7 @@
     load={async (after_due_ms, signal) => (await control('schedule_history', { schedule_id: id, after_due_ms }, signal)).occurrences}>
     {#snippet row(occurrence)}
       <div class="entry">
-        <time datetime={new Date(occurrence.due_ms).toISOString()}>{utc(occurrence.due_ms)}</time>
+        <Timestamp ms={occurrence.due_ms} />
         <span>{label(occurrence.decision)}</span>
         {#if occurrence.run_id}<a class="run-id" href={href('run', occurrence.run_id)}>Run #{occurrence.run_number}</a>{/if}
       </div>
@@ -56,7 +57,7 @@
     load={async (after_gap_id, signal) => (await control('schedule_history', { schedule_id: id, after_gap_id }, signal)).gaps}>
     {#snippet row(gap)}
       <div class="entry">
-        <span><code>{utc(gap.after_ms)}</code> to <time datetime={new Date(gap.through_ms).toISOString()}>{utc(gap.through_ms)}</time></span>
+        <span><Timestamp ms={gap.after_ms} /> to <Timestamp ms={gap.through_ms} /></span>
         <span class="status attention">{label(gap.reason)}</span>
         <span>Missed: {gap.missed_count ?? 'Unknown'}</span>
       </div>

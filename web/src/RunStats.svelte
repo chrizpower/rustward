@@ -1,6 +1,7 @@
 <script lang="ts">
+  import Timestamp from './Timestamp.svelte';
   import type { RunInfo } from './api';
-  import { duration, utc } from './view';
+  import { duration } from './view';
 
   let { id, run }: { id: string; run: RunInfo } = $props();
   const end = $derived(run.state.phase === 'Completed' ? run.completed_ms : run.observed_ms);
@@ -34,9 +35,9 @@
       {#if run.record?.python_environment_version}
         <dt>Python environment version</dt><dd>{run.record.python_environment_version}</dd>
       {/if}
-      <dt>Admitted</dt><dd>{utc(run.admitted_ms)}</dd>
-      {#if run.dispatched_ms != null}<dt>Dispatched</dt><dd>{utc(run.dispatched_ms)}</dd>{/if}
-      {#if run.completed_ms != null}<dt>Completed</dt><dd>{utc(run.completed_ms)}</dd>{/if}
+      <dt>Admitted</dt><dd><Timestamp ms={run.admitted_ms} /></dd>
+      {#if run.dispatched_ms != null}<dt>Dispatched</dt><dd><Timestamp ms={run.dispatched_ms} /></dd>{/if}
+      {#if run.completed_ms != null}<dt>Completed</dt><dd><Timestamp ms={run.completed_ms} /></dd>{/if}
       {#if output}
         <dt>Standard output captured</dt><dd>{output.stdout.retained_bytes.toLocaleString('en-US')} B</dd>
         <dt>Standard error captured</dt><dd>{output.stderr.retained_bytes.toLocaleString('en-US')} B</dd>

@@ -165,7 +165,7 @@ test('schedule details refresh and schedule and dispatch pauses are independent'
   await page.goto(consoleUrl);
   await page.getByRole('link', {name: 'Schedules', exact: true}).click();
   await page.getByRole('button', {name: 'Resume all schedules'}).click();
-  await expect(page.getByText(/Next: .* UTC/)).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Schedules' }).locator('td:last-child time')).toHaveAttribute('title', / UTC$/);
   await expect(page.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task/ordinary');
   await page.getByRole('link', {name: 'example', exact: true}).click();
   await expect(page.getByText(/First installation/)).toBeVisible();
@@ -229,7 +229,7 @@ test('keyboard submission respects dispatch pause and shows the run in Queue', a
     const table = page.getByRole('table', { name: 'Queued runs' });
     await expect(table.getByText('Queued', { exact: true })).toBeVisible();
     await expect(table.getByText('Admitted', { exact: true })).toBeVisible();
-    await expect(table.locator('time')).toContainText('UTC');
+    await expect(table.locator('time')).toHaveAttribute('title', / UTC$/);
     await table.getByRole('link', { name: /^View run / }).press('Enter');
     await expect(page).toHaveURL(run);
     await page.getByText('Submitted inputs', { exact: true }).click();
@@ -319,6 +319,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('table', { name: 'Run history' }).getByText('Review required')).toBeVisible();
     await checkView('Runs');
     await page.getByRole('link', { name: 'Review', exact: true }).press('Enter');
+    await checkView('Review');
+    await page.getByText('Review evidence').click();
+    await expect(page.locator('details time[title$=" UTC"]')).toHaveCount(2);
     await checkView('Review');
     await expect(page.getByRole('link', { name: 'View run #1' })).toBeVisible();
     await page.getByRole('button', { name: 'Acknowledge review' }).press('Enter');
