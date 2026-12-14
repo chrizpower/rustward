@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import ActionButton from './ActionButton.svelte';
-  import { control, type Review } from './api';
+  import { control, type Review, type RunReference } from './api';
   import { href, label, readSession, type Actions } from './view';
 
   type Pending = { id: string; note: string; version: number };
   let { review, actions, acknowledged }: {
-    review: Review;
+    review: Review & RunReference;
     actions: Actions;
     acknowledged: () => Promise<void>;
   } = $props();
@@ -36,7 +36,8 @@
       pending = { id, note: submitted, version: review.evidence_version };
       sessionStorage.setItem(stash, JSON.stringify(pending));
     }
-    await control('acknowledge', { acknowledgement_id: pending.id, review, note: pending.note });
+    const { run_number, ...evidence } = review;
+    await control('acknowledge', { acknowledgement_id: pending.id, review: evidence, note: pending.note });
     sessionStorage.removeItem(stash);
     await acknowledged();
   }
@@ -44,12 +45,12 @@
 
 <div class="panel">
   <h2>{review.task_id}</h2>
-  <p class="run-id"><a href={href('run', review.run_id)} aria-label={`View run ${review.run_id}`}>{review.run_id}</a></p>
+  <p class="run-id"><a href={href('run', review.run_id)} aria-label={`View run #${review.run_number}`}>Run #{review.run_number}</a></p>
   <p class="status attention">{label(review.state.phase)} · {review.state.result ?? 'Pending'}</p>
-  {#if review.launch.repository_commit}<p class="muted">Repository commit: <code>{review.launch.repository_commit}</code></p>{/if}
   <p class="muted">Runtime: {review.runtime_id}</p>
   <details>
     <summary>Review evidence</summary>
+    <p class="run-id">Run ID <code>{review.run_id}</code></p>
     <pre>{JSON.stringify({ launch: review.launch, times: review.times }, null, 2)}</pre>
   </details>
   {#if review.state.phase === 'Completed'}

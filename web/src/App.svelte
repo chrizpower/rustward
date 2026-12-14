@@ -115,7 +115,7 @@
         <TaskDefinition {id} {actions} openRun={run => {
           if (at !== version) return;
           if (run.status === 'history_removed') {
-            feedback = `Request accepted. Run ${run.run_id} has expired from history.`;
+            feedback = 'Request accepted. The run has expired from history.';
             return;
           }
           admittedRun = run.run_id;
@@ -136,7 +136,7 @@
         {#if !queued}<h2>Run history</h2>{/if}
         <PagedList {actions} load={(before: number | undefined, signal) => api('runs', { queued, before }, signal)} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
           {#snippet list(runs)}
-            <RunTable {runs} name={queued ? 'Queued runs' : 'Run history'} />
+            <RunTable {runs} {queued} name={queued ? 'Queued runs' : 'Run history'} />
           {/snippet}
         </PagedList>
       {:else if section === 'run'}

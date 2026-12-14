@@ -50,3 +50,14 @@ const cancellationMessages: ReadonlyMap<string, string> = new Map([
 export function cancellationMessage(status: string) {
   return cancellationMessages.get(status) ?? status;
 }
+
+export function duration(start: number | null, end: number | null) {
+  if (start == null || end == null || end < start) return '—';
+  const ms = end - start;
+  if (ms < 1000) return `${ms} ms`;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${ms / 1000} s`;
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return `${hours ? hours + ' h ' : ''}${minutes % 60} min ${seconds % 60} s`;
+}

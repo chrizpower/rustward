@@ -10,9 +10,9 @@ The [glossary](GLOSSARY.md) defines the terms used in the console.
 Each bold statement gives a principle. The instructions that follow state its
 requirements. Examples illustrate possible wording or layouts.
 
-- **Report the outcome of each action.** After admission, show the run ID and
+- **Report the outcome of each action.** After admission, show the run number and
   current state. Show “Running” only after the program starts. For example,
-  “Run 42 queued” confirms admission while the run waits for dispatch.
+  “Run #42 queued” confirms admission while the run waits for dispatch.
 - **Name the action and its scope.** Identify what the control affects and
   explain its effect beside the control. For example, label the controls
   “Pause schedule” and “Pause dispatch.” Beside “Pause schedule,” the text
@@ -22,10 +22,12 @@ requirements. Examples illustrate possible wording or layouts.
   Pause and the play icon for Resume. Use a neutral color for
   enabled dispatch and lavender for paused or blocked dispatch. Show the reason
   when review or log capacity blocks dispatch.
-- **Put the next decision first.** In run history, show the task, run ID,
+- **Put the next decision first.** In run history, show the task, run number,
   state, and time. Label the time zone and identify runs that need review.
   Put the saved definition at admission, submitted inputs, and output in run
-  detail. Give Queue its own link in the main
+  detail. Show duration first and queue time separately. Keep the full run ID,
+  branch, commit, and Python environment version in a collapsed **Details**
+  panel. Give Queue its own link in the main
   navigation so the administrator can see which runs are waiting for dispatch.
 - **Show task definitions by purpose.** Group execution settings, timing,
   arguments, and the input schema. Show arguments in order and let the
@@ -56,7 +58,7 @@ data easy to scan.
   strong outer border around a table and thin dividers between rows. Align
   values within each column and use a consistent spacing scale.
 - Use bold sans serif headings and regular sans serif labels. Use monospace
-  for run IDs, timestamps, and command output.
+  for run numbers, run IDs, timestamps, and command output.
 - Give one primary action visual emphasis. For example, use a blue “Submit
   run” button with a small hard offset shadow that closes when pressed.
   Keep panels and state labels flat.

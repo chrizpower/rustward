@@ -80,6 +80,7 @@ pub(crate) struct Occurrence {
     revision: String,
     decision: String,
     run_id: Option<String>,
+    run_number: Option<String>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -293,11 +294,12 @@ impl Store {
             let (active, paused, checkpoint_ms) = state.ok_or(Error::UnknownSchedule)?;
             let global: bool = connection.query_row("SELECT paused FROM schedule_control WHERE id=1", [], |row| row.get(0)).map_err(storage)?;
             let mut occurrences = connection.prepare(
-                "SELECT due_ms,revision,decision,runs.run_id FROM occurrences
+                "SELECT due_ms,revision,decision,runs.run_id,runs.sequence FROM occurrences
                  LEFT JOIN runs USING(run_id) WHERE schedule_id=?1 AND due_ms>?2 ORDER BY due_ms LIMIT 20"
             ).map_err(storage)?;
             let occurrences = occurrences.query_map(params![id, after_due.unwrap_or(-1)], |row| Ok(Occurrence {
                 due_ms: row.get(0)?, revision: hex::encode(row.get::<_, Vec<u8>>(1)?), decision: row.get(2)?, run_id: row.get(3)?,
+                run_number: row.get::<_, Option<i64>>(4)?.map(|n| n.to_string()),
             })).map_err(storage)?.collect::<Result<Vec<_>, _>>().map_err(storage)?;
             let mut gaps = connection.prepare(
                 "SELECT id,after_ms,through_ms,reason,missed_count FROM schedule_gaps WHERE schedule_id=?1 AND id>?2 ORDER BY id LIMIT 20"

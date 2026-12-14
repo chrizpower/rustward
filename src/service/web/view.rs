@@ -22,6 +22,7 @@ pub(super) fn runs(
     queued: bool,
     unfinished: bool,
 ) -> Result<Value, Error> {
+    let observed_ms = crate::admission::utc_ms()?;
     store.perform(|db| {
         let mut query = db
             .prepare(
@@ -35,8 +36,11 @@ pub(super) fn runs(
         let rows = query
             .query_map(params![before.unwrap_or(i64::MAX), queued, unfinished], |row| {
                 let task_id: String = row.get(2)?;
+                let sequence: i64 = row.get(0)?;
                 Ok(json!({
-                    "sequence": row.get::<_, i64>(0)?,
+                    "sequence": sequence,
+                    "observed_ms": observed_ms,
+                    "run_number": sequence.to_string(),
                     "run_id": row.get::<_, String>(1)?,
                     "task_definition_available": config.task_ids().any(|id| id == task_id),
                     "task_id": task_id,
@@ -60,18 +64,43 @@ pub(super) fn runs(
     })
 }
 
-pub(super) fn run_branch(store: &mut Store, id: &str) -> Result<Option<String>, Error> {
-    store.perform(|db|db.query_row("SELECT json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch') FROM runs WHERE run_id=?1",[id],|r|r.get(0)).map_err(storage))
+pub(super) fn add_run_number(store: &mut Store, item: &mut Value) -> Result<(), Error> {
+    let id = item["run_id"].as_str().ok_or(Error::Storage)?;
+    let number = store.perform(|db| {
+        db.query_row("SELECT sequence FROM runs WHERE run_id=?1", [id], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()
+        .map_err(storage)
+    })?;
+    item["run_number"] = json!(number.map(|n| n.to_string()));
+    Ok(())
 }
 
-pub(super) fn run_inputs(store: &mut Store, id: &str) -> Result<Option<String>, Error> {
+pub(super) fn run_details(
+    store: &mut Store,
+    id: &str,
+    include_inputs: bool,
+) -> Result<Value, Error> {
     store.perform(|db| {
         db.query_row(
-            "SELECT submitted_inputs FROM runs WHERE run_id=?1",
-            [id],
-            |row| row.get(0),
+            "SELECT sequence,task_id,admitted_at,dispatched_at,completed_at,
+                    json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),
+                    CASE WHEN ?2 THEN submitted_inputs END
+             FROM runs WHERE run_id=?1",
+            params![id, include_inputs],
+            |row| {
+                Ok(json!({
+                    "run_number": row.get::<_, i64>(0)?.to_string(),
+                    "task_id": row.get::<_, String>(1)?,
+                    "admitted_ms": row.get::<_, Option<i64>>(2)?,
+                    "dispatched_ms": row.get::<_, Option<i64>>(3)?,
+                    "completed_ms": row.get::<_, Option<i64>>(4)?,
+                    "repository_branch": row.get::<_, Option<String>>(5)?,
+                    "submitted_inputs": row.get::<_, Option<String>>(6)?,
+                }))
+            },
         )
-        .optional()
         .map_err(storage)
     })
 }

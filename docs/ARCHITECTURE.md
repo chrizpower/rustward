@@ -9,18 +9,22 @@ embeds and serves these assets in the same process. See the
 [console design rules](DESIGN.md) for presentation and interaction. The console
 refreshes lists, schedule details, and run output automatically. Open task forms
 keep their input values. Run history shows the latest recorded event in UTC.
-Rustward records admission time for
-new runs. Earlier records can still show dispatch, completion, or schedule
-due time when available.
+The console displays the admission sequence as the run number. Links and
+commands still use the full run ID. Duration and queue time use the recorded
+UTC timestamps and the service clock for active runs. Missing timestamps or
+a clock change that reverses an interval give no duration for that interval.
 
 Run details follow standard output until the administrator scrolls up.
-Polling continues while scrolling is paused. The browser keeps a bounded
-copy of the displayed text if new output displaces it from the live buffer.
-Scroll to the bottom or select **Jump to latest** to resume.
-**Find in output** searches the displayed standard output without regard to
-case. Enter and Shift+Enter select the next and previous matches.
-**Standard error** starts collapsed and shows the number of lines available
-in its browser buffer. Standard error alone does not indicate a failed run.
+Polling continues while scrolling is paused. Scroll to the bottom or select
+**Jump to latest** to resume. The browser keeps both streams up to the
+capture limit and renders only pages near the viewport. Each line has one
+number, even when the text wraps. **Find in output** searches all loaded
+standard output without regard to case. Enter and Shift+Enter select the
+next and previous matches. **Standard error** starts collapsed and shows
+its line count. Standard error alone does not indicate a failed run.
+**Download** saves the original bytes of the selected stream through the
+latest poll. It is disabled for empty streams and while more chunks remain.
+The console indicates when capture stopped at the limit or output was reclaimed.
 
 The service expires eligible completed runs, their logs, and their writable
 run directories in bounded batches.
@@ -134,7 +138,7 @@ file name. Its arguments are the ordered literals and input references in the
 definition. The same page shows the task submission form. The Tasks overview
 submits tasks without inputs directly. It opens a form for any declared inputs,
 including optional inputs and those with defaults. It lists queued and active
-runs by ID for cancellation.
+runs by number for cancellation.
 
 An admitted run fixes its task definition, generated arguments, and prepared
 runtime. Run details shows the stored task definition as read-only JSON.

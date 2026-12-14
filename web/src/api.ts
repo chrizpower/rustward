@@ -35,27 +35,29 @@ export type TaskDefinition = Task & {
 type Phase = 'Queued' | 'Launching' | 'Running' | 'CleaningUp' | 'Completed';
 type Result = 'Cancellation' | 'Success' | 'Failure' | 'Interruption' | 'Timeout';
 type RunState = { phase: Phase; result: Result | null };
-export type RunRow = {
+export type RunReference = { run_id: string; run_number: string };
+type RunTimes = {
+  observed_ms: number;
+  admitted_ms: number | null;
+  dispatched_ms: number | null;
+  completed_ms: number | null;
+};
+export type RunRow = RunReference & RunTimes & {
   sequence: number;
-  run_id: string;
   task_id: string;
   task_definition_available: boolean;
   phase: 'queued' | 'launching' | 'running' | 'cleaning_up' | 'completed';
   result: Lowercase<Result> | null;
   schedule_id: string | null;
   due_ms: number | null;
-  admitted_ms: number | null;
-  dispatched_ms: number | null;
-  completed_ms: number | null;
   review_required: boolean;
   runtime_id: string;
   repository_branch?: string;
   repository_commit?: string;
 };
-export type Admission = {
-  status: 'admitted' | 'already_admitted' | 'history_removed';
-  run_id: string;
-};
+export type Admission =
+  | (RunReference & { status: 'admitted' | 'already_admitted' })
+  | { run_id: string; run_number: null; status: 'history_removed' };
 
 export type StreamName = 'stdout' | 'stderr';
 type StreamEvidence = {
@@ -83,11 +85,15 @@ type Launch = {
   };
 };
 type Chunk = { next: number; bytes: number[]; more: boolean };
-type Output = {
-  submitted_inputs: string | null;
-  repository_branch?: string;
+export type RunInfo = RunTimes & {
+  run_number: string;
+  task_id: string;
+  repository_branch: string | null;
   state: RunState;
   record: Launch | null;
+};
+type Output = RunInfo & {
+  submitted_inputs: string | null;
   streams: Record<StreamName, Chunk | null>;
 };
 
@@ -99,7 +105,7 @@ export type Schedule = {
   last_ms: number | null;
   next_ms: number | null;
 };
-export type Occurrence = { due_ms: number; revision: string; decision: string; run_id: string | null };
+export type Occurrence = { due_ms: number; revision: string; decision: string; run_id: string | null; run_number: string | null };
 export type Gap = { id: number; after_ms: number; through_ms: number; reason: string; missed_count: number | null };
 export type ScheduleHistory = {
   active: boolean;
@@ -153,7 +159,7 @@ type Commands = {
   resume: [Record<never, never>, null];
   status: [{ run_id: string }, RunState | null];
   cancel: [{ run_id: string }, { status: string }];
-  reviews: [{ after: string | null }, Review[]];
+  reviews: [{ after: string | null }, (Review & RunReference)[]];
   acknowledge: [{ acknowledgement_id: string; review: Review; note: string }, Acknowledgement];
   schedule_pause: [{ schedule_id?: string }, null];
   schedule_resume: [{ schedule_id?: string }, null];

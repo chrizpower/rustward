@@ -46,7 +46,7 @@
       <div class="entry">
         <time datetime={new Date(occurrence.due_ms).toISOString()}>{utc(occurrence.due_ms)}</time>
         <span>{label(occurrence.decision)}</span>
-        {#if occurrence.run_id}<a href={href('run', occurrence.run_id)}>View run</a>{/if}
+        {#if occurrence.run_id}<a class="run-id" href={href('run', occurrence.run_id)}>Run #{occurrence.run_number}</a>{/if}
       </div>
     {/snippet}
   </PagedList>

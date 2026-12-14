@@ -28,14 +28,14 @@ test('a lost response and page reload reuse the same admission', async ({ page, 
   await expect(page).toHaveURL(new RegExp(`#run/${firstRun}$`));
   await page.getByRole('link', {name: 'Runs', exact: true}).click();
   const history = page.getByRole('table', { name: 'Run history' });
-  await expect(history.getByRole('link', { name: `View run ${firstRun}`, exact: true })).toHaveCount(1);
+  await expect(history.getByRole('link', { name: 'View run #1', exact: true })).toHaveAttribute('href', `#run/${firstRun}`);
   await expect(history.getByRole('link', { name: 'ordinary', exact: true })).toHaveAttribute('href', '#task/ordinary');
 });
 
 test('the console reconnects to the same output and cancels the run', async ({ page, consoleUrl }) => {
   await task(page, consoleUrl, 'Long task');
   await page.getByRole('button', {name: 'Run task'}).click();
-  await expect(page.getByLabel('Standard output')).toContainText('Task started');
+  await expect(page.getByRole('region', { name: 'Standard output' })).toContainText('Task started');
   const toggle = page.getByRole('button', { name: /Standard error.*1 line/ });
   const error = page.getByRole('region', { name: 'Standard error' });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -48,7 +48,7 @@ test('the console reconnects to the same output and cancels the run', async ({ p
   const run = page.url();
   await page.reload();
   await expect(page).toHaveURL(run);
-  await expect(page.getByLabel('Standard output')).toContainText('Task started');
+  await expect(page.getByRole('region', { name: 'Standard output' })).toContainText('Task started');
   await page.getByRole('button', {name: 'Cancel run'}).click();
   await expect(page.getByText('Completed · Cancellation')).toBeVisible();
 });
@@ -145,8 +145,8 @@ test('form validation and request protection reject invalid submissions', async 
 test('output is text and acknowledging a review releases the successor', async ({ page, consoleUrl }) => {
   await task(page, consoleUrl, 'Interrupted task');
   await page.getByRole('button', {name: 'Run task'}).click();
-  await expect(page.getByLabel('Standard output')).toContainText('<img src=x onerror=alert(1)>');
-  await expect(page.getByLabel('Standard output').locator('img')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Standard output' })).toContainText('<img src=x onerror=alert(1)>');
+  await expect(page.getByRole('region', { name: 'Standard output' }).locator('img')).toHaveCount(0);
   await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();
   await task(page, consoleUrl, 'Example task');
   await page.getByRole('button', {name: 'Run task'}).click();
@@ -197,8 +197,8 @@ test('completed output shows when capture was truncated', async ({ page, console
   await task(page, consoleUrl, 'Truncated task');
   await page.getByRole('button', {name: 'Run task'}).click();
   await expect(page.getByText('Completed · Success')).toBeVisible();
-  await expect(page.getByLabel('Standard output').locator('..').getByText('Output truncated')).toBeVisible();
-  await expect(page.getByLabel('Standard output')).toContainText('Task started');
+  await expect(page.getByRole('note', { name: 'Standard output status' })).toHaveText('Output truncated');
+  await expect(page.getByRole('region', { name: 'Standard output' })).toContainText('Task started');
 });
 
 test('keyboard submission respects dispatch pause and shows the run in Queue', async ({ page, consoleUrl }) => {
@@ -257,7 +257,7 @@ test('a failed output poll reports the error and retries', async ({ page, consol
   });
   await page.getByRole('button', { name: 'Run task' }).click();
   await expect(page.getByRole('alert')).toHaveText('OutputUnavailable');
-  await expect(page.getByLabel('Standard output')).toContainText('Task started');
+  await expect(page.getByRole('region', { name: 'Standard output' })).toContainText('Task started');
   await page.getByRole('button', { name: 'Cancel run' }).click();
   await expect(page.getByRole('alert')).toBeEmpty();
   await expect(page.getByText('Completed · Cancellation')).toBeVisible();
@@ -308,18 +308,19 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByLabel('name', { exact: true }).fill('screen review');
     await page.getByRole('button', { name: 'Run task', exact: true }).press('Enter');
     await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();
-    await checkView('Run details');
+    await checkView('Run #1');
     await page.getByRole('searchbox', { name: 'Find in output' }).fill('task');
     await page.getByRole('button', { name: /Standard error.*1 line/ }).press('Enter');
     await expect(page.getByRole('region', { name: 'Standard output' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Standard error' })).toBeVisible();
-    await checkView('Run details');
+    await checkView('Run #1');
 
     await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
     await expect(page.getByRole('table', { name: 'Run history' }).getByText('Review required')).toBeVisible();
     await checkView('Runs');
     await page.getByRole('link', { name: 'Review', exact: true }).press('Enter');
     await checkView('Review');
+    await expect(page.getByRole('link', { name: 'View run #1' })).toBeVisible();
     await page.getByRole('button', { name: 'Acknowledge review' }).press('Enter');
     await expect(page.getByText('Enter a review note.')).toBeVisible();
     await expect(page.getByRole('textbox')).toBeFocused();

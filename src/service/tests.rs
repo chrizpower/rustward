@@ -464,6 +464,7 @@ fn reload_preserves_active_schedules_after_invalid_candidate() {
     let now = Instant::now();
     daemon.evaluate_schedules_at(minute + 60_000, now).unwrap();
     let history = ok(daemon.request(request_history()));
+    assert_eq!(history["occurrences"][0]["run_number"], "1");
     let run_id = history["occurrences"][0]["run_id"]
         .as_str()
         .unwrap()

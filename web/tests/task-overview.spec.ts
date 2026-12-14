@@ -27,12 +27,12 @@ test('retry from Tasks after a lost response and reload returns the original run
   await retry.press('Enter');
   await expect(run).toBeEnabled();
   const firstRun = admissions[0].run_id;
-  await expect(page.getByRole('status').getByRole('link', { name: `Run ${firstRun}` }))
+  await expect(page.getByRole('status').getByRole('link', { name: 'Run #1' }))
     .toHaveAttribute('href', `#run/${firstRun}`);
   await expect(page).toHaveURL(/#tasks$/);
   expect(admissions).toEqual([
-    { status: 'admitted', run_id: firstRun },
-    { status: 'already_admitted', run_id: firstRun },
+    { status: 'admitted', run_id: firstRun, run_number: '1' },
+    { status: 'already_admitted', run_id: firstRun, run_number: '1' },
   ]);
   await page.getByRole('link', { name: 'Runs', exact: true }).click();
   const history = page.getByRole('table', { name: 'Run history' });
@@ -59,6 +59,8 @@ test('submit and cancel specific runs from Tasks', async ({ page, consoleUrl }) 
 
   const first = await submit();
   const second = await submit();
+  await expect(first.getByRole('link', { name: 'View run #1' })).toBeVisible();
+  await expect(second.getByRole('link', { name: 'View run #2' })).toBeVisible();
   await expect(runs.getByRole('row').filter({ hasText: 'Queued' })).toHaveCount(2);
   await first.getByRole('button', { name: /^Cancel run / }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Run cancelled.' })).toBeVisible();

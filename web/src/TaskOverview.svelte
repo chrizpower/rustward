@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { api, control, type Admission, type RunRow } from './api';
+  import { api, control, type Admission, type RunReference, type RunRow } from './api';
   import ActionButton from './ActionButton.svelte';
   import PagedList from './PagedList.svelte';
   import RunTable from './RunTable.svelte';
@@ -11,42 +11,42 @@
   let selectedTask = $state<string>();
   let busy = $state(false);
   let feedback = $state('');
-  let feedbackRun = $state<string>();
+  let feedbackRun = $state.raw<RunReference>();
   let status: HTMLDivElement;
 
-  async function showResult(message: string, runId?: string) {
+  async function showResult(message: string, run?: RunReference) {
     feedback = message;
-    feedbackRun = runId;
+    feedbackRun = run;
     await tick();
     status?.focus();
   }
 
   async function submitted(run: Admission) {
     if (run.status === 'history_removed') {
-      await showResult(`Request accepted. Run ${run.run_id} has expired from history.`);
+      await showResult('Request accepted. The run has expired from history.');
       return;
     }
     const accepted = 'Request accepted.';
-    await showResult(accepted, run.run_id);
+    await showResult(accepted, run);
     try {
       const state = await control('status', { run_id: run.run_id });
-      if (state && feedback === accepted && feedbackRun === run.run_id) {
+      if (state && feedback === accepted && feedbackRun === run) {
         feedback = [accepted, label(state.phase), state.result].filter(Boolean).join(' · ');
       }
     } catch (error) {
-      if (feedback === accepted && feedbackRun === run.run_id) actions.showError(error);
+      if (feedback === accepted && feedbackRun === run) actions.showError(error);
     }
   }
 
   async function cancel(run: RunRow) {
     const reply = await control('cancel', { run_id: run.run_id });
-    await showResult(cancellationMessage(reply.status), reply.status === 'NotFound' ? undefined : run.run_id);
+    await showResult(cancellationMessage(reply.status), reply.status === 'NotFound' ? undefined : run);
   }
 </script>
 
 <h1>Tasks</h1>
 <div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
-  {feedback}{#if feedbackRun} <a href={href('run', feedbackRun)}>Run {feedbackRun}</a>{/if}
+  {feedback}{#if feedbackRun} <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{/if}
 </div>
 <PagedList {actions} load={(after: string | undefined, signal) => api('tasks', { after }, signal)} cursor={task => task.id}>
   {#snippet row(task)}
@@ -82,7 +82,7 @@
     <RunTable {runs} name="Queued and active runs">
       {#snippet runAction(run)}
         {#if !run.result}
-          <ActionButton {actions} destructive action={() => cancel(run)} name={`Cancel run ${run.run_id}`}>Cancel run</ActionButton>
+          <ActionButton {actions} destructive action={() => cancel(run)} name={`Cancel run #${run.run_number}`}>Cancel run</ActionButton>
         {/if}
       {/snippet}
     </RunTable>

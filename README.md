@@ -5,7 +5,7 @@ service runs generic commands through a dedicated systemd user manager.
 It supports manual admission, UTC scheduling, live configuration reload,
 cancellation, recovery, review, and bounded output capture. Ansible is the
 first workload. A private web console supports task definition inspection,
-task submission, run output, schedule controls, and review. Rustward expires
+task submission, run statistics and output, schedule controls, and review. Rustward expires
 eligible history by age and supports offline application-state backup and
 restore, structured service logs, and private monitoring routes.
 
@@ -111,7 +111,7 @@ its policy file. Compute it with `sha256sum` after writing the file.
 operations = "<64 lowercase hexadecimal characters>"
 ```
 
-Dispatch fetches the branch over SSH. The run detail shows its pinned commit.
+Dispatch fetches the branch over SSH. Open **Details** for the pinned commit.
 A force-push can change the next fetch. Existing readers keep their files.
 A fetch failure prevents launch, including when a cached checkout exists.
 Put output in `RUSTWARD_WORK_DIRECTORY`. Tracked symlinks, submodules and Git

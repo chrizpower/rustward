@@ -94,6 +94,18 @@ run. Admission creates the run and assigns its run ID.
 **Run ID**: The stable identity of a run, assigned at admission and retained
 through queueing, execution, and completion.
 
+**Run number**: The number assigned in admission order across all tasks in
+one service database. A submission retry keeps the same number. Run numbers
+can have gaps. The run ID remains the stable identity.
+
+**Run duration**: Time from dispatch through completion, including setup and
+cleanup. A run cancelled before dispatch has no run duration.
+
+**Queue time**: Time from admission until dispatch or cancellation in the queue.
+
+The user selected these terms and intervals on 2026-12-14 to make runs easy to
+identify and to distinguish execution delays from time in the queue.
+
 **Run**: One accepted execution of a task, from queue entry through its final
 result. A run can be cancelled before its program starts. Two distinct admitted
 requests for the same task create two runs. A submission retry identifies the

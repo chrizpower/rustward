@@ -1,21 +1,25 @@
+import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { ApiRequest } from '../src/api';
 import { test } from './fixtures';
 
-async function liveOutput(page: Page, consoleUrl: string, initial: string) {
+async function liveOutput(page: Page, consoleUrl: string, initial: string, error = Buffer.alloc(0)) {
   let output = Buffer.from(initial);
   await page.route('**/api', route => {
     const request: ApiRequest = route.request().postDataJSON();
     if (request.operation !== 'output') return route.continue();
     const bytes = output.subarray(request.stdout, request.stdout + 16_384);
     const next = request.stdout + bytes.length;
+    const diagnostics = error.subarray(request.stderr, request.stderr + 16_384);
+    const end = request.stderr + diagnostics.length;
     return route.fulfill({ json: { ok: {
+      task_id: 'simple', run_number: '1', admitted_ms: 0, dispatched_ms: 10, completed_ms: null, observed_ms: 100,
       state: { phase: 'Running', result: null },
       record: null,
       submitted_inputs: null,
       streams: {
         stdout: { next, bytes: [...bytes], more: next < output.length },
-        stderr: { next: 0, bytes: [], more: false },
+        stderr: { next: end, bytes: [...diagnostics], more: end < error.length },
       },
     } } });
   });
@@ -51,7 +55,7 @@ test('scrolling to the bottom resumes live output', async ({ page, consoleUrl })
   await expectLatest(region);
 });
 
-test('paused output stays readable when new text exceeds the display limit', async ({ page, consoleUrl }) => {
+test('long output stays readable from the first through the last line', async ({ page, consoleUrl }) => {
   const { region, append } = await liveOutput(page, consoleUrl, 'First line\n' + 'Progress\n'.repeat(100));
   await expectLatest(region);
   await region.press('Home');
@@ -64,9 +68,34 @@ test('paused output stays readable when new text exceeds the display limit', asy
 
   await jump.press('Enter');
   await expect(region).toContainText('Last line');
-  await expect(region).not.toContainText('First line');
-  await expect(page.getByText(/Showing recent output/)).toBeVisible();
   await expectLatest(region);
+  await expect(region.locator('[data-line]').last()).toHaveAttribute('data-line', '4198');
+  await region.press('Home');
+  await expect(region.locator('[data-line="1"]')).toBeInViewport();
+  await expect(region).toContainText('First line');
+  for (const line of [600, 400]) {
+    const target = region.locator(`[data-line="${line}"]`);
+    await target.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await expect(target).toBeInViewport();
+    await expect(region.locator('[data-line]').first()).toHaveAttribute('data-line', line === 600 ? '257' : '1');
+    await expect(target).toBeInViewport();
+  }
+  await region.evaluate(node => node.scrollTop = node.scrollHeight / 2);
+  await expect.poll(() => region.evaluate(node => {
+    const top = node.getBoundingClientRect().top;
+    return Array.from(node.querySelectorAll('[data-line]')).some(line => {
+      const y = line.getBoundingClientRect().top;
+      return y > top && y < top + node.clientHeight;
+    });
+  })).toBe(true);
+  const numbers = await region.locator('[data-line]').evaluateAll(nodes => nodes.map(n => Number(n.getAttribute('data-line'))));
+  expect(numbers[0]).toBeGreaterThan(1);
+  expect(numbers).toEqual(numbers.map((_, i) => numbers[0] + i));
+  await region.press('End');
+  await expectLatest(region);
+  await expect(region).toContainText('Last line');
+  await page.getByRole('searchbox').fill('First line');
+  await expect(region.locator('mark.current')).toBeInViewport();
 });
 
 test('search moves between literal matches with keys and buttons', async ({ page, consoleUrl }) => {
@@ -94,4 +123,34 @@ test('search moves between literal matches with keys and buttons', async ({ page
   await expect(previous).toBeDisabled();
   await expect(next).toBeDisabled();
   await expect(region.locator('mark')).toHaveCount(0);
+});
+
+test('downloads preserve all bytes of both streams even with a search and a closed drawer', async ({ page, consoleUrl }) => {
+  const initial = 'Start\r\n';
+  const remainder = 'hello ☀\n'.repeat(30_000) + 'final';
+  const error = Buffer.concat([Buffer.from('Warning\r\n'.repeat(32_000)), Buffer.from([0, 255, 13])]);
+  const { append, region } = await liveOutput(page, consoleUrl, initial, error);
+  append(remainder);
+  await expect(region).toContainText('final');
+  await page.getByRole('searchbox').fill('Start');
+  await expect(region.locator('mark.current')).toBeInViewport();
+  for (const [name, stream, bytes] of [
+    ['standard output', 'stdout', Buffer.from(initial + remainder)],
+    ['standard error', 'stderr', error],
+  ] as const) {
+    const ready = page.waitForEvent('download');
+    await page.getByRole('button', { name: `Download ${name}` }).click();
+    const file = await ready;
+    expect(file.suggestedFilename()).toBe(`run-1-${stream}.log`);
+    expect((await readFile(await file.path())).equals(bytes)).toBe(true);
+  }
+  const drawer = page.getByRole('button', { name: /^Standard error/ });
+  await expect(drawer).toHaveAttribute('aria-expanded', 'false');
+  await drawer.click();
+  const diagnostics = page.getByRole('region', { name: 'Standard error' });
+  await expect(diagnostics.locator('[data-line="1"]')).toBeInViewport();
+  await diagnostics.press('End');
+  await expect(diagnostics.locator('[data-line="32001"]')).toBeInViewport();
+  await diagnostics.press('Home');
+  await expect(diagnostics.locator('[data-line="1"]')).toBeInViewport();
 });

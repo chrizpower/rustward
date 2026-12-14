@@ -316,7 +316,9 @@ impl Web {
                 if matches!(result, Err(Error::InvalidInputs)) {
                     *field_errors = service.config.input_errors(&task_id, &inputs);
                 }
-                Ok(super::requests::submission_response(result?))
+                let mut response = super::requests::submission_response(result?);
+                view::add_run_number(&mut service.store, &mut response)?;
+                Ok(response)
             }
             Operation::Runs {
                 before,
@@ -373,14 +375,21 @@ impl Web {
                     .map_err(super::controller_error)?;
                 let streams = view::output(&self.logs, &id, stdout, stderr)
                     .map_err(|_| Error::OutputUnavailable)?;
-                let inputs = if include_inputs {
-                    view::run_inputs(&mut service.store, &run_id)?
-                } else {
-                    None
-                };
-                Ok(
-                    json!({"state":state,"record":record,"streams":streams,"submitted_inputs":inputs,"repository_branch":view::run_branch(&mut service.store,&run_id)?}),
-                )
+                let mut details = view::run_details(&mut service.store, &run_id, include_inputs)?;
+                details["observed_ms"] = json!(crate::admission::utc_ms()?);
+                details["state"] = json!(state);
+                details["record"] = json!(record);
+                details["streams"] = streams;
+                Ok(details)
+            }
+            Operation::Control {
+                request: request @ Request::Reviews { .. },
+            } => {
+                let mut reviews = service.handle(request)?;
+                for review in reviews.as_array_mut().ok_or(Error::Storage)? {
+                    view::add_run_number(&mut service.store, review)?;
+                }
+                Ok(reviews)
             }
             Operation::Control {
                 request: Request::Shutdown | Request::Reload,

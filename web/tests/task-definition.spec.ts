@@ -37,7 +37,7 @@ test('view a task definition and inspect its input reference', async ({ page, co
   await expect(run).toHaveAttribute('type', 'submit');
   await page.getByLabel('name', { exact: true }).fill('retained sample');
   await run.click();
-  await expect(page.getByRole('heading', { name: 'Run details', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Run #1', exact: true })).toBeVisible();
   const definition = page.locator('details').filter({ hasText: 'Task definition at admission' });
   await definition.getByText('Task definition at admission', { exact: true }).click();
   await expect(definition.locator('pre')).toContainText('"executable": "/synthetic/task"');
