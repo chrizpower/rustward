@@ -132,7 +132,9 @@ The task definition view reads the validated definition currently loaded by the
 service. It shows the effective timing values and the configured credential
 file name. Its arguments are the ordered literals and input references in the
 definition. The same page shows the task submission form. The Tasks overview
-also offers submission and lists queued and active runs by ID for cancellation.
+submits tasks without inputs directly. It opens a form for any declared inputs,
+including optional inputs and those with defaults. It lists queued and active
+runs by ID for cancellation.
 
 An admitted run fixes its task definition, generated arguments, and prepared
 runtime. Run details shows the stored task definition as read-only JSON.

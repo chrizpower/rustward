@@ -1,5 +1,5 @@
 import { expect, type Page, type Request } from '@playwright/test';
-import { test } from './fixtures';
+import { loseFirstSubmissionResponse, test } from './fixtures';
 import type { ApiRequest, ApiResponse } from '../src/api';
 
 async function task(page: Page, url: string, label: string) {
@@ -16,18 +16,10 @@ test('a lost response and page reload reuse the same admission', async ({ page, 
   await task(page, consoleUrl, 'Example task');
   await page.getByLabel('count', { exact: true }).clear();
   await page.getByLabel('mode', { exact: true }).selectOption('');
-  let firstRun: string | undefined;
-  await page.route('**/api', async route => {
-    const data = apiRequest(route.request());
-    if (data.operation !== 'submit' || firstRun) return route.continue();
-    const response = await route.fetch();
-    const reply: ApiResponse<{ run_id: string }> = await response.json();
-    if ('error' in reply) throw new Error(reply.error);
-    firstRun = reply.ok.run_id;
-    await route.abort();
-  });
+  const admissions = await loseFirstSubmissionResponse(page);
   await page.getByRole('button', {name: 'Run task'}).click();
   await expect(page.getByRole('button', {name: 'Retry submission'})).toBeVisible();
+  const firstRun = admissions[0].run_id;
   await page.reload();
   await expect(page.getByLabel('name', {exact: true})).toHaveValue('sample');
   await expect(page.getByLabel('count', { exact: true })).toHaveValue('');
@@ -96,6 +88,7 @@ test('list refresh keeps loaded pages and retries after a failed request', async
   const tasks = Array.from({ length: 24 }, (_, index) => ({
     id: `task-${index + 10}`,
     label: `Task ${index + 10}`,
+    has_inputs: true,
   }));
   let fail = false;
   await page.route('**/api', route => {
@@ -113,7 +106,7 @@ test('list refresh keeps loaded pages and retries after a failed request', async
   await expect(page.getByText('Could not refresh. TasksUnavailable')).toBeVisible();
   await expect(last).toBeFocused();
 
-  tasks.unshift({ id: 'task-00', label: 'New task' });
+  tasks.unshift({ id: 'task-00', label: 'New task', has_inputs: false });
   fail = false;
   await expect(page.getByRole('link', { name: 'New task', exact: true })).toBeVisible();
   await expect(last).toBeFocused();

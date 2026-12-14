@@ -6,9 +6,10 @@
 
   type Pending = { key: string; inputs: Inputs };
   type Field = { input: Input; value: string; empty: boolean };
-  let { id, definition, actions, openRun, busy = $bindable(false) }: {
+  let { id, definition, direct = false, actions, openRun, busy = $bindable(false) }: {
     id: string;
     definition?: Task;
+    direct?: boolean;
     actions: Actions;
     openRun: (run: Admission) => void;
     busy?: boolean;
@@ -17,6 +18,7 @@
   let loading = $state(true);
   let fields = $state<Field[]>([]);
   let pending = $state(false);
+  const submitLabel = $derived(pending ? 'Retry submission' : 'Run task');
   let errors = $state<{ id: string; message: string }[]>([]);
   let summary = $state<HTMLDivElement>();
 
@@ -38,6 +40,10 @@
   const finalErrors = ['InvalidInputs', 'QueueFull', 'TooLarge', 'InvalidKey', 'PayloadConflict'];
 
   onMount(() => {
+    if (direct) {
+      pending = sessionStorage.getItem(stash) !== null;
+      return;
+    }
     const controller = new AbortController();
     function initialize(value: Task) {
       const previous = readSession<Pending>(stash);
@@ -70,9 +76,8 @@
     summary?.focus();
   }
 
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy || !task) return;
+  async function submit() {
+    if (busy || (!direct && !task)) return;
     actions.clearError();
     errors = fields.flatMap(field => {
       const message = validate(field);
@@ -131,8 +136,10 @@
   }
 </script>
 
-{#if task}
-  <form class="panel" novalidate onsubmit={submit}>
+{#if direct}
+  <button type="button" disabled={busy} aria-label={`${submitLabel} ${id}`} onclick={submit}>{submitLabel}</button>
+{:else if task}
+  <form class="panel" novalidate onsubmit={event => { event.preventDefault(); void submit(); }}>
     {#if errors.length}
       <div class="error-summary" role="group" aria-labelledby="input-error-heading" tabindex="-1" bind:this={summary}>
         <h2 id="input-error-heading">Correct the task inputs</h2>
@@ -152,7 +159,7 @@
     {#if pending}
       <p class="muted">Retry the pending submission with the same values.</p>
     {/if}
-    <button type="submit" class="primary" disabled={busy}>{pending ? 'Retry submission' : 'Run task'}</button>
+    <button type="submit" class="primary" disabled={busy}>{submitLabel}</button>
   </form>
 {:else if loading}
   <p class="muted">Loading inputs…</p>

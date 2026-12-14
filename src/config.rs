@@ -316,7 +316,13 @@ impl Config {
             .iter()
             .filter(|task| task.id.as_str() > after)
             .take(20)
-            .map(|task| serde_json::json!({"id": task.id, "label": task.label}))
+            .map(|task| {
+                serde_json::json!({
+                    "id": task.id,
+                    "label": task.label,
+                    "has_inputs": !task.inputs.is_empty(),
+                })
+            })
             .collect()
     }
 
@@ -422,6 +428,19 @@ impl TaskDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn task_cards_count_optional_inputs_even_without_argument_references() {
+        let mut config = load("examples/rustward.toml").unwrap();
+        config.tasks[0].arguments.clear();
+        config.tasks[0].inputs = vec![toml::from_str("id='count'\ntype='integer'").unwrap()];
+        assert_eq!(config.task_cards("")[0]["has_inputs"], true);
+        config.tasks[0].inputs[0].default = Some(Value::Integer(2));
+        assert_eq!(config.task_cards("")[0]["has_inputs"], true);
+        config.tasks[0].inputs.clear();
+        assert_eq!(config.task_cards("")[0]["has_inputs"], false);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

@@ -49,6 +49,10 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
             ),
         )?;
     }
+    fs::write(
+        path.join("tasks/simple.toml"),
+        "label='Simple task'\nexecutable='/synthetic/task'\nworking_directory='/synthetic'\narguments=[{literal='simple'}]\ninputs=[]\n",
+    )?;
     if pilot {
         for (id, timeout) in [("failure", 30), ("timeout", 1)] {
             fs::write(

@@ -1,7 +1,23 @@
-import { test as base } from '@playwright/test';
+import { test as base, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import type { Admission, ApiRequest, ApiResponse } from '../src/api';
+
+export async function loseFirstSubmissionResponse(page: Page) {
+  const admissions: Admission[] = [];
+  await page.route('**/api', async route => {
+    const data: ApiRequest = route.request().postDataJSON();
+    if (data.operation !== 'submit') return route.continue();
+    const response = await route.fetch();
+    const reply: ApiResponse<Admission> = await response.json();
+    if ('error' in reply) throw new Error(reply.error);
+    admissions.push(reply.ok);
+    if (admissions.length === 1) return route.abort();
+    await route.fulfill({ response });
+  });
+  return admissions;
+}
 
 export const test = base.extend<{ consoleUrl: string }>({
   consoleUrl: async ({}, use) => {

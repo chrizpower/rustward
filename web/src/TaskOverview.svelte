@@ -22,7 +22,6 @@
   }
 
   async function submitted(run: Admission) {
-    selectedTask = undefined;
     if (run.status === 'history_removed') {
       await showResult(`Request accepted. Run ${run.run_id} has expired from history.`);
       return;
@@ -55,14 +54,23 @@
     <div class="entry">
       <a href={href('task', task.id)}>{task.label}</a>
       <span class="muted">{task.id}</span>
-      <button class="task-run-button" type="button" aria-expanded={open} aria-controls={'run-form-' + task.id}
-        aria-label={open ? `Hide run form for ${task.id}` : `Run task ${task.id}`} disabled={busy}
-        onclick={() => { selectedTask = open ? undefined : task.id; }}>
-        {open ? 'Hide run form' : 'Run task'}
-      </button>
-      <div class="task-run-form" id={'run-form-' + task.id} hidden={!open}>
-        {#if open}<TaskForm id={task.id} {actions} openRun={submitted} bind:busy />{/if}
-      </div>
+      {#if task.has_inputs === false && !open}
+        <TaskForm id={task.id} direct {actions} openRun={submitted} bind:busy />
+      {:else}
+        <button type="button" aria-expanded={open} aria-controls={'run-form-' + task.id}
+          aria-label={open ? `Hide run form for ${task.id}` : `Configure and run ${task.id}`} disabled={busy}
+          onclick={() => { selectedTask = open ? undefined : task.id; }}>
+          {open ? 'Hide run form' : 'Configure and run'}
+        </button>
+        <div class="task-run-form" id={'run-form-' + task.id} hidden={!open}>
+          {#if open}
+            <TaskForm id={task.id} {actions} bind:busy openRun={run => {
+              selectedTask = undefined;
+              void submitted(run);
+            }} />
+          {/if}
+        </div>
+      {/if}
     </div>
   {/snippet}
 </PagedList>
@@ -82,7 +90,7 @@
 </PagedList>
 
 <style>
-  .task-run-button { margin-inline-start: auto; }
+  .entry > :global(button) { margin-inline-start: auto; }
   .task-run-form { flex-basis: 100%; min-width: 0; }
   .entry .muted, .feedback { overflow-wrap: anywhere; }
   .task-run-form :global(form) { border: 0; padding: 0; }

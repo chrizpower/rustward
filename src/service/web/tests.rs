@@ -210,8 +210,8 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     assert_eq!(control(json!({"command":"reload"})).0, 422);
     assert_eq!(api(json!({"operation":"task","task_id":"missing"})).0, 422);
     assert_eq!(
-        api(json!({"operation":"tasks"})).1["ok"][0]["id"],
-        "synthetic-report"
+        api(json!({"operation":"tasks"})).1["ok"],
+        json!([{"id":"synthetic-report","label":"Synthetic report","has_inputs":true}])
     );
     assert_eq!(
         api(json!({"operation":"tasks","after":"synthetic-report"})).1["ok"],

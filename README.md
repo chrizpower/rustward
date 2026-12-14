@@ -32,11 +32,13 @@ the roots. Publish a complete configuration directory, then reload through
 `rustward validate` checks definitions and their references without opening
 the state database or running commands.
 
-Select a task name to inspect its execution settings, timing, arguments, and
-input schema. Select an input reference in **Arguments** to see its definition.
-On the task page, fill in inputs and select **Run task** to submit. In the
-**Tasks** overview, **Run task** opens the form and **Cancel run** stops a
-queued or active run.
+In **Tasks**, **Run task** submits a task without inputs. For tasks with
+inputs, select **Configure and run**, enter values, then select **Run task**.
+**Cancel run** stops a queued or active run.
+
+Select a task name to inspect its settings, timing, arguments, and input
+schema or submit it there. Select an input reference in **Arguments** to see
+its definition.
 
 Use the [example task](examples/tasks/synthetic-report.toml) as a template.
 Each argument specifies one literal or references one declared input. An input

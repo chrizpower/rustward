@@ -16,8 +16,9 @@ export type FormValue = { type: 'string' | 'integer'; value: string } |
   { type: 'boolean'; value: boolean };
 export type Inputs = Record<string, FormValue>;
 
-export type TaskCard = { id: string; label: string };
-export type Task = TaskCard & { inputs: Input[] };
+type TaskSummary = { id: string; label: string };
+export type TaskCard = TaskSummary & { has_inputs: boolean };
+export type Task = TaskSummary & { inputs: Input[] };
 export type TaskTiming = { seconds: number; matches_default: boolean };
 export type TaskDefinition = Task & {
   definition: {

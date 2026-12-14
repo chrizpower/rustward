@@ -1,5 +1,43 @@
 import { expect } from '@playwright/test';
-import { test } from './fixtures';
+import { loseFirstSubmissionResponse, test } from './fixtures';
+
+test('one click submits a task without inputs and keeps Tasks open', async ({ page, consoleUrl }) => {
+  await page.goto(consoleUrl + '/#tasks');
+  await page.getByRole('button', { name: /Pause dispatch$/ }).click();
+  await page.getByRole('button', { name: 'Run task simple', exact: true }).click();
+  const accepted = page.getByRole('status').filter({ hasText: 'Request accepted.' });
+  await expect(accepted).toContainText('Queued');
+  await expect(page).toHaveURL(/#tasks$/);
+  await expect(page.getByRole('button', { name: 'Run task', exact: true })).toHaveCount(0);
+  const runs = page.getByRole('table', { name: 'Queued and active runs' });
+  await expect(runs.getByRole('link', { name: 'simple', exact: true })).toHaveCount(1);
+  const run = await accepted.getByRole('link').getAttribute('href');
+  expect(run).toMatch(/^#run\//);
+  await expect(runs.getByRole('link', { name: /^View run / })).toHaveAttribute('href', run ?? '');
+});
+
+test('retry from Tasks after a lost response and reload returns the original run', async ({ page, consoleUrl }) => {
+  await page.goto(consoleUrl + '/#tasks');
+  const admissions = await loseFirstSubmissionResponse(page);
+  const run = page.getByRole('button', { name: 'Run task simple', exact: true });
+  const retry = page.getByRole('button', { name: 'Retry submission simple', exact: true });
+  await run.press('Enter');
+  await expect(retry).toBeEnabled();
+  await page.reload();
+  await retry.press('Enter');
+  await expect(run).toBeEnabled();
+  const firstRun = admissions[0].run_id;
+  await expect(page.getByRole('status').getByRole('link', { name: `Run ${firstRun}` }))
+    .toHaveAttribute('href', `#run/${firstRun}`);
+  await expect(page).toHaveURL(/#tasks$/);
+  expect(admissions).toEqual([
+    { status: 'admitted', run_id: firstRun },
+    { status: 'already_admitted', run_id: firstRun },
+  ]);
+  await page.getByRole('link', { name: 'Runs', exact: true }).click();
+  const history = page.getByRole('table', { name: 'Run history' });
+  await expect(history.getByRole('link', { name: 'simple', exact: true })).toHaveCount(1);
+});
 
 test('submit and cancel specific runs from Tasks', async ({ page, consoleUrl }) => {
   await page.goto(consoleUrl + '/#tasks');
@@ -7,10 +45,10 @@ test('submit and cancel specific runs from Tasks', async ({ page, consoleUrl }) 
   const runs = page.getByRole('table', { name: 'Queued and active runs' });
 
   async function submit() {
-    await page.getByRole('button', { name: 'Run task hold', exact: true }).click();
+    await page.getByRole('button', { name: 'Configure and run hold', exact: true }).click();
     await page.getByLabel('name', { exact: true }).fill('sample');
     await page.getByRole('button', { name: 'Run task', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Run task hold', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Configure and run hold', exact: true })).toBeEnabled();
     const accepted = page.getByRole('status').filter({ hasText: 'Request accepted.' });
     await expect(accepted).toContainText('Queued');
     const run = await accepted.getByRole('link').getAttribute('href');
