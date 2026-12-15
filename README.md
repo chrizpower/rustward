@@ -1,56 +1,121 @@
 # Rustward
 
-Rustward runs generic commands for one trusted administrator through a
-dedicated systemd user manager. Ansible is the first workload. Use the
-private web console to submit tasks, inspect definitions and output,
-control UTC schedules and review interrupted runs. The service supports
-live reload, cancellation, recovery, retention, offline backup and restore,
-structured logs and private monitoring.
+Rustward runs scheduled and manual tasks on Linux for one trusted
+administrator. Define commands in TOML, then use the private web console
+or local CLI to run them. A dedicated systemd user manager supervises each
+run, from an Ansible playbook to a database backup.
 
-Validate the synthetic configuration:
+Rustward keeps run history and captured output in local storage. If a run’s
+external effects are uncertain, Rustward blocks new starts until you
+[review the run](docs/ARCHITECTURE.md#administrator-review-and-acknowledgement).
+
+[Try the console](#try-the-console) · [Download](#download-linux-executables) ·
+[Configure tasks](#configure-tasks-and-schedules) · [Start the service](#start-and-control-the-service) ·
+[Development](#development) · [Documentation](#documentation)
+
+![Tasks in light mode with active and paused schedules and database backup run #42 in progress](docs/screenshots/tasks.png)
+
+## Try the console
+
+The preview simulates task execution. The screenshots use a sample backup
+to illustrate a run. To try the built-in examples, install the
+[development tools](#development) and run this command from the checkout.
+
+```sh
+just web-preview
+```
+
+On Linux, open the URL printed in the terminal. On macOS, start Docker
+Desktop before running the command, then open `http://127.0.0.1:4173`. Use
+`just web-preview-container 4174` for a different container port.
+
+1. In **Tasks**, select **Run task** beside **Simple task**. For a task with
+   inputs, select **Configure and run**.
+2. Select the run number to see queue time, duration and live output.
+   Scroll up to pause automatic scrolling. Select **Jump to latest** to resume.
+3. Search standard output with **Find in output**. **Copy** and **Download**
+   include the entire retained stream, even during a search.
+4. Press Ctrl+C in the terminal to stop the preview.
+
+![Run #42 in dark mode with a successful backup, queue time, duration and two highlighted checksum matches](docs/screenshots/run-details.png)
+
+## Download Linux executables
+
+Get the archive and its `.sha256` file from
+[GitHub Releases](https://github.com/chrizpower/rustward/releases).
+In the download directory, set `arch` to `x86_64` or `aarch64`. Verify the
+checksum before you extract the archive.
+
+```sh
+arch=aarch64
+sha256sum --check "rustward-linux-$arch.tar.gz.sha256"
+tar -xzf "rustward-linux-$arch.tar.gz"
+```
+
+The archive contains `rustward`, `rustward-exec`, `LICENSE`, and `BUILD-INFO.json`.
+Both executables report the packaged version with `--version`. The console
+is embedded in `rustward`. You only need Node.js to build the console.
+
+## Configure tasks and schedules
+
+Start with the version 2 [service settings](examples/rustward.toml),
+[task](examples/tasks/synthetic-report.toml) and
+[schedule](examples/schedules/report-daily.toml). From the checkout root,
+validate the example without opening the state database or starting a task.
 
 ```sh
 cargo run --locked -- validate examples/rustward.toml
 ```
 
-Use version 2 TOML service settings and one file per task and schedule.
-See the [example](examples/rustward.toml).
+Keep service settings in `rustward.toml`. Give each task and schedule its own
+TOML file. Relative storage and definition paths resolve from the service
+file. Both definition roots must exist. The path `tasks/backup/database.toml`
+gives the task ID `backup/database`. Use lowercase names. Keep symlinks,
+editor backups and unrelated files out of the roots.
 
-To receive [email alerts](docs/ARCHITECTURE.md#email-alerts), set
-`[email]` in `rustward.toml` and restart the service.
+Publish the complete set and send `{"command":"reload"}` through `rustward ctl`.
+If validation fails, the previous definitions stay active. To enable
+[email alerts](docs/ARCHITECTURE.md#email-alerts), set `[email]` in the
+service file and restart the service.
 
-## Configure tasks and schedules
+### Tasks and inputs
 
-Keep service settings in `rustward.toml`. Relative storage and definition
-paths resolve from that file. Both definition roots must exist. Use lowercase
-TOML paths such as `tasks/backup/database.toml` for the task ID
-`backup/database`. Keep symlinks, editor backups, and unrelated files out of
-the roots. Publish a complete configuration directory, then reload through
-`rustward ctl` with `{"command":"reload"}`.
-`rustward validate` checks definitions and their references without opening
-the state database or running commands.
+Select a task name to inspect its settings, timing, arguments and input
+schema. Select an input reference in **Arguments** to see its definition.
+Use **Cancel run** to request cancellation of a queued or active run.
 
-In **Tasks**, **Run task** submits a task without inputs. For tasks with
-inputs, select **Configure and run**, enter values, then select **Run task**.
-**Cancel run** stops a queued or active run.
+Each literal or input produces one argument without shell expansion. Use the
+program’s option separator when needed. Inputs take strings, signed 64-bit
+integers or booleans. A referenced input must be required or have a default.
+Omit a value to use its default. Rustward validates even unused inputs.
 
-Select a task name to inspect its settings, timing, arguments, and input
-schema or submit it there. Select an input reference in **Arguments** to see
-its definition.
+### Schedules
 
-Use the [example task](examples/tasks/synthetic-report.toml) as a template.
-Each argument specifies one literal or references one declared input. An input
-takes a string, signed 64-bit integer, or boolean. A referenced input must
-be required or have a default. Omit a value to use its default. The service
-validates all supplied inputs, including unused inputs. A literal or input
-produces one argument with no shell expansion. Use the task program's option
-separator where necessary.
+A schedule specifies a task ID, a UTC cron expression and optional fixed
+inputs. The five fields are minute, hour, day of month, month and day of week.
+Sunday is 0. Use `*`, numbers, comma-separated lists or ascending ranges.
+At least one day field must be `*`. For example, `0 2 * * 1-5` runs at 02:00
+UTC on weekdays.
 
-A task can request one encrypted credential file. Set the following top-level
-field in its task definition:
+Expand a task’s schedule summary to pause or resume individual schedules.
+The console shows local times. Hover over a timestamp for UTC.
+
+- **Scheduling** → **Pause** stops new scheduled requests. You can still submit
+  manual runs. Resuming skips missed occurrences.
+- **Dispatch** → **Pause** keeps queued runs waiting. Active runs continue.
+
+### Migrate a version 1 configuration
+
+Set `version = 2`, then move each task and schedule to its own file.
+Preserve IDs in the relative filenames. Remove inline task IDs and keep
+input IDs. See the [loader tests](tests/layout.rs).
+
+### Supply a credential
+
+A task can request one encrypted file with this top-level field.
 
 ```toml
-credential_file = "bender-vault-password"
+credential_file = "vault-password"
 ```
 
 Use a name of up to 64 lowercase ASCII letters, digits, or hyphens, starting
@@ -58,7 +123,7 @@ with a letter. To grant access, provision the encrypted file at
 `/etc/rustward/credentials/<task-id>/<name>.cred`. Use root-owned regular
 files and directories without symlinks or group or other write access. Give
 the service UID read access to the file and search access to its directories.
-For powerbauer, provision with `systemd-creds encrypt --with-key=host+tpm2`,
+For example, on a host with TPM2, use `systemd-creds encrypt --with-key=host+tpm2`,
 `--uid=<service-account>`, and `--name=<name>`. Keep the plaintext and the
 recovery source outside Rustward state and backups. Replace the encrypted
 file atomically to rotate it. Remove the file to revoke future delivery.
@@ -74,24 +139,11 @@ workload the path in `RUSTWARD_CREDENTIAL_FILE`. For Ansible, pass that path
 to `ansible-playbook --vault-password-file`. On setup failure, check the
 run's standard error. Systemd removes the directory when the unit stops.
 
-A [schedule](examples/schedules/report-daily.toml) names the exact task ID,
-its UTC cron expression, and optional fixed inputs. Use five numeric fields
-(minute, hour, day of month, month, day of week). Sunday is 0. Each field
-accepts a standalone wildcard, a number, a comma-separated list, or an
-ascending inclusive range. Set at least one of the two day fields to `*`.
-For example, `0 2 * * 1-5` runs at 02:00 UTC on weekdays. The service skips
-missed occurrences.
-
-To migrate a version 1 file, set `version = 2` in the service file and split
-task and schedule blocks into their definition roots. Preserve the task ID
-in its relative filename, remove the task's inline ID, and keep input IDs.
-The [loader tests](tests/layout.rs) verify file limits and validation.
-
 ### Run from a private Git repository
 
 Use a repository table in place of the task's `working_directory`. The
-executable comes from the admitted runtime or a shared Python environment. The optional
-directory is relative to the checkout. For example, a playbook argument of
+executable comes from the admitted runtime or a shared Python environment. The
+optional directory is relative to the checkout. For example, a playbook argument of
 `site.yml` below selects `playbooks/site.yml`.
 
 ```toml
@@ -114,14 +166,12 @@ A force-push can change the next fetch. Existing readers keep their files.
 A fetch failure prevents launch, including when a cached checkout exists.
 Put output in `RUSTWARD_WORK_DIRECTORY`. Tracked symlinks, submodules and Git
 LFS pointers cause preparation to fail. Provision the separate preparation
-account and socket before dispatching repository tasks.
-[Repository preparation](docs/ARCHITECTURE.md#repository-preparation)
+account and socket before dispatching [repository tasks](docs/ARCHITECTURE.md#repository-preparation).
 
 ### Share a Python environment
 
 Use `python_environment` with an executable filename in its `bin` directory.
-For example, two task definitions can select `operations` and run different
-playbooks with the same installed Ansible:
+This task runs a playbook with Ansible from the `operations` environment.
 
 ```toml
 label = "Apply site configuration"
@@ -141,21 +191,34 @@ separately with the [operator commands](docs/ARCHITECTURE.md#shared-python-envir
 
 ## Start and control the service
 
-Run as the dedicated non-root account with access to its systemd user manager.
-Provision separate runtime and host catalogs and private state, log, and work
-directories. The state database's parent and the log and work directories
-belong to the service account. Supply absolute catalog and work paths.
+Use a dedicated non-root account with a systemd user manager. Give it
+ownership of the state database directory and private log and work directories.
+Use absolute paths for the [catalogs](docs/ARCHITECTURE.md#prepared-runtimes)
+and work directory. Set `runtime_id` to the prepared runtime ID and
+`preparation_uid` to the separate preparation account’s numeric UID.
 
 ```sh
-rustward serve rustward.toml main /path/to/runtimes /path/to/hosts /path/to/work "$runtime_id" "$preparation_uid"
+rustward serve rustward.toml main /path/to/runtimes /path/to/hosts \
+  /path/to/work "$runtime_id" "$preparation_uid"
+```
+
+Dispatch starts paused. In a second terminal, check the service status
+and resume dispatch when ready.
+
+```sh
 printf '%s\n' '{"command":"service_status"}' | rustward ctl main
 printf '%s\n' '{"command":"resume"}' | rustward ctl main
 ```
 
-Use the same service name, UID, and network namespace for `serve` and `ctl`.
-The service starts with dispatch paused. An unresolved review can still block
-dispatch after resume. SIGTERM, SIGINT, and the `shutdown` command close
-admission and dispatch while active runs drain.
+Use the same service name, UID and network namespace for `serve` and `ctl`.
+Resuming dispatch leaves review blocks in place. SIGTERM, SIGINT and `shutdown` close admission and
+dispatch while active runs drain.
+
+The service supports offline backup and restore, output retention,
+structured logs and private monitoring. See the
+[architecture overview](docs/ARCHITECTURE.md) for the storage and recovery model.
+
+### Private web access
 
 For Nginx, append `--web-tcp <ip:port> <public-origin> <proxy-token-file>`
 to `rustward serve`. Bind the plain HTTP backend on a private network shared
@@ -174,32 +237,6 @@ For a Unix socket use `--web <socket> <https-origin> <proxy-uid>`.
 | [Console design](docs/DESIGN.md) | Interaction, visual style, and accessibility rules for the private web console |
 | [Glossary](docs/GLOSSARY.md) | Shared domain definitions |
 | [Agent instructions](AGENTS.md) | Repository work and documentation rules |
-
-## Download Linux executables
-
-Download the archive and matching `.sha256` file for your architecture from
-[GitHub Releases](https://github.com/chrizpower/rustward/releases). Downloads are public.
-Set `arch` to `x86_64` or `aarch64` and run these commands in the download directory:
-
-```sh
-arch=aarch64
-sha256sum --check "rustward-linux-$arch.tar.gz.sha256"
-tar -xzf "rustward-linux-$arch.tar.gz"
-```
-
-Each archive contains `rustward`, `rustward-exec`, `LICENSE`, and `BUILD-INFO.json`.
-Both executables report the packaged version with `--version`.
-
-The [Linux build workflow](.github/workflows/linux-builds.yml) checks the project
-and browser console and builds both Linux architectures on the Debian 13 baseline.
-After a successful product push to `main` with a package version increase, it
-verifies both archives against their checksums and source revision, tags the
-commit, and publishes a GitHub prerelease. Pull requests and manual runs can
-run the checks and builds. To retry publication, re-run the workflow from the
-original push. Earlier tags can have Actions artifacts only.
-
-Build tags use the package version and full commit ID, for example
-`v0.2.0-dev.g<full-commit-sha>`. Local builds report a `-dev.local` version.
 
 ## Development
 
@@ -220,15 +257,27 @@ just check
 `just doctor` checks the main development tools and hook configuration.
 It does not install packages or test browser and host runners.
 
+### Linux releases
+
+The [Linux build workflow](.github/workflows/linux-builds.yml) runs project
+and browser checks and builds for both architectures on Debian 13. For a
+version increase on `main`, it verifies checksums and source revisions,
+tags the commit and publishes a GitHub prerelease. Retry publication from
+the original push. Pull requests and manual runs can check and build.
+
+Tags include the version and full commit ID, such as
+`v0.2.0-dev.g<full-commit-sha>`. Local builds use `-dev.local`.
+
 Increase the package version once per batch sent to `main`. Use
 `just bump minor` for a new action or capability such as output search.
 Use `just bump patch` for fixes, presentation changes and maintenance.
 Commit both Cargo files. Changes limited to Markdown at the root or under
 `docs/` need no bump and do not publish a prerelease.
 
-The pre-push hook checks the range from the previous remote commit.
-CI checks the same range on push and the proposed merge on pull requests.
-A missing bump blocks packaging and publication.
+The pre-push hook and CI check the pushed range. CI checks the proposed
+merge for pull requests.
+
+### Platform checks
 
 The prepared-runtime tests check directory ownership and permissions. If the
 checkout path fails those checks, set `RUSTWARD_TEST_FIXTURE_ROOT` to an
@@ -237,7 +286,7 @@ must allow traversal by all users and deny group and other write access.
 The parents must belong to your user or root. The path must be free of symlinks.
 
 Rustward runs tasks on Linux with systemd on x86-64 and ARM64. On macOS,
-build and test the shared code with Rust and Apple’s Command Line Tools:
+build and test the shared code with Rust and Apple’s Command Line Tools.
 
 ```sh
 cargo build --locked --all-targets --all-features
@@ -247,23 +296,15 @@ cargo test --locked --all-targets --all-features
 The macOS build includes `rustward validate`. Linux service, task execution,
 and host acceptance tests require Linux.
 
+### Console development
+
 On Linux, Cargo installs locked frontend dependencies and embeds the Vite
-build. The service needs no Node.js at runtime. Native macOS builds omit the console.
-
-Start the synthetic web console:
-
-```sh
-just web-preview
-```
-
-On Linux this builds and runs the preview directly. On macOS start Docker
-Desktop first. The command builds the Linux preview in a container and
-publishes it at `http://127.0.0.1:4173`. To use another port, run
-`just web-preview-container 4174`. Press Ctrl+C to stop the preview.
+build. Native macOS builds omit the console. See [Try the console](#try-the-console)
+for the preview.
 
 For Vite development, start the synthetic preview on port 4173. On Linux run
 `cargo run --locked --features web-preview -- web-preview 4173`. On macOS run
-`just web-preview-container 4173`. In a second terminal run:
+`just web-preview-container 4173`. Start Vite in a second terminal.
 
 ```sh
 npm --prefix web ci --include=dev
@@ -273,7 +314,7 @@ npm --prefix web run dev
 Open `http://127.0.0.1:5173`. Vite updates the UI as you edit it and forwards
 API calls to the synthetic preview on loopback.
 
-Run the browser tests on Linux:
+Run the browser tests on Linux with Playwright.
 
 ```sh
 just web-test
@@ -289,7 +330,9 @@ On Linux, run `just recovery-test` for retention and restore or
 `just telemetry-test` for monitoring. `just pilot-test` uses Podman or Docker
 and a loopback SMTP sink. The full Docker suite also tests systemd restore.
 
-Run the integration suite from a Linux checkout:
+### Integration tests
+
+Run the integration suite from a Linux checkout.
 
 ```sh
 just acceptance-container
@@ -302,7 +345,7 @@ forwards input and output to `acceptance/nspawn-runner.sh`.
 
 To use a prepared disposable QEMU runner on x86-64 Linux, install
 `qemu-system-x86` and give the current user access to `/dev/kvm`. Set the path
-to the persistent runner directory and run the same command:
+to the persistent runner directory and run the same command.
 
 ```sh
 export RUSTWARD_QEMU_STATE_DIR=/absolute/path/to/runner
@@ -327,17 +370,15 @@ No fleet access or private credentials are needed.
 with `cargo-llvm-cov --fail-under-lines 95`. Integration-test and example
 sources are excluded. Coverage may decrease within that limit.
 
-The hooks divide the checks as follows:
+### Git hooks
 
 | Hook | Checks | Manual command |
 | --- | --- | --- |
 | Pre-commit | Staged file size and whitespace errors, rustfmt, and Clippy with warnings treated as errors | `just check-file-size`, `git diff --cached --check`, and `just check-commit` |
 | Pre-push | Package version, project and repository checks, 95% line coverage and A01–A10 | `python3 -I -B scripts/version.py check <base-sha> <head-sha>`, then `just check && just acceptance-nspawn` |
 
-Rust checks use the working tree. For a partial commit, run them with only the
-intended changes present. Before a push, run them on the commit to be pushed.
-Each checkout needs `just hooks-install` to set the local Git `core.hooksPath`
-to `.githooks`.
+Rust checks use the working tree. Check only the intended changes before a
+partial commit. Run `just hooks-install` in each checkout.
 
 ### Prepare an integration runner
 
@@ -386,18 +427,17 @@ files and pushes to that branch. Wait for the checks on the updated merge.
 
 ### File size and links
 
-Keep authored files at or below 20,000 bytes (5,000 tokens at four bytes per
-token). Split larger files by responsibility. For generated files only,
-stage an exact path with `-token-limit` in `.gitattributes`. Both lockfiles
-use this exemption. The pre-commit check reads staged changes and attributes.
-It skips deletions and submodules. Unstaged content cannot change its result.
+Keep authored files at or below 20,000 bytes. Split larger files by
+responsibility. Only generated files can use an exact `-token-limit`
+entry in `.gitattributes`, as the lockfiles and screenshots do.
 
-`just check` includes `just check-repository`. It checks working tree sizes
-and local inline Markdown links, including heading links, in tracked and
-unignored new files. CI runs this check in the checkout before running
-`just check-project` in the build image.
+Pre-commit checks staged sizes and attributes. `just check-repository`
+checks working tree sizes and local Markdown links, including headings,
+in tracked and unignored new files. Both `just check` and CI run it.
 
 Keep deployment configuration outside this repository. Do not copy fleet credentials
 or production inventory into this repository.
+
+## License
 
 Rustward is licensed under the [Apache License, Version 2.0](LICENSE).

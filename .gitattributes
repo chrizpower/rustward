@@ -1,2 +1,4 @@
 Cargo.lock -token-limit
 web/package-lock.json -token-limit
+docs/screenshots/tasks.png -token-limit
+docs/screenshots/run-details.png -token-limit
