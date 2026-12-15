@@ -38,3 +38,22 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
     await expect(dispatch).toHaveAccessibleName(/Pause dispatch$/);
   }
 });
+
+test('the header controls stay aligned when the scheduling label wraps', async ({ page, consoleUrl }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(consoleUrl);
+  const header = page.getByRole('banner');
+  const scheduling = header.getByRole('button', { name: /Resume all schedules$/ });
+  await expect(scheduling).toBeVisible();
+  await scheduling.evaluate(button => {
+    button.style.letterSpacing = '.12em';
+    button.style.wordSpacing = '.16em';
+  });
+
+  const box = (await scheduling.boundingBox())!;
+  expect(box.height).toBeGreaterThan(38);
+  const dispatch = (await header.getByRole('button', { name: /Pause dispatch$/ }).boundingBox())!;
+  expect(dispatch.height).toBe(box.height);
+  expect(dispatch.y).toBe(box.y);
+  expect((await header.getByRole('group', { name: 'Theme' }).boundingBox())?.height).toBe(box.height);
+});
