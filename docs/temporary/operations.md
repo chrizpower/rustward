@@ -50,7 +50,7 @@ the command fields.
 
 Send `{"command":"reload"}` through `rustward ctl`. The service reads the same
 configuration path it used at startup and validates the entire candidate.
-Storage, limit, run resource, retention, and telemetry changes require a
+Storage, limit, run resource, retention, telemetry, and email changes require a
 restart. Resource limit changes apply at dispatch, including to already queued
 runs. The service keeps the previous configuration if loading, validation,
 or activation fails.

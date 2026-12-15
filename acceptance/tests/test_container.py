@@ -101,8 +101,16 @@ class CleanupTests(unittest.TestCase):
                     if complete and harness_code:
                         (output / "A01.json").write_text('{"status":"failed"}')
                     elif complete:
-                        for name in ("A01", "A02", "local-recovery", "host-runner", "legacy-host", "daemon", "credentials", "python-environments", "scheduler", "web", "web-tcp"):
+                        for name in ("A01", "A02", "local-recovery", "host-runner", "repositories", "daemon", "credentials", "python-environments", "scheduler", "web", "web-tcp"):
                             (output / f"{name}.json").write_text('{"status":"passed"}')
+                        manager = {"status": "ready", "uid": 1000, "version": "257.13"}
+                        (output / "manager-readiness.json").write_text(json.dumps({
+                            "status": "ready", "manager": manager,
+                            "attempts": [{"returncode": 0, "stdout": json.dumps(manager)}],
+                        }))
+                        (output / "legacy-host.json").write_text('{"status":"passed","tests":4}')
+                        for suite, count in (("systemd_host", 3), ("runtime_host", 1)):
+                            (output / f"{suite}.stdout").write_text(f"test result: ok. {count} passed; 0 failed; 0 ignored;")
                         (output / "pilot-monitoring").mkdir()
                         for name in ("pilot-recovery", "pilot-monitoring/pilot-alerts"):
                             (output / f"{name}.json").write_text('{"status":"passed"}')
@@ -140,6 +148,31 @@ class CleanupTests(unittest.TestCase):
         operations = [args[0] for args in calls]
         self.assertLess(operations.index("cp"), operations.index("stop"))
         self.assertLess(operations.index("stop"), operations.index("rm"))
+
+    def test_rejects_missing_and_inconsistent_host_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, _ = self.attempt(directory)
+            self.assertEqual(code, 0)
+            fixture = Path(directory) / "evidence/fixture"
+            for name, invalid in (
+                ("manager-readiness.json", '{"status":"failed","attempts":[{}]}'),
+                ("manager-readiness.json", '{"status":"ready","attempts":[]}'),
+                ("repositories.json", '{"status":"failed"}'),
+                ("legacy-host.json", '{"status":"passed","tests":3}'),
+                ("legacy-host.json", '{"status":"passed"}'),
+                ("systemd_host.stdout", "test result: ok. 2 passed; 0 failed; 0 ignored;"),
+                ("runtime_host.stdout", "test result: FAILED. 0 passed; 1 failed;"),
+            ):
+                with self.subTest(name=name, invalid=invalid):
+                    report = fixture / "evidence" / name
+                    original = report.read_text()
+                    report.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        container.validate_bundle(fixture)
+                    report.write_text(invalid)
+                    with self.assertRaises(RuntimeError):
+                        container.validate_bundle(fixture)
+                    report.write_text(original)
 
     def test_default_build_uses_the_images_pinned_in_the_dockerfile(self):
         with tempfile.TemporaryDirectory() as directory:

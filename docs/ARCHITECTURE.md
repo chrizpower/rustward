@@ -1,42 +1,38 @@
 # Rustward architecture
 
-Rustward runs generic commands for one trusted administrator. The local service
-implements manual admission, recovery, dispatch, stopping, review, and planned
-drain. It also evaluates UTC schedules and supports explicit configuration
-reload. The private web console uses the same admission and execution controls.
-Vite builds the Svelte console during the Linux Rust build. The Rust service
-embeds and serves these assets in the same process. See the
-[console design rules](DESIGN.md) for presentation and interaction. The console
-refreshes lists, schedule details, and run output automatically. Open task forms
-keep their input values. The console shows timestamps in the browser’s local
-time zone. Hover over a timestamp to see UTC. Cron expressions use UTC.
-The console displays the admission sequence as the run number. Links and
-commands still use the full run ID. Duration and queue time use the recorded
-UTC timestamps and the service clock for active runs. Missing timestamps or
-a clock change that reverses an interval give no duration for that interval.
+One local Rust service runs generic commands for one trusted administrator.
+Local control and the embedded Svelte console share admission, dispatch,
+cancellation, review and recovery. The service evaluates UTC schedules,
+reloads configuration on request and drains active work on planned shutdown.
+Vite builds the console during the Linux build.
 
-Run details open at the end of standard output. Earlier text loads in the
-background before line numbers and search appear. Scrolling up pauses
-automatic scrolling. Polling continues. Scroll to the bottom or select
-**Jump to latest** to resume. The browser keeps both streams up to the
-capture limit and renders only nearby pages.
-Wrapped lines keep one number. **Find in output** ignores case. Enter and
-Shift+Enter select the next and previous matches. **Standard error** starts
-collapsed and shows its line count. Standard error alone does not mean failure.
-**Copy** puts all retained text on the clipboard. **Download** saves the
-original bytes. Both use the latest poll and require a loaded, nonempty
-stream. The console indicates truncation and reclamation.
+The service expires completed runs, logs and writable directories in bounded
+batches. Offline backup includes SQLite and retained output. Restore creates
+a new state directory. The administrator must review unfinished runs and
+release the restored state before execution.
 
-The service expires eligible completed runs, their logs, and their writable
-run directories in bounded batches.
-Offline state commands preserve SQLite and retained output in a checked backup.
-Restore creates a new state directory and keeps the service closed until the
-operator reviews its unfinished runs and releases the restored state.
+Systemd collects structured service logs from standard error. The private
+proxy exposes read-only metrics, health and readiness from bounded in-process
+measurements. [Gravity](GRAVITY.md) owns the accepted constraints.
 
-The service emits structured service logs to standard error for collection by
-systemd. The private proxy serves read-only metrics, health, and readiness
-from bounded in-process measurements.
-[Gravity](GRAVITY.md) owns the accepted constraints and principles.
+## Console data
+
+The [console design rules](DESIGN.md) govern interaction and presentation.
+Lists, schedule details and output refresh without clearing form inputs.
+The run number is the admission sequence. Commands and links use the run ID.
+Duration and queue time use UTC timestamps and the service clock for active
+runs. Missing or reversed timestamps give no duration.
+
+Run details open at the end of standard output. The browser loads earlier
+pages before numbering lines and enabling case-insensitive search. It retains
+both streams up to the capture limit and renders nearby pages. Scrolling up
+pauses automatic scrolling while polling continues. Return to the bottom to
+resume. Wrapped lines keep one number. Enter and Shift+Enter move between matches.
+
+Standard error starts collapsed with a line count. Its presence alone does
+not indicate failure. Copy uses all retained text and Download uses the
+original bytes from the latest poll. Both require a loaded, nonempty stream.
+The console reports truncation and reclamation.
 
 ## Email alerts
 
@@ -118,12 +114,11 @@ flowchart TB
     class CLI,Config,Control,UI,Cron,Inputs,Queue,Dispatch,Adapter,Capture implemented
 ```
 
-Green marks implemented components. The proxy, systemd, task processes, and
-runtime preparation operate outside the service. The proxy provides private
-browser access and authenticates the administrator. The Unix listener checks
-the proxy UID. The production TCP listener requires the proxy token on every
-request and belongs on a private network shared with the proxy. The local
-control interface uses the service account. Both paths use the same execution core.
+Green marks implemented components. Runtime preparation, the proxy, systemd
+and task processes run outside the service. The proxy authenticates the
+administrator. The Unix listener checks its UID. The TCP listener requires a
+proxy token on every request and a private network shared only with the proxy.
+Local control requires the service account.
 
 ## Definitions and retained state
 
@@ -133,14 +128,11 @@ service validates the complete set before activation. SQLite owns admitted
 requests, run state, execution identity, and review. The service uses a
 separate file store for bounded stdout and stderr.
 
-The task definition view reads the validated definition currently loaded by the
-service. It shows the effective timing values and the configured credential
-file name. Its arguments are the ordered literals and input references in the
-definition. The same page shows the task submission form. The Tasks overview
-submits tasks without inputs directly. It opens a form for all other tasks,
-including those with optional inputs. It lists queued and active runs for
-cancellation. Schedule summaries separate the global pause from individual
-pauses. The header controls scheduling and dispatch independently.
+The task view shows the current validated definition, effective timing,
+credential name, ordered arguments and input schema. Submission and
+cancellation follow the [task controls](../README.md#configure-tasks-and-schedules).
+The header controls scheduling and dispatch independently. Schedule summaries
+distinguish global and individual pauses.
 
 An admitted run fixes its task definition, generated arguments, and prepared
 runtime. Run details shows the stored task definition as read-only JSON.
@@ -261,38 +253,30 @@ rustward python-environment inspect "$catalog" "$execution_uid" operations
 rustward python-environment activate "$catalog" "$execution_uid" operations "$version"
 ```
 
-Prepare accepts a UTF-8 requirements file with exact `name==version` pins and
-one or more `--hash=sha256:<digest>` options per requirement. Use a lock for
-the runner's platform and Python version. Include all direct and transitive
-dependencies. The file supports comments and backslash continuations.
-Provide compatible wheel files in a local directory. Preparation uses the
-bundled pip in a temporary installer environment. The target receives only
-the locked wheels. Pip checks hashes and installed dependencies. Rustward
-rejects requirement directives, direct references, and unpinned entries.
-Preparation uses no package index, cache, or task credentials. Keep the lock
-in Git if desired and supply it explicitly to prepare. Git dispatch never
-installs packages.
+Use a UTF-8 requirements file with exact `name==version` pins and at least
+one `--hash=sha256:<digest>` per requirement. Include transitive dependencies
+and compatible local wheels for the runner platform and Python version.
+Comments and backslash continuations are allowed. Rustward rejects directives,
+direct references and unpinned entries.
 
-Prepare creates a fresh version at its final absolute path so installed
-console scripts keep their interpreter paths. Rustward verifies its files,
-permissions, and manifest before publishing it as ready. Inspect lists ready
-versions and the active version. Activate verifies the selected version and
-atomically replaces the active version pointer. Use the same command with a
-retained version ID to roll back. Rustward keeps all published versions. Keep
-them at their original paths for active runs, rollback, and restore. Store the
-catalog alongside other external runtime data when backing up the executor.
-An interrupted preparation can leave an unpublished directory. Only ready
-versions can be activated.
+Preparation uses bundled pip in a temporary installer environment without
+an index, cache or task credentials. Pip checks hashes and dependencies.
+Only locked wheels enter the target at its final path so scripts retain
+their interpreter paths. Rustward checks files, permissions and the manifest
+before publication. Inspect lists ready versions and the active version.
+Interrupted preparation can leave an unpublished directory.
 
-Admission keeps the environment name and executable filename. Dispatch reads
-the active version once, records the version ID with the launch intent, and
-verifies that version against the admitted runtime's host manifest ID. Missing,
-changed, or unlisted executables fail before launch. Each run uses its selected
-directory in `VIRTUAL_ENV` and puts its `bin` directory before the admitted
-runtime's `bin` on `PATH`. The normal per-run credential helper still comes
-from the admitted runtime. Activation affects later dispatches, including
-admitted runs still in the queue. A restart reads the active pointer again
-for new dispatches and retains existing run evidence.
+Activate verifies a ready version and replaces the active pointer atomically.
+To roll back, activate a retained version. Keep all published versions at
+their original paths and back up the catalog with the external runtimes.
+
+Admission records the environment name and executable filename. Dispatch
+reads the active pointer once per run, records the version with launch
+intent and checks the host manifest ID against the admitted runtime.
+Missing, changed or unlisted executables prevent launch. The selected version
+sets `VIRTUAL_ENV` and puts its `bin` first on `PATH`. The credential helper
+comes from the admitted runtime. Activation applies to future dispatches,
+including queued runs. A restart preserves recorded selections.
 
 ## Repository preparation
 

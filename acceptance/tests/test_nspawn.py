@@ -27,6 +27,7 @@ class NspawnTests(unittest.TestCase):
         def run(arguments, stdin, stdout, stderr, timeout):
             self.assertEqual(arguments, ["synthetic-runner"])
             with tarfile.open(fileobj=stdin, mode="r:") as input_archive:
+                self.assertNotIn("tools/git", input_archive.getnames())
                 self.assertEqual(input_archive.extractfile("source-revision").read(), b"a" * 64 + b"\n")
             with tarfile.open(fileobj=stdout, mode="w") as output:
                 data = json.dumps(report).encode()

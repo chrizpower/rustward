@@ -14,6 +14,9 @@ Docker local mode has no network, and SSH mode uses a private network.
 Use only a disposable host for the privileged Docker controller. It receives
 no host mounts or sockets.
 
+Install Git in the test image. The nspawn runner checks that `/usr/bin/git`
+runs before it extracts the test tools.
+
 The runners record a source snapshot hash and dependency provenance. Docker
 uses pinned Rust, Node.js, and Debian image references. Builds can select
 different Debian package revisions, so retain the versions from each run.
@@ -47,13 +50,16 @@ Dockerfile's privilege settings to that dedicated user-manager unit as well. Do 
 administrator's ordinary user manager. The runner starts and stops the dedicated
 manager, including after test failure.
 
-Build and place these five executables in a protected tools directory:
+Place six executables in a protected tools directory. Use separate target
+directories for the service and preview so both binaries remain available.
 
 - `cargo build --locked --release --bin rustward --bin rustward-exec --example acceptance`
 - `cargo test --locked --release --no-run --test systemd_host --test runtime_host`
 - Copy the example, service, launcher, and test executables into the tools
   folder as `acceptance`, `rustward`, `rustward-exec`, `systemd_host`, and
   `runtime_host`.
+- Run `cargo build --locked --release --features web-preview --bin rustward --target-dir target/preview`.
+  Copy `target/preview/release/rustward` as `rustward-preview`.
 
 Use a new fixture root on persistent storage, with protected ancestors. Then run
 this explicit root setup command from the checkout:
@@ -143,8 +149,9 @@ prove that the manager has registered its D-Bus name. Only readiness probes are
 repeated. Host tests and task starts are not retried. The controller's normal
 fail-closed behavior is unchanged.
 
-The host runner also requires the native systemd and runtime tests and the
-daemon, scheduler, web, and pilot reports. See the required evidence in
+The bundle must include the successful manager probe, repository report and
+native test output. The host summary must match the three systemd tests and
+one runtime test. The runner also requires daemon, scheduler, web and pilot reports. See the required evidence in
 [`validate_bundle`](../../acceptance/container.py). The Nginx checks produce
 `fixture/evidence/web.json` and `fixture/evidence/web-tcp.json`.
 

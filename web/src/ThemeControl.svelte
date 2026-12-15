@@ -60,9 +60,6 @@
     border: 1px solid var(--control-edge);
     background: var(--subtle);
   }
-  @media (max-width: 47.5rem) {
-    .theme-control { grid-area: 1 / 2; }
-  }
   .theme-control::before {
     content: '';
     position: absolute;

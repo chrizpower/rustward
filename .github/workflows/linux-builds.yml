@@ -39,6 +39,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Check file sizes and local Markdown links
+        run: python3 -I -B scripts/check_repository.py
       - name: Run project checks
         run: |
           context="$(mktemp -d "$RUNNER_TEMP/rustward-checks.XXXXXX")"

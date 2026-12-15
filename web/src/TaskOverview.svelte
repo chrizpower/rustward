@@ -53,7 +53,6 @@
 {#if service?.paused}
   <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. Active runs continue.</p>
 {/if}
-<span class="visually-hidden" id="task-schedule-effect">A schedule pause stops new requests from that schedule. Queued runs can still start.</span>
 <div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
   {#if feedbackRun}
     <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{' · '}

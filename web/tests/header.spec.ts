@@ -21,6 +21,13 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
     await expect(page.locator('html')).toHaveCSS('background-color', background);
     await expect(chooseTask).toHaveCSS('background-color', actionBackground);
     await expect(chooseTask).toHaveCSS('color', actionText);
+    for (const control of [dispatch, scheduling]) {
+      const effect = page.locator('#' + await control.getAttribute('aria-describedby'));
+      await expect(effect).toBeVisible();
+      await expect(effect).toHaveCSS('clip-path', 'none');
+      expect((await effect.boundingBox())!.width).toBeGreaterThan(100);
+    }
+    await expect(dispatch).toHaveAccessibleDescription(/Active runs continue/);
     const rightGap = await theme.evaluate(select => {
       const header = select.closest('header')!;
       return header.getBoundingClientRect().right - select.getBoundingClientRect().right -
@@ -33,6 +40,7 @@ test('the theme switch aligns with the header and supports arrow keys', async ({
     expect(box?.y).toBe((await dispatch.boundingBox())?.y);
     await dispatch.click();
     await expect(dispatch).toHaveAccessibleName(/Resume dispatch$/);
+    await expect(dispatch).toHaveAccessibleDescription(/no other block applies/);
     expect((await dispatch.boundingBox())?.height).toBe((await theme.boundingBox())?.height);
     await dispatch.click();
     await expect(dispatch).toHaveAccessibleName(/Pause dispatch$/);

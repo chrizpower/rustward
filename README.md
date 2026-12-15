@@ -1,13 +1,11 @@
 # Rustward
 
-Rustward is a small Rust task executor for one trusted administrator. The local
-service runs generic commands through a dedicated systemd user manager.
-It supports manual admission, UTC scheduling, live configuration reload,
-cancellation, recovery, review, and bounded output capture. Ansible is the
-first workload. A private web console supports task definition inspection,
-task submission, run statistics and output, schedule controls, and review. Rustward expires
-eligible history by age and supports offline application-state backup and
-restore, structured service logs, and private monitoring routes.
+Rustward runs generic commands for one trusted administrator through a
+dedicated systemd user manager. Ansible is the first workload. Use the
+private web console to submit tasks, inspect definitions and output,
+control UTC schedules and review interrupted runs. The service supports
+live reload, cancellation, recovery, retention, offline backup and restore,
+structured logs and private monitoring.
 
 Validate the synthetic configuration:
 
@@ -140,9 +138,6 @@ directory = "playbooks"
 
 Each dispatch still fetches its branch. Prepare and activate the environment
 separately with the [operator commands](docs/ARCHITECTURE.md#shared-python-environments).
-For the isolated Python test, Linux development checks also need Python venv
-support with bundled pip 22.3 or later. Set `RUSTWARD_TEST_PYTHON` to use a
-different absolute Python path for this test.
 
 ## Start and control the service
 
@@ -161,6 +156,14 @@ Use the same service name, UID, and network namespace for `serve` and `ctl`.
 The service starts with dispatch paused. An unresolved review can still block
 dispatch after resume. SIGTERM, SIGINT, and the `shutdown` command close
 admission and dispatch while active runs drain.
+
+For Nginx, append `--web-tcp <ip:port> <public-origin> <proxy-token-file>`
+to `rustward serve`. Bind the plain HTTP backend on a private network shared
+only with Nginx. Set the browser origin, for example `https://rustward.example`.
+Have Nginx authenticate clients, preserve Host and replace
+`X-Rustward-Proxy-Token` on every route. Generate the token with
+`openssl rand -hex 32` and restrict the file to the service UID.
+For a Unix socket use `--web <socket> <https-origin> <proxy-uid>`.
 
 ## Documentation
 
@@ -200,32 +203,32 @@ Build tags use the package version and full commit ID, for example
 
 ## Development
 
-Install stable Rust, rustfmt, Clippy, just, Python 3.11+, and build tools.
-Coverage checks also need `llvm-tools-preview` (selected in
-`rust-toolchain.toml`), and
-[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov).
-
-Install the coverage tool and enable the repository Git hooks:
+Install stable Rust with rustfmt, Clippy and `llvm-tools-preview` as specified
+in [rust-toolchain.toml](rust-toolchain.toml). Install just, Python 3.11+,
+Git and build tools. Linux also needs npm and Node.js 20.19+ in the 20.x
+series or 22.12+. For the Python environment test, use Linux Python with
+venv and bundled pip 22.3 or later. Set `RUSTWARD_TEST_PYTHON` to an absolute
+interpreter path to override `/usr/bin/python3`.
 
 ```sh
 cargo install cargo-llvm-cov --version 0.9.1 --locked
 just hooks-install
-```
-
-Increase the package version once per batch of product changes sent to `main`.
-Use `just bump patch` for fixes and small interface changes. Use
-`just bump minor` for new capabilities. Commit both `Cargo.toml` and
-`Cargo.lock` with the change. Edits limited to Markdown at the repository root
-or in `docs/` can keep the current version.
-
-The pre-push hook compares the commits being sent to `main` with the previous
-remote commit. GitHub Actions checks the same range on direct pushes and
-checks the proposed merge on pull requests. A missing bump blocks packaging
-and publication. Markdown-only pushes do not publish a prerelease.
-
-```sh
+just doctor
 just check
 ```
+
+`just doctor` checks the main development tools and hook configuration.
+It does not install packages or test browser and host runners.
+
+Increase the package version once per batch sent to `main`. Use
+`just bump minor` for a new action or capability such as output search.
+Use `just bump patch` for fixes, presentation changes and maintenance.
+Commit both Cargo files. Changes limited to Markdown at the root or under
+`docs/` need no bump and do not publish a prerelease.
+
+The pre-push hook checks the range from the previous remote commit.
+CI checks the same range on push and the proposed merge on pull requests.
+A missing bump blocks packaging and publication.
 
 The prepared-runtime tests check directory ownership and permissions. If the
 checkout path fails those checks, set `RUSTWARD_TEST_FIXTURE_ROOT` to an
@@ -244,22 +247,8 @@ cargo test --locked --all-targets --all-features
 The macOS build includes `rustward validate`. Linux service, task execution,
 and host acceptance tests require Linux.
 
-Linux builds also require Node.js 20.19+ in the 20.x series, or 22.12+, and npm.
-Cargo installs the locked frontend dependencies and embeds the Vite production
-build. The Linux service runs with Rust alone. Native macOS Cargo builds do
-not build the console.
-
-For deployment behind Nginx, append
-`--web-tcp <ip:port> <public-origin> <proxy-token-file>` to `rustward serve`
-for a plain HTTP backend. For example, bind to `0.0.0.0:8080` inside a
-container and use the browser-facing origin `https://rustward.example`.
-Keep the backend port on a private network shared only with Nginx. Nginx
-authenticates clients, preserves the original Host header, and replaces
-`X-Rustward-Proxy-Token` on each proxied route with the value from the
-service's private token file. Generate that value with `openssl rand -hex 32`
-and make the file readable only by the service UID. The existing
-`--web <socket> <https-origin> <proxy-uid>` option serves the console over a
-Unix socket.
+On Linux, Cargo installs locked frontend dependencies and embeds the Vite
+build. The service needs no Node.js at runtime. Native macOS builds omit the console.
 
 Start the synthetic web console:
 
@@ -296,21 +285,9 @@ to use local Chromium libraries. Browser failure screenshots and traces go
 under `~/artifacts/rustward/web/`. `just check` also runs the frontend source
 and TypeScript checks. To run those checks alone, use `just web-check`.
 
-Run the synthetic retention and restore tests on Linux:
-
-```sh
-just recovery-test
-```
-
-Run `just telemetry-test` on Linux for monitoring checks. To rehearse alert
-delivery in an isolated container, run:
-
-```sh
-just pilot-test
-```
-
-The rehearsal uses Podman or Docker and sends test mail to a loopback SMTP
-sink. The full Docker suite also rehearses a backup and restore with systemd.
+On Linux, run `just recovery-test` for retention and restore or
+`just telemetry-test` for monitoring. `just pilot-test` uses Podman or Docker
+and a loopback SMTP sink. The full Docker suite also tests systemd restore.
 
 Run the integration suite from a Linux checkout:
 
@@ -318,14 +295,10 @@ Run the integration suite from a Linux checkout:
 just acceptance-container
 ```
 
-This command builds the current source and runs A01–A10, including the local
-systemd and SSH cases, in an unprivileged `systemd-nspawn` container. The
-Debian 13 runner needs cgroup v2, active BPF LSM, and the systemd mount and
-namespace helpers.
-Set `RUSTWARD_NSPAWN_BASE_IMAGE` to the runner's prepared GPT image. A Linux
-checkout without a local runner can set `RUSTWARD_NSPAWN_RUNNER` to an
-executable that forwards input and output to `acceptance/nspawn-runner.sh`.
-See the [runner setup](#prepare-an-integration-runner).
+This builds the current source and runs A01–A10, including systemd and
+SSH, in unprivileged nspawn. See [runner setup](#prepare-an-integration-runner).
+For a remote runner, point `RUSTWARD_NSPAWN_RUNNER` at an executable that
+forwards input and output to `acceptance/nspawn-runner.sh`.
 
 To use a prepared disposable QEMU runner on x86-64 Linux, install
 `qemu-system-x86` and give the current user access to `/dev/kvm`. Set the path
@@ -350,17 +323,16 @@ Run `just acceptance-docker` for the local cases on Docker. Run
 
 No fleet access or private credentials are needed.
 
-`just coverage` runs all test targets and checks Rust line coverage. It excludes
-integration-test and example source files from the measurement. Coverage must
-be at least 95%. Coverage can decrease while it remains at or above 95%.
-`cargo-llvm-cov --fail-under-lines 95` enforces this fixed minimum directly.
+`just coverage` runs all test targets and enforces 95% Rust line coverage
+with `cargo-llvm-cov --fail-under-lines 95`. Integration-test and example
+sources are excluded. Coverage may decrease within that limit.
 
 The hooks divide the checks as follows:
 
 | Hook | Checks | Manual command |
 | --- | --- | --- |
 | Pre-commit | Staged file size and whitespace errors, rustfmt, and Clippy with warnings treated as errors | `just check-file-size`, `git diff --cached --check`, and `just check-commit` |
-| Pre-push | Package version, Rust checks, the 95% line coverage minimum, and A01–A10 acceptance | `python3 -I -B scripts/version.py check <base-sha> <head-sha>`, then `just check && just acceptance-nspawn` |
+| Pre-push | Package version, project and repository checks, 95% line coverage and A01–A10 | `python3 -I -B scripts/version.py check <base-sha> <head-sha>`, then `just check && just acceptance-nspawn` |
 
 Rust checks use the working tree. For a partial commit, run them with only the
 intended changes present. Before a push, run them on the commit to be pushed.
@@ -376,11 +348,10 @@ BPF LSM and cgroup v2. Enable linger for a dedicated runner account. Run the
 acceptance command as that account.
 
 Prepare a Debian 13 root filesystem with systemd as PID 1. Install `dbus`,
-`dbus-user-session`, `libpam-systemd`, `ansible-core`, `openssh-client`, `openssh-server`,
+`dbus-user-session`, `libpam-systemd`, `git`, `ansible-core`, `openssh-client`, `openssh-server`,
 `python3`, `python3-venv`, `python3-prometheus-client`, `python3-aiosmtpd`, `nginx`, `openssl`,
 `prometheus`, `prometheus-alertmanager`, `mount`, and `util-linux`. Create the
-non-root `rustward`
-account and enable linger. For that account's `user@UID.service`, set
+non-root `rustward` account and enable linger. For that account's `user@UID.service`, set
 `NoNewPrivileges=yes` and clear `CapabilityBoundingSet` and
 `AmbientCapabilities`. Mask the default SSH, Nginx, Prometheus, and
 Alertmanager services and the SSH socket. The suite starts its own instances
@@ -405,23 +376,26 @@ Keep the build distribution compatible with Debian 13. The hook fails if the
 runner is unavailable or the test does not produce complete pass evidence.
 Logs and evidence go under `~/artifacts/rustward/nspawn/`.
 
-Dependabot groups weekly version updates into one pull request each for Cargo,
-npm, GitHub Actions, and Docker when updates are available. Each group includes
-major, minor, and patch updates. Debian major image updates are excluded.
-Update pull requests use the same CI checks as other pull requests.
+### Dependency updates
 
-The file size check reads only added, copied, modified, renamed, or type-changed
-files in the Git index. Each file must be at most 5,000 tokens, where tokens equal
-bytes divided by four (20,000 bytes). Unstaged content does not affect this check.
-Deleted files and submodules are skipped.
+Dependabot groups weekly updates by ecosystem for Cargo, npm, GitHub Actions
+and Docker. Debian major image updates are excluded. The same version gate
+applies. A maintainer with write access updates the pull request branch
+against current `main`, runs `just bump patch` if needed, commits both Cargo
+files and pushes to that branch. Wait for the checks on the updated merge.
 
-`Cargo.lock` is excluded through `-token-limit` in `.gitattributes`. For other
-machine-generated files, add an exact path with `-token-limit` and stage the rule.
-The check uses staged attributes. Authored source, tests, and documentation must
-stay within the limit. A failure lists the files and gives instructions to split
-them. `just check` tests these rules with a synthetic Git repository. The tests
-clear inherited Git repository settings before creating fixtures. A regression
-test checks that inherited Git paths do not change the parent repository.
+### File size and links
+
+Keep authored files at or below 20,000 bytes (5,000 tokens at four bytes per
+token). Split larger files by responsibility. For generated files only,
+stage an exact path with `-token-limit` in `.gitattributes`. Both lockfiles
+use this exemption. The pre-commit check reads staged changes and attributes.
+It skips deletions and submodules. Unstaged content cannot change its result.
+
+`just check` includes `just check-repository`. It checks working tree sizes
+and local inline Markdown links, including heading links, in tracked and
+unignored new files. CI runs this check in the checkout before running
+`just check-project` in the build image.
 
 Keep deployment configuration outside this repository. Do not copy fleet credentials
 or production inventory into this repository.

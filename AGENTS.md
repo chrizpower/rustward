@@ -56,10 +56,33 @@ $HOME/worktrees/rustward and reports under $HOME/artifacts/rustward. Use /tmp
 only for disposable scratch. Do not prune missing worktrees or run Git garbage
 collection during recovery. Active processes do not survive replacement.
 
-Run just check before completion. Add focused tests for behavior and failure
-paths as implementation grows. Report failed and skipped checks. Keep the Cargo
+### Verification
+
+Run `just check` before completion. Run `just web-test` for console changes,
+including the embedded assets and browser API. Check affected views in both
+themes. Run `just acceptance-container` (A01–A10) for host integration or
+acceptance runner changes. When scopes overlap, run all applicable checks.
+The pre-push hook still requires A01–A10. Use the
+[development instructions](README.md#development) for setup and version selection.
+
+Add focused tests for behavior and failure paths. Report failed and skipped
+checks. Distinguish fixture checks from execution evidence. Keep the Cargo
 lockfile in version control and include dependency changes when a commit is
-requested. Do not treat placeholder checks as evidence of executor behavior.
+requested.
+
+### Comments
+
+Keep a comment when a technical constraint is necessary to change code safely.
+For example, a PID can be reused, so process checks also need the start time.
+Remove stale comments and comments that restate the code.
+
+When a comment justifies a workaround, ask how to address the underlying
+problem before changing that code or comment. When it records an important
+design decision, ask where to document the decision first. For example,
+the choice to block dispatch after uncertain external work belongs to P02.
+Reuse existing decisions and continue independent work.
+
+### Git
 
 Keep changes within the task. Work directly on main; create a branch only when
 explicitly requested. Commit and push only when requested. Stage only task files.

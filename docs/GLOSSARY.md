@@ -63,8 +63,8 @@ task's input schema, including inputs that no argument references.
 uses an absolute path for a prepared runtime or a filename for a shared
 Python environment.
 
-**Argument**: One value in the ordered list passed to a program. In version 1,
-each configured entry produces exactly one argument. A string with spaces
+**Argument**: One value in the ordered list passed to a program. Each
+configured entry produces exactly one argument. A string with spaces
 remains one argument.
 
 **Literal argument**: An argument whose value comes directly from the task

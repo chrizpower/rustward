@@ -47,10 +47,16 @@ a { color: var(--blue); text-underline-offset: .18em; }
 }
 .top-navigation { --theme-option-size: 2rem; display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1rem; }
 .top-controls {
-  display: flex; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 14rem)) auto;
+  gap: .375rem .5rem; margin-inline-start: auto;
+}
+.top-controls .service-control { grid-row: 1; justify-content: center; }
+.top-controls .theme-control { grid-row: 1; grid-column: 3; }
+.control-effect {
+  grid-row: 2; color: var(--muted); font-size: .8125rem; line-height: 1.35;
 }
 @media (max-width: 70rem) {
-  .top-controls { flex-basis: 100%; }
+  .top-controls { flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
 }
 .top a { color: var(--ink); text-decoration: none; }
 .brand { font-size: 1.35rem; font-weight: 900; letter-spacing: -.045em; }
@@ -73,19 +79,21 @@ nav a[aria-current] { background: var(--subtle); box-shadow: inset 0 -2px var(--
 .service-action { border-inline-start: 1px solid currentColor; padding-inline-start: .4rem; }
 @media (max-width: 47.5rem) {
   .top-navigation {
-    display: grid; grid-template: 1fr auto 1fr / repeat(2, minmax(0, 1fr));
+    display: grid; grid-template: 1fr auto 1fr auto / repeat(2, minmax(0, 1fr));
     align-items: stretch; gap: .75rem .5rem;
   }
   .brand { grid-area: 1 / 1; align-self: center; }
   .top-controls { display: contents; }
   .top nav { grid-row: 2; grid-column: 1 / -1; gap: .0625rem; font-size: .875rem; }
   .top nav a { padding-inline: .25rem; }
-  .service-control { grid-row: 3; justify-content: center; font-size: .8125rem; gap: .25rem; padding: .125rem .25rem; }
+  .top-controls .theme-control { grid-area: 1 / 2; }
+  .control-effect { grid-row: 4; }
+  .top-controls .service-control { grid-row: 3; font-size: .8125rem; gap: .25rem; padding: .125rem .25rem; }
   .service-control [aria-hidden] { display: none; }
   .service-action { padding-inline-start: .25rem; }
 }
 @media (max-width: 27rem) {
-  .service-control { flex-direction: column; gap: 0; line-height: 1.15; }
+  .top-controls .service-control { flex-direction: column; gap: 0; line-height: 1.15; }
   .service-action { padding: 0; border: 0; }
 }
 @media (pointer: coarse) {

@@ -52,6 +52,7 @@
 {#if stats.count}
   <div class="rules" {id} hidden={!expanded}>
     {#if expanded}
+      <p class="muted" id={id + '-effect'}>Pausing a schedule stops new requests from it. Queued runs can still start.</p>
       <PagedList {actions} bind:this={list} more="Show more schedules"
         load={(after: string | undefined, signal) => api('schedules', { task_id: task.id, after }, signal)}
         cursor={rule => rule.id}>
@@ -61,7 +62,7 @@
           <div class="rule">
             <a href={href('schedule', rule.id)}>{rule.id}</a>
             <code>{rule.cron} UTC</code>
-            <ActionButton {actions} name={`${label} ${rule.id}`} describedBy="task-schedule-effect"
+            <ActionButton {actions} name={`${label} ${rule.id}`} describedBy={id + '-effect'}
               action={() => toggle(rule.id, resume)}>{label}</ActionButton>
           </div>
         {/snippet}

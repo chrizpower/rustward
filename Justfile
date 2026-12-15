@@ -1,8 +1,17 @@
-check: check-commit web-check
+check: check-repository check-project
+
+check-repository:
+    python3 -I -B scripts/check_repository.py
+
+doctor:
+    python3 -I -B scripts/doctor.py
+
+check-project: check-commit web-check
     just check-acceptance-fixtures
     bash tests/file-size.sh
     bash tests/file-size-isolation.sh
     python3 -I -B tests/version_test.py
+    python3 -I -B tests/hygiene_test.py
     cargo test --locked --all-targets
     just coverage
 

@@ -25,7 +25,7 @@ ENV HOME=/home/checks
 RUN rustup component add rustfmt clippy llvm-tools-preview && \
     cargo install --locked --version 1.59.0 just && \
     cargo install --locked --version 0.9.1 cargo-llvm-cov
-RUN namei -l /source /usr/bin/env && just check
+RUN namei -l /source /usr/bin/env && just check-project
 
 FROM source AS release-build
 ARG RUSTWARD_SOURCE_REVISION

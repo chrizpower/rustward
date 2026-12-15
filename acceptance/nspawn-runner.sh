@@ -45,6 +45,10 @@ container 120s pipe /bin/sh -ec '
         echo "Install openssh-server in the test image." >&2
         exit 2
     fi
+    if ! /usr/bin/git --version >/dev/null; then
+        echo "Install git in the test image." >&2
+        exit 2
+    fi
     mkdir /opt/rustward-test
     tar --no-same-owner -xf - -C /opt/rustward-test
     cat > /etc/systemd/system/rustward-acceptance.service <<EOF_UNIT

@@ -12,6 +12,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "acceptance"))
+import host_tests
+
 INSIDE = "/opt/rustward-acceptance-source"
 TOOLS = "/opt/rustward-acceptance-tools"
 FIXTURE = "/opt/rustward-acceptance"
@@ -87,7 +89,19 @@ class Docker:
 
 
 def validate_bundle(fixture, require_daemon=False, require_scheduler=False, require_web=False, require_pilot=False):
-    reports = ["A01", "A02", "local-recovery", "host-runner", "legacy-host"]
+    evidence = fixture / "evidence"
+    readiness = json.loads((evidence / "manager-readiness.json").read_text())
+    attempts = readiness.get("attempts")
+    manager = readiness.get("manager")
+    if (readiness.get("status") != "ready" or not isinstance(attempts, list) or not attempts
+            or not isinstance(attempts[-1], dict) or attempts[-1].get("returncode") != 0
+            or not isinstance(manager, dict) or manager.get("status") != "ready"
+            or json.loads(attempts[-1].get("stdout", "null")) != manager):
+        raise RuntimeError("missing manager readiness evidence")
+    host = json.loads((evidence / "legacy-host.json").read_text())
+    if host.get("status") != "passed" or host.get("tests") != host_tests.passed_tests(evidence):
+        raise RuntimeError("invalid host test summary")
+    reports = ["A01", "A02", "local-recovery", "host-runner", "repositories"]
     if require_daemon:
         reports.extend(("daemon", "credentials", "python-environments"))
     if require_scheduler:
@@ -97,7 +111,7 @@ def validate_bundle(fixture, require_daemon=False, require_scheduler=False, requ
     if require_pilot:
         reports.extend(("pilot-recovery", "pilot-monitoring/pilot-alerts"))
     for name in reports:
-        value = json.loads((fixture / "evidence" / f"{name}.json").read_text())
+        value = json.loads((evidence / f"{name}.json").read_text())
         if value.get("status") != "passed":
             raise RuntimeError(f"missing pass evidence: {name}")
     result = json.loads((fixture / "evidence/result.json").read_text())

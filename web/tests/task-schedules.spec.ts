@@ -20,6 +20,7 @@ test('global and individual schedule pauses are independent of dispatch and task
   await task.getByRole('button', { name: '1 schedule active for ordinary' }).press('Enter');
   await expect(task.getByRole('link', { name: 'example', exact: true })).toHaveAttribute('href', '#schedule/example');
   await expect(task).toContainText('0 0 * * * UTC');
+  await expect(task.getByText(/Queued runs can still start/)).toBeVisible();
   await task.getByRole('button', { name: 'Pause schedule example' }).click();
   await expect(task).toContainText('Schedule paused');
   await expect(task.locator('time')).toHaveCount(0);

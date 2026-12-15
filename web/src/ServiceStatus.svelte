@@ -76,18 +76,18 @@
   {#if action}<span class="service-action"><span aria-hidden="true">{icon}</span> {action}</span>{/if}
 </button>
 <span class="visually-hidden" role="status">{dispatchStatus}</span>
-<span class="visually-hidden" id="dispatch-effect">{status?.paused
-  ? 'Queued runs can start when dispatch resumes. Other dispatch blocks still apply.'
-  : 'Pausing keeps queued runs waiting. Active runs continue.'}</span>
+<span class="control-effect" id="dispatch-effect" hidden={!action}>{status?.paused
+  ? 'Resume lets queued runs start if no other block applies.'
+  : 'Pause keeps runs queued. Active runs continue.'}</span>
 
 <button class="service-control" type="button" disabled={!scheduleAction} aria-disabled={busy || undefined}
   aria-label={scheduleAction ? `${scheduleMessage}. ${scheduleAction} all schedules` : scheduleMessage}
-  aria-describedby="scheduling-effect" class:attention={scheduling} class:failure={status?.failed || unavailable}
+  aria-describedby={scheduleAction ? 'scheduling-effect' : undefined} class:attention={scheduling} class:failure={status?.failed || unavailable}
   onclick={() => toggle('scheduling')}>
   <span>{scheduleMessage}</span>
   {#if scheduleAction}<span class="service-action"><span aria-hidden="true">{scheduling ? '▶' : 'Ⅱ'}</span> {scheduleAction}</span>{/if}
 </button>
 <span class="visually-hidden" role="status">{scheduleMessage}</span>
-<span class="visually-hidden" id="scheduling-effect">{scheduling
-  ? 'Individually paused schedules stay paused. Rustward skips missed occurrences.'
-  : 'Pausing stops new scheduled requests. Manual requests and queued runs remain eligible.'}</span>
+<span class="control-effect" id="scheduling-effect" hidden={!scheduleAction}>{scheduling
+  ? 'Resume skips missed times and keeps individual pauses.'
+  : 'Pause stops scheduled requests. Manual and queued runs can still start.'}</span>

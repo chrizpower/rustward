@@ -1,29 +1,21 @@
 # Rustward constraints and principles
 
-Scope covers product direction and accepted architecture rules for Rustward.
-The original decisions came from the user interviews on 2026-11-07 and
-2026-11-08. Follow the [repository instructions](../AGENTS.md).
+These rules record the user's decisions from 2026-11-07 onward. Follow the
+[repository instructions](../AGENTS.md).
 
 ## Intent and use
 
-Build a small task executor for one trusted administrator. Support generic
-commands, manual requests, UTC cron schedules, and a web UI. Keep task and
-schedule definitions in Git-managed TOML. Skip missed schedules and report gaps.
-The target web UI accepts declared inputs, shows live output and retained
-history, and supports operational controls. It leaves definition editing in
-Git. Product requirements call for alerts on failure, timeout, interruption,
-and schedule gaps. Keep workload credentials out of definitions, stored
-inputs, and diagnostic data.
+One trusted administrator operates Rustward and reviews uncertain work.
+Support manual requests and UTC cron schedules for generic commands. Keep
+task and schedule definitions in Git-managed TOML. The web UI accepts declared
+inputs, shows live output and history, and provides operational controls.
+Alert on failure, timeout, interruption and schedule gaps. Keep credentials
+out of definitions, stored inputs and diagnostics.
 
-The main drivers are safe recovery, bounded resource use, fixed execution
-inputs, and a small operational boundary. The administrator operates the service
-and reviews uncertain work. Task owners remain responsible for external effects.
-
-Follow accepted rules within scope. Proposals do not govern implementation. Cite
-rule IDs in design reviews. Preserve IDs from the requirements reference. The decisions
-below replace conflicting proposals in that plan, particularly planned shutdown
-in P02. Other plan proposals remain proposals. Scenario checks below describe
-required evidence; they are not test results.
+Prioritize safe recovery, bounded resources, fixed execution inputs and a
+small operational boundary. Task owners remain responsible for external effects.
+Cite the applicable rule and requirement IDs in reviews. Only accepted rules
+govern implementation. Scenarios specify required evidence.
 
 ## Domain language
 
@@ -144,8 +136,8 @@ decision on 2026-11-20.
   dispatch. Permanent key records grow with admissions and require monitoring.
 - **Check:** Exercise queue saturation, output flooding, and retention under
   load. Measure rather than infer memory and response-time behavior.
-- **Revisit:** Change defaults using workload evidence. The plan's 64 MiB idle
-  RSS and latency figures remain proposed measurement targets.
+- **Revisit:** Change defaults using workload evidence. The 64 MiB idle RSS
+  target and latency targets remain proposals.
 
 ## Accepted console design rules
 
@@ -281,51 +273,33 @@ Ask about unresolved choices that can change affected rules. Reuse known answers
 and respect explicit deferrals. Use ASD-STE100 Simplified Technical English
 adapted to software terminology.
 
-2026-11-07: Accept C01, P01, P02, P03, P06, and P07 through the user interview.
-P02 replaces the original stop-on-planned-shutdown proposal with draining. Add
-standalone glossary maintenance guidance at the user's request.
+### Decision history
 
-2026-11-08: Accept the glossary and execution contracts.
-Clarify P02 risk acknowledgement and accept separate operational controls,
-restore review, lifecycle, scheduling, runtime, and retention behavior. P07
-gains an explicit exception for permanent admitted manual-key records without a
-fixed storage ceiling, replacing the earlier expiry decision. Other bounds and
-P06 remain in force. No implementation or deployment is implied.
+The user accepted C01, P01, P02, P03, P06 and P07 on 2026-11-07.
+P02 replaces the proposal to stop active work during planned shutdown
+with draining. The user also requested separate glossary maintenance rules.
 
-2026-11-08: Consolidate document roles and superseded-plan references at the
-user's request. Preserve rule IDs, accepted decisions, and unresolved
-mechanisms.
+On 2026-11-08 the user accepted the glossary, execution contracts and
+document roles. The following decisions apply.
 
-2026-11-08: Replace Rustward YAML definitions with TOML at the user's request.
-Keep version 1 task fields and domain rules. This supersedes the earlier file
-format choice and changes the Rust submitted-value type to `toml::Value`.
-Preserve persisted identities and normalized snapshots. External workload
-formats, including Ansible inventory, remain owned by those workloads.
+- P02 permits acknowledgement of remaining risk. Keep operational controls
+  separate and require restore review. The P07 permanent request key exception
+  replaces expiry. Other bounds and P06 still apply.
+- Use TOML in place of YAML and `toml::Value` for submitted values. Preserve
+  version 1 task fields, domain rules, stored identities and normalized
+  snapshots. Workloads own their external formats, including Ansible inventory.
+- Apply the [file layout and identity rules](#accepted-configuration-ownership-and-identity).
+  Normalize configuration revisions without service settings. Preserve stored
+  revisions and request identity across schema changes.
+- Use the [UTC cron subset](#admission-and-scheduling), FIFO and `NotQueued`
+  for cancellation races. Require conservative recovery and cleanup evidence.
+- Start the execution timeout at dispatch. Allow separate cleanup grace.
+  The first durable result wins unless incomplete output changes Success
+  to Interruption and requires review.
+- Use the P01 user manager and a synthetic test adapter. Require isolated
+  host evidence. Transient units must preserve P02, P06 and P07.
 
-2026-11-08: Select a dedicated systemd 257 user manager on Debian 13, with an
-adapter for synthetic tests. Isolated-host execution evidence stays
-required; transient-unit settings cannot weaken P02, P06, or P07.
-
-2026-11-08: Accept separate service, task, and schedule files, TOML-only
-definition ownership, nested folders, and relative-path IDs without duplicate
-ID fields. Accept lowercase letter/digit/hyphen components, no symlinks, and
-whole-set validation before activation. Preserve accepted work; a rename changes
-identity. The later schema decision below supplies compatibility and loading rules.
-
-2026-11-08: Accept normalized configuration revisions that exclude service
-settings. Preserve stored revisions and request identity across schema changes.
-Accept the five-field UTC cron subset in [admission and scheduling](#admission-and-scheduling).
-
-2026-11-08: Accept FIFO, `NotQueued` cancellation races, and conservative recovery.
-Require review and cleanup evidence.
-
-2026-11-08: Start the execution timeout at dispatch. Use separate cleanup
-grace. The first durable result wins, except that incomplete output changes
-Success to Interruption and requires review.
-
-2026-11-09: Accept one note for one completed run, with unchanged reviewed evidence.
-See [review](ARCHITECTURE.md#administrator-review-and-acknowledgement).
-
-2026-11-09: Bind service, manager, runtime policy, and private roots to one
-non-root UID, with no new privileges or capabilities. Pin host dependencies and
-use a clean environment. Preserve history.
+On 2026-11-09 the user accepted [one review note for one completed run](ARCHITECTURE.md#administrator-review-and-acknowledgement)
+with unchanged evidence. Bind the service, manager, runtime policy and private
+roots to one non-root UID. Allow no new privileges or capabilities. Pin host
+dependencies and use a clean environment. Preserve history.

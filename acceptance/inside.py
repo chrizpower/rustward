@@ -11,6 +11,7 @@ import sys
 import time
 
 from prepare import prepare
+import host_tests
 import repository_case
 import credential_case
 import service_case
@@ -132,7 +133,7 @@ def run(root, tools, user, revision):
         status["phase"] = "manager-readiness"
         wait_manager(account, tools, evidence)
         status["phase"] = "legacy-host-tests"
-        for name, count in (("systemd_host", 3), ("runtime_host", 1)):
+        for name in host_tests.SUITES:
             extra = {"RUSTWARD_PREPARATION_UID": "0",
                      "RUSTWARD_RUNTIME_CATALOG": str(root / "runtimes"),
                      "RUSTWARD_RUNTIME_ID": fixture["runtime_id"],
@@ -143,9 +144,9 @@ def run(root, tools, user, revision):
                             "--test-threads=1"], extra), timeout=120, capture=True)
             (evidence / f"{name}.stdout").write_text(result.stdout)
             (evidence / f"{name}.stderr").write_text(result.stderr)
-            if result.returncode or f"test result: ok. {count} passed;" not in result.stdout:
-                raise RuntimeError(f"{name} did not pass its expected test count")
-        (evidence / "legacy-host.json").write_text(json.dumps({"status": "passed", "tests": 3}) + "\n")
+            if result.returncode:
+                raise RuntimeError(f"{name} failed")
+        (evidence / "legacy-host.json").write_text(json.dumps({"status": "passed", "tests": host_tests.passed_tests(evidence)}) + "\n")
         status["phase"] = "controller-acceptance"
         checked(user_command(account, [tools / "acceptance", "run", root]), timeout=480)
         result = json.loads((evidence / "result.json").read_text())
