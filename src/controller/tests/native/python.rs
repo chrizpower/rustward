@@ -1,6 +1,6 @@
 use super::*;
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     os::unix::net::UnixListener,
 };
 
@@ -97,6 +97,10 @@ fn dispatch_pins_the_shared_environment_across_activation_and_restart() {
             let request: serde_json::Value = serde_json::from_str(&line).unwrap();
             assert_eq!(request["policy"], expected_policy);
             assert_eq!(request["branch"], "main");
+            writeln!(stream, "pin {manifest}").unwrap();
+            let mut ack = [0];
+            stream.read_exact(&mut ack).unwrap();
+            assert_eq!(&ack, b"+");
             let reply = serde_json::json!({"Ok":{"manifest":manifest,"commit":commit}});
             writeln!(stream, "{reply}").unwrap();
         }

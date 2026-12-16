@@ -26,8 +26,8 @@ describes the systemd socket, source policy and storage layout.
   preparers. Bound pack and staging space with the deployment disk quota.
 - Dispatch and publication use independent durable records. Failure after
   publication can leave an unused tree. Failure after the launch intent uses
-  the existing recovery and review path. Reconcile staging directories and
-  unreferenced trees offline. Retain external catalog copies for restore.
+  the existing recovery and review path. Online cleanup removes unused published
+  checkouts. Inspect abandoned staging and retired directories offline.
 - Track fetch, shared fetch and publication events in the journal. Inspect
   the repository failure reason or pinned commit in run detail. A stable tree
   remains available while later fetches replace or rewind its branch.
@@ -39,11 +39,14 @@ recreation, unsupported entries, cancellation and cache recovery. The isolated
 host case runs a generic reader and Ansible from a synthetic SSH repository.
 It changes the branch while queued and active, checks the read-only boundary,
 rejects invalid SSH trust and revoked access, and inspects the retained commits.
-[Repository tests](../../src/repository/worker.rs) and
+An 8 MiB tmpfs forces checkout writes to fail while a reader stays active.
+The case verifies recovery without another fetch, the retry limit and
+the saved cause when no eligible checkout remains.
+[Repository tests](../../src/repository/worker/tests.rs) and
 [host case](../../acceptance/repository_case.py)
 
 The deployment repository owns production source policies, credential
-provisioning, socket and service units, disk quotas, backup and retirement.
+provisioning, socket and service units, disk quotas and offline maintenance.
 Verify its storage limits and restore procedure on the deployment host.
 Remove this reference once those procedures and the required acceptance
 evidence have owners. Keep lasting contracts in Architecture and Gravity and

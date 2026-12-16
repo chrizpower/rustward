@@ -5,6 +5,7 @@
   import ActionButton from './ActionButton.svelte';
   import StandardOutput from './StandardOutput.svelte';
   import StandardError from './StandardError.svelte';
+  import RunFailure from './RunFailure.svelte';
   import RunStats from './RunStats.svelte';
   import RunTaskDefinition from './RunTaskDefinition.svelte';
   import { cancellationMessage, href, label, type Actions } from './view';
@@ -39,7 +40,7 @@
         if (submitted_inputs !== null) inputs = submitted_inputs;
         info = run;
         needsReview = run.record?.review_required ?? false;
-        failed = run.state.result === 'Failure' || run.state.result === 'Timeout';
+        failed = run.state.result === 'Failure' || run.state.result === 'Timeout' || run.state.result === 'Interruption';
         phase = [label(run.state.phase), run.state.result, run.record?.review_required ? 'Review required' : null]
           .filter(Boolean).join(' · ');
         canCancel = !completed;
@@ -50,7 +51,7 @@
           const evidence = run.record?.output_evidence?.[name];
           if (!chunk) {
             if (output.offset) streams[name] = new OutputBuffer();
-            streams[name].info = evidence?.retained_bytes ? 'Output reclaimed' : 'No output available';
+            streams[name].info = completed && evidence?.retained_bytes && run.record?.log_bytes === 0 ? 'Output reclaimed' : 'No output available';
             continue;
           }
           if (chunk.next < output.offset) {
@@ -88,12 +89,12 @@
   {/if}
 </div>
 {#if info}<RunStats {id} run={info} />{/if}
-{#if info?.record?.repository_failure}<p>Repository preparation failed: {info.record.repository_failure}</p>{/if}
+{#if failed && info}<RunFailure run={info} {streams} />{/if}
 {#if needsReview}<a href={href('reviews')}>Open pending reviews</a>{/if}
 <p class:visually-hidden={!result} role="status">{result}</p>
 <div class="output">
   <StandardOutput output={streams.stdout} number={info?.run_number} />
-  <StandardError output={streams.stderr} number={info?.run_number} />
+  <StandardError {failed} output={streams.stderr} number={info?.run_number} />
 </div>
 {#if inputs !== null}
   <RunTaskDefinition {id} />

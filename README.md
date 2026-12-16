@@ -164,6 +164,8 @@ operations = "<64 lowercase hexadecimal characters>"
 Dispatch fetches the branch over SSH. Open **Details** for the pinned commit.
 A force-push can change the next fetch. Existing readers keep their files.
 A fetch failure prevents launch, including when a cached checkout exists.
+Rustward removes unused checkouts under storage pressure. Run details show
+the failure stage and reason when available, even if the command never starts.
 Put output in `RUSTWARD_WORK_DIRECTORY`. Tracked symlinks, submodules and Git
 LFS pointers cause preparation to fail. Provision the separate preparation
 account and socket before dispatching [repository tasks](docs/ARCHITECTURE.md#repository-preparation).

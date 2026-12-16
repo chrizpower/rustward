@@ -74,6 +74,11 @@ def run(root, tools, account, fixture, user_command):
         "    sys.path.insert(0,str(Path(sys.executable).parents[1]/'lib/python3/dist-packages'))\n"
         "    from ansible.cli.playbook import main\n"
         "    main(['ansible-playbook','-i','localhost,','-c','local','site.yml'])\n")
+
+    def payload(mib):
+        (tree / "payload").write_bytes(b"x" * (mib * 1024 * 1024))
+
+    payload(2)
     (tree / "version").write_text("A")
     git("add", ".")
     git("commit", "-m", "first")
@@ -131,6 +136,11 @@ def run(root, tools, account, fixture, user_command):
             raise RuntimeError(f"unexpected Git run result {status}: {reasons}; {diagnostic}")
 
     with ExitStack() as stack:
+        checkouts = repository / "checkouts"
+        checked("mount", "-t", "tmpfs", "-o",
+                f"size=8m,uid={publisher.pw_uid},gid={publisher.pw_gid},mode=0755,nosuid,nodev",
+                "tmpfs", checkouts)
+        stack.callback(checked, "umount", checkouts)
         log = stack.enter_context((root / "evidence/repository-service.log").open("w"))
         sshd = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", ssh], stderr=log)
         stack.callback(stop, sshd)
@@ -169,10 +179,15 @@ def run(root, tools, account, fixture, user_command):
             complete(run_id, "Success")
             require((case / "work" / run_id / "observed").read_text() == "B", "warm checkout changed")
         traffic = int(Path("/sys/class/net/lo/statistics/rx_bytes").read_text()) - before
-        fetches = checked("journalctl", "-u", "repository-test@*", "-o", "cat", "--no-pager").splitlines().count("repository fetch")
+        def fetch_count():
+            journal = checked("journalctl", "-u", "repository-test@*", "-o", "cat", "--no-pager")
+            return journal.splitlines().count("repository fetch")
+
+        fetches = fetch_count()
         require(fetches == 4 and traffic > 0, "warm dispatch did not refresh the remote")
         require(len(list((repository / "checkouts").iterdir())) == 1, "warm runs duplicated the checkout")
         git("checkout", "--orphan", "replacement")
+        payload(3)
         (tree / "version").write_text("C")
         git("add", ".")
         git("commit", "-m", "unrelated")
@@ -264,6 +279,65 @@ def run(root, tools, account, fixture, user_command):
             "after_restart": restarted, "after_rollback": rollback,
         }) + "\n")
 
+        def published():
+            return {entry.joinpath("selection").read_text().splitlines()[1]
+                    for entry in checkouts.iterdir() if not entry.name.startswith(".")}
+
+        require(published() == {b, c}, "unexpected checkouts before storage test")
+        git("branch", "-f", "main", b)
+        held = submit("hold")
+        held_work = case / "work" / held
+        wait_for(lambda: (held_work / "observed").is_file(), "storage reader did not start")
+        require((held_work / "observed").read_text() == "B", "storage reader missed B")
+
+        def update(version, mib):
+            payload(mib)
+            (tree / "version").write_text(version)
+            git("commit", "-am", "storage " + version)
+            git("branch", "-f", "main", "HEAD")
+            return git("rev-parse", "HEAD")
+
+        before_retry = fetch_count()
+        d = update("D", 4)
+        recovered = submit("check-one")
+        complete(recovered, "Success")
+        require(published() == {b, d}, "cleanup did not retain the active checkout")
+        require((case / "work" / recovered / "observed").read_text() == "D",
+                "retry used the wrong checkout")
+
+        update("E", 8)
+        failures = []
+        for retried, cleanup in ((True, "reclaimed"), (False, "no_eligible")):
+            failed = submit("check-two")
+            complete(failed, "Failure")
+            with sqlite3.connect(case / "state/state.db") as db:
+                commit, diagnostic = db.execute(
+                    "SELECT repository_commit, repository_diagnostic FROM launches WHERE run_id=?",
+                    (failed,)).fetchone()
+            detail = json.loads(diagnostic)
+            require(commit is None and detail["stage"] == "checkout_write"
+                    and detail["reason"] == "no_space" and detail["errno"] == "ENOSPC"
+                    and detail["storage"] == "checkout" and detail["cleanup"] == cleanup
+                    and detail["retried"] is retried, f"wrong storage failure: {detail}")
+            require(published() == {b}, "failed cleanup removed the active checkout")
+            def completion():
+                for line in (root / "evidence/repository-service.log").read_text().splitlines():
+                    if line.startswith("{") and failed in line:
+                        event = json.loads(line)
+                        if event.get("run_id") == failed and event.get("event") == "run_completed":
+                            return event
+                return None
+
+            event = wait_for(completion, "missing repository failure in the journal")
+            require(event.get("repository_failure") == detail, "completion lost checkout evidence")
+            failures.append(detail)
+        require(fetch_count() == before_retry + 3, "storage retry fetched a new branch tip")
+        (held_work / "release").touch()
+        complete(held, "Success")
+        (root / "evidence/repository-storage.json").write_text(json.dumps({
+            "status": "passed", "held": b, "recovered": d, "failures": failures,
+        }) + "\n")
+
         known.write_text("")
         rejected = submit("play")
         complete(rejected, "Failure")
@@ -274,5 +348,5 @@ def run(root, tools, account, fixture, user_command):
             rows = dict(db.execute("SELECT run_id,repository_commit FROM launches"))
         require((rows[first], rows[second], rows[rejected]) == (b, c, None), "wrong durable Git selections")
         require(len(list((repository / "cache").iterdir())) == 1, "duplicate Git cache")
-        require(len(list((repository / "checkouts").iterdir())) == 2, "unexpected checkout count")
+        require(published() == {b}, "failed fetch changed checkouts")
         (root / "evidence/repositories.json").write_text(json.dumps({"status":"passed","commits":[b,c],"warm_fetches":fetches-1,"warm_loopback_rx_bytes":traffic})+"\n")

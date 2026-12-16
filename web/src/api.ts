@@ -79,6 +79,15 @@ type Launch = {
   output_failed: boolean;
   repository_commit?: string;
   repository_failure?: string;
+  repository_diagnostic?: {
+    stage: string;
+    reason: string;
+    storage?: string;
+    errno?: string;
+    cleanup?: string;
+    retried?: boolean;
+    reclaimed_bytes?: number;
+  };
   python_environment_version?: string;
   launch_failure?: string;
   capture_setup_failure?: string;

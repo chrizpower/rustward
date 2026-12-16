@@ -1,5 +1,7 @@
 use std::{
+    collections::BTreeMap,
     fmt::Write as _,
+    sync::Mutex,
     sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
     time::Instant,
 };
@@ -57,6 +59,11 @@ counters! {
     StateFailure => "storage_failures_total{component=\"state\"}",
     LogFailure => "storage_failures_total{component=\"task_log\"}",
     UnknownGap => "schedule_unknown_gaps_total",
+    CleanupReclaimed => "repository_cleanup_total{result=\"reclaimed\"}",
+    CleanupInsufficient => "repository_cleanup_total{result=\"insufficient\"}",
+    CleanupNoEligible => "repository_cleanup_total{result=\"no_eligible\"}",
+    CleanupFailed => "repository_cleanup_total{result=\"failed\"}",
+    ReclaimedBytes => "repository_reclaimed_bytes_total",
     Expired => "expired_runs_total",
 }
 
@@ -83,6 +90,8 @@ const UNKNOWN: u64 = u64::MAX;
 const HEARTBEAT_LIMIT_MS: u64 = 10_000;
 
 pub(super) struct Metrics {
+    repository_failures: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
+    pub(super) storage: super::storage::Storage,
     counters: [AtomicU64; NAMES.len()],
     buckets: [AtomicU64; BOUNDS.len() + 1],
     milliseconds: AtomicU64,
@@ -97,7 +106,9 @@ pub(super) struct Metrics {
 impl Default for Metrics {
     fn default() -> Self {
         Self {
-            counters: Default::default(),
+            counters: [const { AtomicU64::new(0) }; NAMES.len()],
+            storage: Default::default(),
+            repository_failures: Default::default(),
             buckets: Default::default(),
             milliseconds: AtomicU64::new(0),
             queue: AtomicU64::new(UNKNOWN),
@@ -113,6 +124,16 @@ impl Default for Metrics {
 impl Metrics {
     pub(super) fn add(&self, counter: Counter, amount: u64) {
         self.counters[counter as usize].fetch_add(amount, Relaxed);
+    }
+
+    pub(super) fn repository_failure(&self, failure: super::Diagnostic) {
+        let labels = (failure.stage.name(), failure.reason.name());
+        *self
+            .repository_failures
+            .lock()
+            .unwrap()
+            .entry(labels)
+            .or_default() += 1;
     }
 
     pub(super) fn duration(&self, milliseconds: u64) {
@@ -230,6 +251,15 @@ impl Metrics {
                 u8::from(current as usize == index)
             )
             .unwrap();
+        }
+        self.storage.render(&mut out);
+        writeln!(
+            out,
+            "# TYPE rustward_repository_preparation_failures_total counter"
+        )
+        .unwrap();
+        for ((stage, reason), count) in self.repository_failures.lock().unwrap().iter() {
+            writeln!(out, "rustward_repository_preparation_failures_total{{stage=\"{stage}\",reason=\"{reason}\"}} {count}").unwrap();
         }
         let mut last = "";
         for (counter, name) in self.counters.iter().zip(NAMES) {

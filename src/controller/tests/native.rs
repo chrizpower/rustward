@@ -274,10 +274,11 @@ fn removal_checks_the_pinned_root_and_retries_absent_output() {
 #[test]
 fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
     use std::{
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Read},
         os::unix::net::UnixListener,
     };
-    for success in [true, false] {
+    for scenario in ["ok", "fetch", "storage", "changed", "invalid", "missing"] {
+        let success = scenario == "ok";
         let n = Native::new(true);
         let policy = "a".repeat(64);
         let commit = "b".repeat(40);
@@ -320,6 +321,25 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                 rustix::fs::chown(path, Some(owner), None).unwrap();
             }
         }
+        if scenario == "missing" {
+            fs::remove_dir_all(&catalog).unwrap();
+            let prep = n
+                .roots
+                .prepare(permit, 31, &Registry::new(Safety::default()));
+            let Some(Failure::Runtime(error)) = prep.failure else {
+                panic!()
+            };
+            session.fail_before_start(prep.permit, error).unwrap();
+            let record = session.record(&id).unwrap().unwrap();
+            assert_eq!(
+                record.repository_diagnostic.unwrap().stage,
+                crate::repository::Stage::Verify
+            );
+            continue;
+        }
+        if scenario == "invalid" {
+            fs::remove_file(tree.join("runtime.toml")).unwrap();
+        }
         let listener = UnixListener::bind(repo.join("prepare.sock")).unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -329,8 +349,19 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                 let req: serde_json::Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(req["policy"], policy);
                 assert_eq!(req["branch"], "main");
-                let reply = if success {
-                    serde_json::json!({"Ok":{"manifest":digest,"commit":commit}})
+                let reply = if matches!(scenario,"ok"|"changed"|"invalid") {
+                    writeln!(stream, "protect").unwrap();
+                    let mut count = String::new();
+                    BufReader::new(&stream).read_line(&mut count).unwrap();
+                    assert_eq!(count, "0\n");
+                    writeln!(stream, "pin {digest}").unwrap();
+                    let mut ack = [0];
+                    stream.read_exact(&mut ack).unwrap();
+                    assert_eq!(&ack, b"+");
+                    let reported=if scenario=="changed" {"c".repeat(40)} else {commit.clone()};
+                    serde_json::json!({"Ok":{"manifest":digest,"commit":reported}})
+                } else if scenario=="storage" {
+                    serde_json::json!({"Err":{"detail":{"stage":"checkout_write","reason":"no_space","errno":"ENOSPC","storage":"checkout","retried":false,"cleanup":"no_eligible"}}})
                 } else {
                     serde_json::json!({"Err":"fetch"})
                 };
@@ -344,6 +375,11 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                 assert_eq!(
                     std::path::Path::new(&prep.permit.launch().working_directory),
                     cwd
+                );
+                let protection = prep.permit.repository.as_ref().unwrap().protection.clone();
+                assert_eq!(
+                    protection.protected().unwrap(),
+                    std::slice::from_ref(&digest)
                 );
                 let mut fake = Fake::default();
                 fake.0.lock().unwrap().uid = Some(prep.profile.as_ref().unwrap().execution_uid());
@@ -364,6 +400,10 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                     session.record(&id).unwrap().unwrap().repository_commit,
                     Some(commit.clone())
                 );
+                assert_eq!(
+                    protection.protected().unwrap(),
+                    std::slice::from_ref(&digest)
+                );
                 let holds = crate::admission::maintenance::repository_references(&n.db).unwrap();
                 assert_eq!(holds.manifests, vec![digest.clone()]);
                 assert_eq!(holds.policies, vec![policy.clone()]);
@@ -372,15 +412,20 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                     panic!()
                 };
                 session.fail_before_start(prep.permit, error).unwrap();
-                assert_eq!(
-                    session
-                        .record(&id)
-                        .unwrap()
-                        .unwrap()
-                        .repository_failure
-                        .as_deref(),
-                    Some("fetch")
-                );
+                let record = session.record(&id).unwrap().unwrap();
+                assert_eq!(record.start_state, "rejected");
+                assert!(record.launch_failure.is_none());
+                let diagnostic = record.repository_diagnostic.unwrap();
+                match scenario {
+                    "storage" => {
+                        assert_eq!(record.repository_failure.as_deref(), Some("storage"));
+                        assert_eq!(diagnostic.errno.unwrap().name(), "ENOSPC");
+                        assert_eq!(diagnostic.stage.name(), "checkout_write");
+                        assert_eq!(diagnostic.cleanup.unwrap().name(), "no_eligible");
+                    }
+                    "fetch" => assert_eq!(record.repository_failure.as_deref(), Some("fetch")),
+                    _ => assert_eq!(diagnostic.stage.name(), "verify"),
+                }
             }
         });
     }

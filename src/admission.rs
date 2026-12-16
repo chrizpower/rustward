@@ -273,7 +273,7 @@ impl Store {
                     params![random_bytes()?.as_slice(), random_bytes()?.as_slice()],
                 )
                 .map_err(storage)?;
-        } else if !(1..=12).contains(&version) {
+        } else if !(1..=13).contains(&version) {
             return Err(Error::UnsupportedSchema);
         }
         if version == 0 || version == 1 {
@@ -347,6 +347,14 @@ impl Store {
                 .execute_batch(
                     "ALTER TABLE launches ADD COLUMN python_environment_version TEXT;
                  PRAGMA user_version=12;",
+                )
+                .map_err(storage)?;
+        }
+        if version < 13 {
+            transaction
+                .execute_batch(
+                    "ALTER TABLE launches ADD COLUMN repository_diagnostic TEXT;
+                PRAGMA user_version=13;",
                 )
                 .map_err(storage)?;
         }

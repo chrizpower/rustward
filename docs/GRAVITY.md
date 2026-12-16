@@ -92,6 +92,14 @@ decision on 2026-11-20.
   Admission fixes the source and branch. Before launch, record the commit
   observed by the fetch. Use its read-only checkout through completion,
   including after a force-push. Fetch failure prevents launch.
+- **Checkout storage:** On 2026-12-16 the administrator accepted online removal
+  of disposable checkouts under storage pressure. Protect every preparing and
+  active run through local cleanup and retain checkouts for unresolved review.
+  Skip removal when protection is uncertain. Keep the commit and manifest
+  digest in retained history. The source repository owner keeps Git history,
+  backups and rollback copies. Rustward cannot guarantee historical replay.
+  After reclamation, allow one preparation retry for the same commit before
+  launch. The run deadline still applies. P02 governs interrupted work.
 - **Shared Python environments:** The operator prepares them offline.
   Dispatch pins the active version per run.
 - **Reason and cost:** Keep runtimes stable and pick up branch updates while

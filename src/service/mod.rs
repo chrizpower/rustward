@@ -212,6 +212,9 @@ fn open<S: Supervisor + Clone + Send + 'static>(
     let path = &settings.storage.state_database;
     check_database(path)?;
     let roots = options.roots(&config, protection)?;
+    if settings.telemetry.metrics {
+        telemetry.monitor_repository(roots.runtimes.path().with_file_name("task-repositories"));
+    }
     let limits = Limits {
         active_runs: settings.limits.active_runs,
         log_bytes_per_run: settings.limits.log_bytes_per_run,
@@ -221,7 +224,12 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         .with_email(settings.email.clone())
         .map_err(|error| format!("Email worker: {error}"))?;
     let safety = Safety::observed(telemetry.clone());
-    let controller = open_controller(path, roots, limits, settings.run_resources, safety.clone())?;
+    let mut controller =
+        open_controller(path, roots, limits, settings.run_resources, safety.clone())?;
+    controller.checkout_pressure(crate::repository::Pressure {
+        high: settings.limits.checkout_cleanup_start_percent,
+        low: settings.limits.checkout_cleanup_stop_percent,
+    });
     let store = Store::open_with_safety(path, safety.clone()).map_err(state_error)?;
     let mut service =
         Service::new(config, options.runtime_id, store, controller, safety).map_err(state_error)?;

@@ -116,9 +116,11 @@ impl Session {
             if !ready { return Err(Error::InvalidTransition); }
             let changed = transaction.execute("UPDATE runs SET phase='cleaning_up',result='failure' WHERE run_id=?1",[run_id]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
-            let repository_failure=permit.repository.as_ref().and_then(|repo|repo.failure.as_deref());
+            let failure_detail=permit.repository.as_ref().and_then(|repo|repo.failure);
+            let repository_failure=failure_detail.map(crate::repository::Failure::name);
+            let diagnostic=failure_detail.map(|failure|serde_json::to_string(&failure.diagnostic())).transpose().map_err(|_|Error::Storage)?;
             let capture=capture.map(|failure|match failure {crate::capture::SetupError::AlreadyExists=>"exists",crate::capture::SetupError::Storage=>"storage",crate::capture::SetupError::Resources=>"resources"});
-            let changed = transaction.execute("UPDATE launches SET start_state='rejected',cleanup_confirmed=1,launch_failure=?1,capture_setup_failure=?3,repository_failure=?4 WHERE run_id=?2",params![failure.filter(|_|repository_failure.is_none()).map(LaunchFailure::text),run_id,capture,repository_failure]).map_err(storage)?;
+            let changed = transaction.execute("UPDATE launches SET start_state='rejected',cleanup_confirmed=1,launch_failure=?1,capture_setup_failure=?3,repository_failure=?4,repository_diagnostic=?5 WHERE run_id=?2",params![failure.filter(|_|repository_failure.is_none()).map(LaunchFailure::text),run_id,capture,repository_failure,diagnostic]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
             transaction.commit().map_err(storage)
         });

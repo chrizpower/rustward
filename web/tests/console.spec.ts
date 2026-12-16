@@ -310,7 +310,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByText('Completed · Interruption · Review required')).toBeVisible();
     await checkView('Run #1');
     await page.getByRole('searchbox', { name: 'Find in output' }).fill('task');
-    await page.getByRole('button', { name: /Standard error.*1 line/ }).press('Enter');
+    await expect(page.getByRole('button', { name: /Standard error.*1 line/ })).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('region', { name: 'Standard output' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Standard error' })).toBeVisible();
     await checkView('Run #1');

@@ -124,24 +124,33 @@ impl Roots {
             .transpose()
     }
 
-    fn verify(&self, permit: &Permit) -> Result<(PathBuf, PathBuf), runtime::Error> {
+    fn verify(&self, permit: &mut Permit) -> Result<(PathBuf, PathBuf), runtime::Error> {
         let runtime = self.runtimes.verify(permit.runtime_id())?;
         let host_id = runtime.host_id().ok_or(runtime::Error::Invalid)?;
-        if let Some(repo) = &permit.repository {
+        if let Some(repo) = &mut permit.repository {
+            use crate::repository::{Failure, Stage, Storage};
             let checkout = repo.checkout.as_ref().ok_or(runtime::Error::Invalid)?;
-            let catalog = self.repository_catalog()?;
-            let verified = catalog.verify(&checkout.manifest)?;
+            let verified = self
+                .repository_catalog()
+                .and_then(|catalog| catalog.verify(&checkout.manifest))
+                .inspect_err(|_| {
+                    repo.failure = Some(Failure::Tree.at(Stage::Verify, Storage::Checkout));
+                })?;
             let directory = verified
                 .path()
                 .join("tree")
                 .join(repo.definition.directory.as_deref().unwrap_or(""));
-            if directory != std::path::Path::new(&permit.launch().working_directory)
-                || !directory.is_dir()
-                || std::fs::read_to_string(verified.path().join("selection"))
-                    .ok()
-                    .as_deref()
-                    != Some(&format!("{}\n{}\n", repo.policy, checkout.commit))
+            let selection =
+                std::fs::read_to_string(verified.path().join("selection")).map_err(|error| {
+                    repo.failure = Some(Failure::io(Stage::Verify, Storage::Checkout, error));
+                    runtime::Error::Changed
+                })?;
+            if !directory.is_dir() || selection != format!("{}\n{}\n", repo.policy, checkout.commit)
             {
+                repo.failure = Some(Failure::Tree.at(Stage::Verify, Storage::Checkout));
+                return Err(runtime::Error::Changed);
+            }
+            if directory != std::path::Path::new(&permit.launch().working_directory) {
                 return Err(runtime::Error::Changed);
             }
         } else {
@@ -193,9 +202,17 @@ impl Preparation for Roots {
                 let root = self.separate_root("task-repositories")?;
                 let checkout = crate::repository::fetch(
                     &root,
-                    self.repository_catalog()?.preparation_uid(),
+                    self.repository_catalog()
+                        .inspect_err(|_| {
+                            repo.failure = Some(crate::repository::Failure::Access.at(
+                                crate::repository::Stage::Verify,
+                                crate::repository::Storage::Checkout,
+                            ));
+                        })?
+                        .preparation_uid(),
                     &repo.policy,
                     &repo.definition.branch,
+                    repo.protection.clone(),
                     || {
                         repo.deadline
                             .is_some_and(|deadline| std::time::Instant::now() >= deadline)
@@ -203,7 +220,7 @@ impl Preparation for Roots {
                     },
                 )
                 .map_err(|failure| {
-                    repo.failure = Some(failure.name());
+                    repo.failure = Some(failure);
                     runtime::Error::Invalid
                 })?;
                 let mut dir = root.join("checkouts").join(&checkout.manifest).join("tree");
@@ -215,7 +232,7 @@ impl Preparation for Roots {
                     .permit
                     .set_directory(dir.to_str().ok_or(runtime::Error::Invalid)?.into());
             }
-            let (path, launcher) = self.verify(&result.permit)?;
+            let (path, launcher) = self.verify(&mut result.permit)?;
             let work = self.work.create(&result.permit.launch().run_id)?;
             let mut profile = Profile::with_launcher(
                 self.runtimes.execution_uid(),
@@ -265,7 +282,7 @@ impl Preparation for Roots {
             }
         }
         let checked = self
-            .verify(&result.permit)
+            .verify(&mut result.permit)
             .and_then(|_| result.work.as_ref().unwrap().check())
             .and_then(|_| self.logs.check());
         if let Err(error) = checked {

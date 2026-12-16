@@ -14,6 +14,8 @@ pub struct Record {
     pub repository_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_diagnostic: Option<crate::repository::Diagnostic>,
     pub start_state: String,
     pub identity: Option<ExecutionIdentity>,
     pub exit: Option<ProcessExit>,
@@ -31,12 +33,12 @@ pub struct Record {
 }
 
 pub(crate) fn read(connection: &Connection, run_id: &str) -> Result<Option<Record>, Error> {
-    connection.query_row("SELECT start_state,invocation,control_group,cleanup_confirmed,review_required,log_bytes,exit_kind,exit_value,stop_reason,output_failed,launch_failure,capture_setup_failure,output_evidence,repository_commit,repository_failure,python_environment_version
+    connection.query_row("SELECT start_state,invocation,control_group,cleanup_confirmed,review_required,log_bytes,exit_kind,exit_value,stop_reason,output_failed,launch_failure,capture_setup_failure,output_evidence,repository_commit,repository_failure,python_environment_version,repository_diagnostic
         FROM launches WHERE run_id=?1", [run_id], |r| {
         let invocation: Option<Vec<u8>> = r.get(1)?;
         let group: Option<String> = r.get(2)?;
-        Ok((r.get::<_, String>(0)?,invocation,group,r.get(3)?,r.get(4)?,r.get::<_, i64>(5)?,r.get::<_, Option<String>>(6)?,r.get::<_, Option<i32>>(7)?,r.get::<_, Option<String>>(8)?,r.get::<_, bool>(9)?,r.get::<_, Option<String>>(10)?,r.get::<_, Option<String>>(11)?,r.get::<_, Option<String>>(12)?,r.get(13)?,r.get(14)?,r.get(15)?))
-    }).optional().map_err(storage)?.map(|(start_state, invocation, group, cleanup_confirmed, review_required, log_bytes, exit_kind, exit_value, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, repository_commit, repository_failure, python_environment_version)| {
+        Ok((r.get::<_, String>(0)?,invocation,group,r.get(3)?,r.get(4)?,r.get::<_, i64>(5)?,r.get::<_, Option<String>>(6)?,r.get::<_, Option<i32>>(7)?,r.get::<_, Option<String>>(8)?,r.get::<_, bool>(9)?,r.get::<_, Option<String>>(10)?,r.get::<_, Option<String>>(11)?,r.get::<_, Option<String>>(12)?,r.get(13)?,r.get(14)?,r.get(15)?,r.get::<_,Option<String>>(16)?))
+    }).optional().map_err(storage)?.map(|(start_state, invocation, group, cleanup_confirmed, review_required, log_bytes, exit_kind, exit_value, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, repository_commit, repository_failure, python_environment_version, diagnostic)| {
         let identity = match (invocation, group) {
             (None, None) => None,
             (Some(bytes), Some(control_group)) => Some(ExecutionIdentity {
@@ -51,7 +53,8 @@ pub(crate) fn read(connection: &Connection, run_id: &str) -> Result<Option<Recor
             _ => return Err(Error::Storage),
         };
         let output_evidence=output_evidence.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
-        Ok(Record { python_environment_version, repository_commit, repository_failure, start_state, identity, exit, cleanup_confirmed, review_required, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, log_bytes: u64::try_from(log_bytes).map_err(|_| Error::Storage)? })
+        let repository_diagnostic=diagnostic.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
+        Ok(Record { repository_diagnostic, python_environment_version, repository_commit, repository_failure, start_state, identity, exit, cleanup_confirmed, review_required, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, log_bytes: u64::try_from(log_bytes).map_err(|_| Error::Storage)? })
     }).transpose()
 }
 
@@ -268,7 +271,7 @@ impl Session {
                     .and_then(|elapsed| u64::try_from(elapsed).ok());
                 let truncated = evidence.is_some_and(|output|
                     output.stdout.truncated == Some(true) || output.stderr.truncated == Some(true));
-                telemetry.completed(run_id, &task, &result, duration, truncated);
+                telemetry.completed_with_repository(run_id, &task, &result, duration, truncated,record.repository_diagnostic);
             }
             Ok(())
         });

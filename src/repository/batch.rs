@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -21,17 +21,18 @@ struct Reader {
     stop: Arc<AtomicBool>,
     reply: mpsc::Sender<Reply>,
 }
-type Waiting = Mutex<HashMap<Key, Vec<Reader>>>;
+#[derive(Default)]
+pub(super) struct Waiting(Mutex<HashMap<Key, Vec<Reader>>>);
 
 pub(crate) fn fetch(
     root: &Path,
     uid: u32,
     policy: &str,
     branch: &str,
+    protection: Arc<super::Protection>,
     cancelled: impl Fn() -> bool,
 ) -> Reply {
-    static WAITING: OnceLock<Waiting> = OnceLock::new();
-    let waiting = WAITING.get_or_init(Waiting::default);
+    let waiting = &protection.waiting.0;
     let key = Key {
         root: root.into(),
         uid,
@@ -51,9 +52,10 @@ pub(crate) fn fetch(
         } else {
             requests.insert(key.clone(), vec![reader]);
             let owned = key.clone();
+            let protection = protection.clone();
             if std::thread::Builder::new()
                 .name("rustward-fetch".into())
-                .spawn(move || work(waiting, &owned))
+                .spawn(move || work(&owned, protection))
                 .is_err()
             {
                 requests.remove(&key);
@@ -86,7 +88,8 @@ pub(crate) fn fetch(
     }
 }
 
-fn work(waiting: &Waiting, key: &Key) {
+fn work(key: &Key, protection: Arc<super::Protection>) {
+    let waiting = &protection.waiting.0;
     loop {
         let mut readers = {
             let mut requests = waiting.lock().unwrap_or_else(|e| e.into_inner());
@@ -121,9 +124,14 @@ fn work(waiting: &Waiting, key: &Key) {
             if readers.len() > 1 {
                 eprintln!("repository shared_fetch");
             }
-            super::request(&key.root, key.uid, &key.policy, &key.branch, || {
-                all_stopped(&mut readers)
-            })
+            super::request(
+                &key.root,
+                key.uid,
+                &key.policy,
+                &key.branch,
+                Some(&protection),
+                || all_stopped(&mut readers),
+            )
         };
         for reader in readers {
             let _ = reader.reply.send(reply.clone());
@@ -135,7 +143,10 @@ fn work(waiting: &Waiting, key: &Key) {
 mod tests {
     use super::*;
     use crate::repository::{Checkout, Request, read_message, write_message};
-    use std::os::unix::net::UnixListener;
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixListener,
+    };
 
     #[test]
     fn groups_pending_readers_and_detaches_cancelled_runs() {
@@ -146,15 +157,26 @@ mod tests {
         let uid = rustix::process::geteuid().as_raw();
         let cancel = AtomicBool::new(false);
         let (registered, wait) = mpsc::channel();
+        let protection = Arc::new(crate::repository::Protection::new(
+            temp.path().join("db"),
+            crate::safety::Safety::default(),
+        ));
         let fetch_one = |watch: bool| {
             let calls = std::cell::Cell::new(0);
-            fetch(temp.path(), uid, &"a".repeat(64), "main", || {
-                calls.set(calls.get() + 1);
-                if calls.get() == 2 {
-                    registered.send(()).unwrap();
-                }
-                watch && cancel.load(Ordering::Acquire)
-            })
+            fetch(
+                temp.path(),
+                uid,
+                &"a".repeat(64),
+                "main",
+                protection.clone(),
+                || {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        registered.send(()).unwrap();
+                    }
+                    watch && cancel.load(Ordering::Acquire)
+                },
+            )
         };
         std::thread::scope(|scope| {
             scope.spawn(move || {
@@ -164,11 +186,17 @@ mod tests {
                     assert!(req.valid());
                     seen.send(()).unwrap();
                     go.recv_timeout(Duration::from_secs(5)).unwrap();
+                    writeln!(stream, "pin {}", "a".repeat(64)).unwrap();
+                    let mut ack = [0];
+                    stream.read_exact(&mut ack).unwrap();
+                    assert_eq!(&ack, b"+");
                     write_message(
                         &mut stream,
                         &Ok::<_, Failure>(Checkout {
                             commit: commit.repeat(40),
                             manifest: "a".repeat(64),
+                            cleanup: None,
+                            pin: None,
                         }),
                     )
                     .unwrap();

@@ -77,7 +77,8 @@ pub(crate) struct RepositoryRun {
     pub policy: String,
     pub checkout: Option<crate::repository::Checkout>,
     pub deadline: Option<Instant>,
-    pub failure: Option<String>,
+    pub failure: Option<crate::repository::Failure>,
+    pub protection: Arc<crate::repository::Protection>,
 }
 impl Permit {
     pub fn launch(&self) -> &Launch {
@@ -100,6 +101,7 @@ pub struct Session {
     limits: Limits,
     safety: crate::safety::Safety,
     active: BTreeMap<String, stopping::Active>,
+    pub(crate) checkouts: Arc<crate::repository::Protection>,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +203,10 @@ impl Session {
             store,
             owner: Arc::new(owner),
             limits,
+            checkouts: Arc::new(crate::repository::Protection::new(
+                path.to_owned(),
+                safety.clone(),
+            )),
             safety,
             active,
         };
@@ -330,7 +336,7 @@ impl Session {
             transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version) VALUES (?1,'intent',?2,?3)", params![run_id, limits.log_bytes_per_run as i64,python_version]).map_err(storage)?;
             let repository = match (command.repository, policy) {
                 (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
-                    Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None }))
+                    Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None, protection:self.checkouts.clone() }))
                 }
                 (None, None) => None,
                 _ => return Err(Error::Storage),

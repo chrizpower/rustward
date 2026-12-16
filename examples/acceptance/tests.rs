@@ -10,6 +10,7 @@ fn record() -> Record {
         python_environment_version: None,
         repository_commit: None,
         repository_failure: None,
+        repository_diagnostic: None,
         start_state: "accepted".into(),
         identity: Some(ExecutionIdentity {
             invocation: [1; 16],

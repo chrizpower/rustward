@@ -3,15 +3,16 @@
   import OutputActions from './OutputActions.svelte';
   import OutputView from './OutputView.svelte';
 
-  let { output, number }: { output: OutputBuffer; number?: string } = $props();
+  let { output, number, failed }: { failed: boolean; output: OutputBuffer; number?: string } = $props();
   const id = $props.id();
-  let expanded = $state(false);
+  let manual = $state<boolean>();
+  const expanded = $derived(manual ?? (failed && output.offset > 0));
   const lines = $derived(output.lines);
 </script>
 
 <div class="drawer" class:expanded>
   <div class="toolbar">
-    <button type="button" aria-expanded={expanded} aria-controls={id} onclick={() => expanded = !expanded}>
+    <button type="button" aria-expanded={expanded} aria-controls={id} onclick={() => manual = !expanded}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5" /></svg>
       Standard error
       <span class="count" class:attention={lines > 0}>

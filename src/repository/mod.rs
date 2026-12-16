@@ -1,8 +1,14 @@
 //! Dispatch preparation for read-only task repositories.
 mod batch;
-pub(crate) use batch::fetch;
+mod cleanup;
+mod diagnostic;
 mod export;
+mod protection;
 mod worker;
+
+pub(crate) use batch::fetch;
+pub use diagnostic::*;
+pub(crate) use protection::Protection;
 
 use std::{
     io::{self, Read, Write},
@@ -17,16 +23,28 @@ use crate::config::repository::{digest, valid_branch};
 
 pub use worker::command;
 
-#[derive(Serialize, Deserialize)]
+const MAX_PROTECTED: usize = 4096;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     policy: String,
     branch: String,
+    #[serde(default)]
+    pressure: Option<Pressure>,
+    #[serde(skip)]
+    protected: Vec<String>,
+    #[serde(default)]
+    execution_uid: u32,
 }
 
 impl Request {
     fn valid(&self) -> bool {
-        digest(&self.policy) && valid_branch(&self.branch)
+        digest(&self.policy)
+            && valid_branch(&self.branch)
+            && self
+                .pressure
+                .is_none_or(|p| p.low < p.high && p.high <= 100)
     }
 }
 
@@ -35,6 +53,10 @@ impl Request {
 pub(crate) struct Checkout {
     pub commit: String,
     pub manifest: String,
+    #[serde(default)]
+    pub cleanup: Option<CleanupReport>,
+    #[serde(skip)]
+    pin: Option<std::sync::Arc<String>>,
 }
 
 impl Checkout {
@@ -59,22 +81,7 @@ pub(crate) enum Failure {
     Storage,
     Timeout,
     Cancelled,
-}
-
-impl Failure {
-    pub(crate) fn name(self) -> String {
-        serde_json::to_value(self)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-}
-
-impl From<io::Error> for Failure {
-    fn from(_: io::Error) -> Self {
-        Self::Storage
-    }
+    Detail(Diagnostic),
 }
 
 type Reply = Result<Checkout, Failure>;
@@ -105,11 +112,14 @@ fn request(
     uid: u32,
     policy: &str,
     branch: &str,
+    protection: Option<&Protection>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Reply {
     let request = Request {
         policy: policy.into(),
         branch: branch.into(),
+        pressure: protection.map(|p| p.pressure),
+        ..Request::default()
     };
     if !request.valid() {
         return Err(Failure::Access);
@@ -146,6 +156,7 @@ fn request(
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
     let deadline = Instant::now() + Duration::from_secs(305);
     let mut stopped = false;
+    let mut pin = None;
     let mut reply = Vec::new();
     let mut buf = [0; 256];
     while reply.len() <= 2048 && Instant::now() < deadline {
@@ -158,9 +169,42 @@ fn request(
             Ok(n) => {
                 reply.extend_from_slice(&buf[..n]);
                 if reply.ends_with(b"\n") {
+                    if reply == b"protect\n" {
+                        if stopped {
+                            return Err(Failure::Cancelled);
+                        }
+                        let ids = protection.and_then(Protection::protected);
+                        write_message(&mut stream, &ids.as_ref().map(Vec::len))?;
+                        for id in ids.into_iter().flatten() {
+                            stream.write_all(id.as_bytes())?;
+                        }
+                        reply.clear();
+                        continue;
+                    }
+                    if let Some(id) = reply.strip_prefix(b"pin ") {
+                        if stopped {
+                            return Err(Failure::Cancelled);
+                        }
+                        let id =
+                            std::str::from_utf8(&id[..id.len() - 1]).map_err(|_| Failure::Tree)?;
+                        if !digest(id) || pin.is_some() {
+                            return Err(Failure::Tree);
+                        }
+                        pin = Some(protection.ok_or(Failure::Access)?.pin(id.into())?);
+                        stream.write_all(b"+")?;
+                        reply.clear();
+                        continue;
+                    }
                     let result: Reply =
                         read_message(reply.as_slice()).map_err(|_| Failure::Fetch)?;
-                    let checkout = result?;
+                    if let Some(protection) = protection {
+                        protection.observe(&result);
+                    }
+                    let mut checkout = result?;
+                    if protection.is_some() && pin.as_deref() != Some(&checkout.manifest) {
+                        return Err(Failure::Tree);
+                    }
+                    checkout.pin = pin;
                     return if stopped {
                         Err(Failure::Cancelled)
                     } else if checkout.valid() {
@@ -193,7 +237,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let uid = rustix::process::geteuid().as_raw();
         let request_tip =
-            |uid, branch| request(temp.path(), uid, &"c".repeat(64), branch, || false);
+            |uid, branch| request(temp.path(), uid, &"c".repeat(64), branch, None, || false);
         assert_eq!(request_tip(uid, "HEAD").unwrap_err(), Failure::Access);
         assert_eq!(request_tip(uid, "main").unwrap_err(), Failure::Access);
         let listener = UnixListener::bind(temp.path().join("prepare.sock")).unwrap();
@@ -235,6 +279,8 @@ mod tests {
                     Ok(Checkout {
                         commit: "a".repeat(40),
                         manifest: "b".repeat(64),
+                        cleanup: None,
+                        pin: None,
                     })
                 };
                 write_message(&mut stream, &reply).unwrap();
@@ -244,6 +290,7 @@ mod tests {
                 rustix::process::geteuid().as_raw(),
                 &"c".repeat(64),
                 "main",
+                None,
                 || cancel,
             );
             if cancel {

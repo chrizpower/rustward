@@ -65,12 +65,31 @@ impl Worker {
         }
     }
 
-    pub(super) fn run(&self, logs: &Telemetry, run: &str, task: &str, result: &str) {
-        self.send(
-            logs,
-            format!("Rustward {result} - {task}"),
-            format!("Task: {task}\nRun: {run}\nResult: {result}\n"),
-        );
+    pub(super) fn run(
+        &self,
+        logs: &Telemetry,
+        run: &str,
+        task: &str,
+        result: &str,
+        diagnostic: Option<super::Diagnostic>,
+    ) {
+        let mut body = format!("Task: {task}\nRun: {run}\nResult: {result}\n");
+        if let Some(failure) = diagnostic {
+            writeln!(body, "Repository stage: {}", failure.stage.name()).unwrap();
+            writeln!(body, "Repository reason: {}", failure.reason.name()).unwrap();
+            if let Some(storage) = failure.storage {
+                writeln!(body, "Storage: {}", storage.name()).unwrap();
+            }
+            if let Some(errno) = failure.errno {
+                writeln!(body, "Error code: {}", errno.name()).unwrap();
+            }
+            if let Some(cleanup) = failure.cleanup {
+                writeln!(body, "Cleanup: {}", cleanup.name()).unwrap();
+                writeln!(body, "Reclaimed bytes: {}", failure.reclaimed_bytes).unwrap();
+            }
+            writeln!(body, "Retried: {}", failure.retried).unwrap();
+        }
+        self.send(logs, format!("Rustward {result} - {task}"), body);
     }
 
     pub(super) fn gaps(&self, logs: &Telemetry, gaps: &[(&str, &str, Option<u32>)]) {

@@ -134,6 +134,11 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         self.preparation.remove_expired_files(id)
     }
 
+    pub(crate) fn checkout_pressure(&mut self, pressure: crate::repository::Pressure) {
+        Arc::get_mut(&mut self.session.checkouts)
+            .expect("before dispatch")
+            .pressure = pressure;
+    }
     pub fn set_paused(&mut self, paused: bool) -> Result<(), Error> {
         self.session.set_paused(paused).map_err(Error::State)
     }

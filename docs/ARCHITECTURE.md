@@ -29,8 +29,10 @@ both streams up to the capture limit and renders nearby pages. Scrolling up
 pauses automatic scrolling while polling continues. Return to the bottom to
 resume. Wrapped lines keep one number. Enter and Shift+Enter move between matches.
 
-Standard error starts collapsed with a line count. Its presence alone does
-not indicate failure. Copy uses all retained text and Download uses the
+Failure, timeout and interruption show a summary above the output. Details
+shows the recorded launch, stop, cleanup, review and capture evidence. Old
+records can lack a cause. Standard error opens once if such a run has error
+output. Polling preserves a manual collapse. Copy uses all retained text and Download uses the
 original bytes from the latest poll. Both require a loaded, nonempty stream.
 The console reports truncation and reclamation.
 
@@ -50,7 +52,9 @@ to = "admin@example.org"
 ```
 
 After a run completes with failure, timeout, or interruption, Rustward sends
-the task ID, run ID, and result. It omits inputs and output. Each schedule
+the task ID, run ID, and result. Repository failures include the recorded
+stage, reason, error code and cleanup evidence in the email and journal.
+Rustward omits inputs, output and raw errors. Each schedule
 activation or evaluation sends one summary if any schedule missed occurrences
 or the count is unknown. The summary lists up to 20 schedules. First installation
 and gaps with zero missed occurrences produce no email.
@@ -323,12 +327,28 @@ for the unit. Diagnostics go to the journal. The preparer checks the Unix peer
 UID. It stops its worker when the client disconnects, cancels, or reaches the
 five-minute preparation deadline. The run timeout includes preparation.
 
-Only retire checkouts offline with the service and preparer stopped. List
-policy and manifest digests needed by queued runs, active runs and unresolved reviews with
-`rustward state repository-references <state-database>`. Also retain trees and
-policies needed by backups and rollback selections. Back up these external
-catalogs alongside the prepared runtime catalogs. Cache rebuilding cannot
-recover a remote commit removed by a force-push.
+Use one service database per checkout catalog. Upgrade the service and
+preparer together. Under the catalog lock, the preparer requests the pending
+and saved manifest references from the service. It holds the lock until the
+service protects the selection for all waiting readers. Each permit keeps
+that protection through verification and the SQLite write. Incomplete runs
+and unresolved reviews keep their saved references across a restart.
+The preparer has no database access.
+
+In `[limits]`, `checkout_cleanup_start_percent` defaults to 80 and
+`checkout_cleanup_stop_percent` to 65. Set 0 ≤ stop < start ≤ 100.
+When block or inode use reaches the start threshold, the preparer removes
+eligible verified trees in order of last unprotected use until both reach
+the stop target or candidates run out. Skip cleanup if references are
+unavailable or exceed 4096 distinct manifests. After checkout space or quota
+exhaustion, retry publication once if cleanup removed a tree. Cache errors
+do not trigger checkout removal. Keep the enforced quotas.
+
+For offline maintenance stop both services and the socket. Inspect
+`rustward state repository-references <state-database>` before removing
+abandoned staging or retired directories. Keep referenced policies and
+protected checkouts. Back up source policies and prepared runtimes. The
+source repository owner retains Git history and rollback copies.
 
 ## Administrator review and acknowledgement
 

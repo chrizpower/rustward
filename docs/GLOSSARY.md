@@ -83,6 +83,12 @@ repository. For repository tasks, the administrator selected a read-only
 checkout of the commit observed at dispatch. Offline validation does not
 check that the directory exists.
 
+**Git checkout**: The read-only files that Rustward prepares for one source
+policy and commit. Runs can share a checkout. It is disposable after the last
+reader finishes and all required reviews close. A historical reference alone
+does not keep the files. The administrator confirmed this distinction on
+2026-12-16 to bound storage. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
+
 ## Requests and runs
 
 **Request**: A submission asking Rustward to create a run for a task with

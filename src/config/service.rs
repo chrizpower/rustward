@@ -105,6 +105,8 @@ pub struct Storage {
 pub struct Limits {
     pub active_runs: u32,
     pub queued_runs: u32,
+    pub checkout_cleanup_start_percent: u8,
+    pub checkout_cleanup_stop_percent: u8,
     pub log_bytes_per_run: u64,
     pub retained_log_bytes: u64,
 }
@@ -114,6 +116,8 @@ impl Default for Limits {
         Self {
             active_runs: 1,
             queued_runs: 100,
+            checkout_cleanup_start_percent: 80,
+            checkout_cleanup_stop_percent: 65,
             log_bytes_per_run: 10 * 1024 * 1024,
             retained_log_bytes: 1024 * 1024 * 1024,
         }
@@ -148,6 +152,12 @@ impl Service {
         {
             return Err("email.relay must be a host name or IP address".into());
         }
+        if service.limits.checkout_cleanup_start_percent > 100
+            || service.limits.checkout_cleanup_stop_percent
+                >= service.limits.checkout_cleanup_start_percent
+        {
+            return Err("Checkout cleanup requires 0 <= stop < start <= 100 percent".into());
+        }
         if service.version != 2 {
             return Err(
                 "version: only version 2 is supported; split legacy task lists into files".into(),
@@ -180,6 +190,22 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_cleanup_percentages_must_be_ordered() {
+        let parse = |start, stop| {
+            Service::parse(
+                &format!(
+                    "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n[limits]\ncheckout_cleanup_start_percent={start}\ncheckout_cleanup_stop_percent={stop}"
+                ),
+                Path::new("/"),
+            )
+        };
+        for (start, stop) in [(0, 0), (80, 80), (101, 65), (40, 60)] {
+            assert!(parse(start, stop).is_err());
+        }
+        assert!(parse(100, 0).is_ok());
+    }
 
     #[test]
     fn run_resource_limits_are_optional_positive_integers() {

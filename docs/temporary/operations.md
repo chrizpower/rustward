@@ -207,6 +207,20 @@ names, labels, and histogram bounds. Counters reset on restart. A completion
 committed during recovery counts in the recovering process. The tests
 exercise the scrape and trace a synthetic run through the service logs.
 
+The service samples the cache and checkout filesystems every 30 seconds.
+The following metric names have the prefix `rustward_repository_`.
+
+- `capacity_bytes`, `available_bytes`, `capacity_inodes` and `available_inodes`
+  use `storage="cache"` or `storage="checkout"`. A missing or stale sample has
+  no value. Do not add the two readings if the paths share a filesystem.
+  Check quotas separately.
+- `preparation_failures_total` counts failed runs by recorded `stage` and
+  `reason`. Look up `repository_failure` on the journal's `run_completed`
+  event for the error code and retry evidence.
+- `cleanup_total` counts preparation reports by `result`. A shared fetch
+  contributes one report. `reclaimed_bytes_total` measures observed increases
+  in available space. Other writes and removals can affect this value.
+
 ### Health, readiness, and pilot rehearsal
 
 Both probe routes return JSON with `ok` and `state`. A passing probe returns

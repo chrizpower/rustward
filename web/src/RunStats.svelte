@@ -7,6 +7,10 @@
   const end = $derived(run.state.phase === 'Completed' ? run.completed_ms : run.observed_ms);
   const queueEnd = $derived(run.state.phase === 'Queued' || run.state.result === 'Cancellation'
     ? run.dispatched_ms ?? end : run.dispatched_ms);
+  const record = $derived(run.record);
+  const diagnostic = $derived(record?.repository_diagnostic);
+  const yesNo = (value?: boolean | null) => value == null ? 'Unknown' : value ? 'Yes' : 'No';
+  const bytes = (value?: number | null) => value == null ? 'Unknown' : value.toLocaleString('en-US') + ' B';
   const exit = $derived(run.record?.exit);
   const output = $derived(run.record?.output_evidence);
 </script>
@@ -38,9 +42,41 @@
       <dt>Admitted</dt><dd><Timestamp ms={run.admitted_ms} /></dd>
       {#if run.dispatched_ms != null}<dt>Dispatched</dt><dd><Timestamp ms={run.dispatched_ms} /></dd>{/if}
       {#if run.completed_ms != null}<dt>Completed</dt><dd><Timestamp ms={run.completed_ms} /></dd>{/if}
+      {#if record}
+        <dt>Launch state</dt><dd>{record.start_state}</dd>
+        {#if record.launch_failure}<dt>Launch failure</dt><dd>{record.launch_failure}</dd>{/if}
+        {#if record.repository_failure}<dt>Repository failure</dt><dd>{record.repository_failure}</dd>{/if}
+        {#if diagnostic}
+          <dt>Repository stage</dt><dd>{diagnostic.stage}</dd>
+          <dt>Repository reason</dt><dd>{diagnostic.reason}</dd>
+          {#if diagnostic.storage}<dt>Storage</dt><dd>{diagnostic.storage}</dd>{/if}
+          {#if diagnostic.errno}<dt>System error</dt><dd>{diagnostic.errno}</dd>{/if}
+          {#if diagnostic.cleanup}<dt>Repository cleanup</dt><dd>{diagnostic.cleanup}</dd>{/if}
+          {#if diagnostic.cleanup && diagnostic.reclaimed_bytes != null}
+            <dt>Space reclaimed</dt><dd>{bytes(diagnostic.reclaimed_bytes)}</dd>
+          {/if}
+          {#if diagnostic.retried != null}<dt>Repository retry</dt><dd>{yesNo(diagnostic.retried)}</dd>{/if}
+        {/if}
+        {#if record.capture_setup_failure}<dt>Capture setup failure</dt><dd>{record.capture_setup_failure}</dd>{/if}
+        {#if record.stop_reason}<dt>Stop reason</dt><dd>{record.stop_reason}</dd>{/if}
+        {#if exit}
+          {#if 'Code' in exit}<dt>Exit code</dt><dd>{exit.Code}</dd>
+          {:else}<dt>Signal</dt><dd>{exit.Signal}</dd>{/if}
+        {/if}
+        <dt>Cleanup confirmed</dt><dd>{yesNo(record.cleanup_confirmed)}</dd>
+        <dt>Review required</dt><dd>{yesNo(record.review_required)}</dd>
+        <dt>Output failed</dt><dd>{yesNo(record.output_failed)}</dd>
+        <dt>{run.state.phase === 'Completed' ? 'Log space retained' : 'Log space reserved'}</dt><dd>{bytes(record.log_bytes)}</dd>
+      {/if}
       {#if output}
-        <dt>Standard output captured</dt><dd>{output.stdout.retained_bytes.toLocaleString('en-US')} B</dd>
-        <dt>Standard error captured</dt><dd>{output.stderr.retained_bytes.toLocaleString('en-US')} B</dd>
+        <dt>Output synchronized</dt><dd>{yesNo(output.synchronized)}</dd>
+        <dt>Output recovered</dt><dd>{yesNo(output.recovered)}</dd>
+        {#each ['stdout', 'stderr'] as const as stream}
+          {@const name = stream === 'stdout' ? 'Standard output' : 'Standard error'}
+          <dt>{name} captured</dt><dd>{bytes(output[stream].retained_bytes)}</dd>
+          <dt>{name} observed</dt><dd>{bytes(output[stream].observed_bytes)}</dd>
+          <dt>{name} truncated</dt><dd>{yesNo(output[stream].truncated)}</dd>
+        {/each}
       {/if}
     </dl>
     <p class="muted">Duration starts at dispatch and includes setup and cleanup.</p>

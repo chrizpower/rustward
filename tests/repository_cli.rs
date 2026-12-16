@@ -68,3 +68,35 @@ fn preparer_rejects_invalid_activation_and_reports_bounded_policy_errors() {
         );
     }
 }
+
+#[test]
+fn worker_accepts_only_valid_settings_and_checks_the_socket_peer() {
+    use std::{
+        io::Write,
+        os::{fd::OwnedFd, unix::net::UnixStream},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let bin = env!("CARGO_BIN_EXE_rustward");
+    let (mut stream, peer) = UnixStream::pair().unwrap();
+    stream.write_all(b"{}\n").unwrap();
+    let output = Command::new(bin)
+        .arg("repository-prepare")
+        .arg(temp.path())
+        .arg((rustix::process::geteuid().as_raw() + 1).to_string())
+        .stdin(Stdio::from(OwnedFd::from(peer)))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let request = serde_json::json!({"policy":"a".repeat(64),"branch":"main","pressure":{"high":120,"low":101}});
+    let result = Command::new(bin)
+        .arg("repository-export")
+        .arg(temp.path())
+        .arg(request.to_string())
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+        serde_json::json!({"Err":"access"})
+    );
+}

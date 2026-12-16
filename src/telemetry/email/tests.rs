@@ -85,3 +85,63 @@ fn relay_rejection_is_logged_separately() {
             .contains("rustward_completions_total{result=\"failure\"} 1")
     );
 }
+
+#[test]
+fn repository_failure_reaches_the_journal_email_and_bounded_counters() {
+    use crate::repository::{Cleanup, Diagnostic, Errno, Reason, Stage, Storage};
+
+    let (sender, queue) = mpsc::sync_channel(3);
+    let (send, records) = mpsc::channel();
+    let mut telemetry = Telemetry::start(move |bytes| {
+        send.send(serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
+            .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    telemetry.email = Some(Worker(sender));
+    let mut diagnostic = Diagnostic::new(Stage::CheckoutWrite, Reason::NoSpace);
+    diagnostic.retried = true;
+    diagnostic.storage = Some(Storage::Checkout);
+    diagnostic.errno = Some(Errno::NoSpace);
+    diagnostic.cleanup = Some(Cleanup::Insufficient);
+    diagnostic.reclaimed_bytes = 123;
+    telemetry.repository_cleanup(Cleanup::Insufficient, 123);
+    telemetry.repository_cleanup(Cleanup::Failed, 0);
+    for run in ["private-run-a", "private-run-b"] {
+        telemetry.completed_with_repository(
+            run,
+            "private-task",
+            "failure",
+            None,
+            false,
+            Some(diagnostic),
+        );
+        let Request::Send { body, .. } = queue.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(body.contains("Repository stage: checkout_write"));
+        assert!(body.contains("Repository reason: no_space"));
+        assert!(body.contains("Retried: true"));
+        assert!(body.contains("Storage: checkout"));
+        assert!(body.contains("Error code: ENOSPC"));
+        assert!(body.contains("Cleanup: insufficient"));
+        assert!(body.contains("Reclaimed bytes: 123"));
+        let record = records.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(record["run_id"], run);
+        assert_eq!(record["reason"], "failure");
+        assert_eq!(
+            record["repository_failure"],
+            serde_json::to_value(diagnostic).unwrap()
+        );
+    }
+    let scrape = telemetry.scrape();
+    assert!(!scrape.contains("private-"));
+    for metric in [
+        "rustward_repository_cleanup_total{result=\"insufficient\"} 1",
+        "rustward_repository_cleanup_total{result=\"failed\"} 1",
+        "rustward_repository_reclaimed_bytes_total 123",
+        "rustward_repository_preparation_failures_total{stage=\"checkout_write\",reason=\"no_space\"} 2",
+    ] {
+        assert!(scrape.contains(&format!("{metric}\n")), "{metric}");
+    }
+}

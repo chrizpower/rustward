@@ -1,5 +1,6 @@
 mod email;
 mod metrics;
+mod storage;
 pub(crate) use metrics::{Counter, Probe, State};
 
 use std::{
@@ -14,7 +15,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::admission::{self, Error};
+use crate::{
+    admission::{self, Error},
+    repository::{Cleanup, Diagnostic},
+};
 
 const LOG_QUEUE: usize = 128;
 const LOG_BYTES: usize = 4096;
@@ -52,6 +56,8 @@ pub(crate) struct Event {
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository_failure: Option<Diagnostic>,
 }
 
 impl Event {
@@ -66,6 +72,7 @@ impl Event {
             schedule_id: None,
             reason: None,
             count: None,
+            repository_failure: None,
         }
     }
 
@@ -186,6 +193,31 @@ impl Telemetry {
         duration_ms: Option<u64>,
         truncated: bool,
     ) {
+        self.completed_with_repository(run, task, result, duration_ms, truncated, None);
+    }
+
+    pub(crate) fn repository_cleanup(&self, result: Cleanup, reclaimed_bytes: u64) {
+        self.add(
+            match result {
+                Cleanup::Reclaimed => Counter::CleanupReclaimed,
+                Cleanup::Insufficient => Counter::CleanupInsufficient,
+                Cleanup::NoEligible => Counter::CleanupNoEligible,
+                Cleanup::Failed => Counter::CleanupFailed,
+            },
+            1,
+        );
+        self.add(Counter::ReclaimedBytes, reclaimed_bytes);
+    }
+
+    pub(crate) fn completed_with_repository(
+        &self,
+        run: &str,
+        task: &str,
+        result: &str,
+        duration_ms: Option<u64>,
+        truncated: bool,
+        diagnostic: Option<Diagnostic>,
+    ) {
         let (counter, reason) = match result {
             "success" => (Counter::Success, "success"),
             "failure" => (Counter::Failure, "failure"),
@@ -204,11 +236,17 @@ impl Telemetry {
         if matches!(reason, "failure" | "timeout" | "interruption")
             && let Some(worker) = &self.email
         {
-            worker.run(self, run, task, reason);
+            worker.run(self, run, task, reason, diagnostic);
         }
-        let event = Event::new("run_completed", "execution")
+        let mut event = Event::new("run_completed", "execution")
             .run(run)
             .reason(reason);
+        if let Some(failure) = diagnostic {
+            event.repository_failure = Some(failure);
+            if reason == "failure" {
+                self.inner.metrics.repository_failure(failure);
+            }
+        }
         self.log(if task.is_empty() {
             event
         } else {
