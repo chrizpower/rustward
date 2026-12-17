@@ -57,6 +57,10 @@ pub(crate) struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     repository_failure: Option<Diagnostic>,
 }
 
@@ -72,6 +76,8 @@ impl Event {
             schedule_id: None,
             reason: None,
             count: None,
+            elapsed_ms: None,
+            recovered: None,
             repository_failure: None,
         }
     }
@@ -109,6 +115,43 @@ impl Event {
 
 fn identifier(source: &str) -> String {
     source[..source.floor_char_boundary(128)].to_owned()
+}
+
+#[derive(Default)]
+pub(crate) struct CleanupLog {
+    last: Option<(Duration, &'static str)>,
+}
+
+impl CleanupLog {
+    pub(crate) fn update(
+        &mut self,
+        telemetry: &Telemetry,
+        id: &str,
+        reason: &'static str,
+        elapsed: Duration,
+        recovered: bool,
+    ) {
+        const MIN_INTERVAL: Duration = Duration::from_secs(5);
+        const REMINDER: Duration = Duration::from_secs(300);
+
+        if elapsed < MIN_INTERVAL {
+            return;
+        }
+        if let Some((previous, previous_reason)) = self.last {
+            let interval = elapsed.saturating_sub(previous);
+            if interval < MIN_INTERVAL || (reason == previous_reason && interval < REMINDER) {
+                return;
+            }
+        }
+
+        let mut event = Event::new("cleanup_pending", "execution")
+            .run(id)
+            .reason(reason);
+        event.elapsed_ms = Some(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
+        event.recovered = Some(recovered);
+        telemetry.log(event);
+        self.last = Some((elapsed, reason));
+    }
 }
 
 impl Telemetry {

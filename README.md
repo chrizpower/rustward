@@ -1,13 +1,12 @@
 # Rustward
 
-Rustward runs scheduled and manual tasks on Linux for one trusted
-administrator. Define commands in TOML, then use the private web console
-or local CLI to run them. A dedicated systemd user manager supervises each
-run, from an Ansible playbook to a database backup.
+Rustward runs tasks on Linux for one trusted administrator. Define tasks in
+TOML. Request runs from the private web console or local CLI, or set a
+schedule. A dedicated systemd user manager supervises each run.
 
-Rustward keeps run history and captured output in local storage. If a run’s
-external effects are uncertain, Rustward blocks new starts until you
-[review the run](docs/ARCHITECTURE.md#administrator-review-and-acknowledgement).
+Rustward stores run history and output locally. Uncertain external work
+blocks dispatch until you review the evidence and
+[acknowledge the review](docs/ARCHITECTURE.md#administrator-review-and-acknowledgement).
 
 [Try the console](#try-the-console) · [Download](#download-linux-executables) ·
 [Configure tasks](#configure-tasks-and-schedules) · [Start the service](#start-and-control-the-service) ·
@@ -30,8 +29,9 @@ Desktop before running the command, then open `http://127.0.0.1:4173`. Use
 
 1. In **Tasks**, select **Run task** beside **Simple task**. For a task with
    inputs, select **Configure and run**.
-2. Select the run number to see queue time, duration and live output.
-   Scroll up to pause automatic scrolling. Select **Jump to latest** to resume.
+2. Select a run to see queue time, duration and live output. During cleanup,
+   check **Waiting for** and **Cleanup time**. Scroll up to pause automatic scrolling.
+   Select **Jump to latest** to resume.
 3. Search standard output with **Find in output**. **Copy** and **Download**
    include the entire retained stream, even during a search.
 4. Press Ctrl+C in the terminal to stop the preview.
@@ -79,13 +79,14 @@ service file and restart the service.
 
 ### Tasks and inputs
 
-Select a task name to inspect its settings, timing, arguments and input
-schema. Select an input reference in **Arguments** to see its definition.
+Select a task label to see settings, timing, arguments and inputs.
+Select an input reference in **Arguments** to see its definition.
 Use **Cancel run** to request cancellation of a queued or active run.
 
-Each literal argument or input reference produces one argument without shell
-expansion. Use an option separator if needed. Inputs take strings, signed 64-bit
-integers or booleans. A referenced input must be required or have a default.
+Each literal or input reference supplies one argument. Rustward preserves
+order without shell expansion, splitting or interpolation. Use an option
+separator if needed. Inputs take strings, signed 64-bit integers or booleans.
+A referenced input must be required or have a default.
 Omit a value to use its default. Rustward validates even unused inputs.
 
 ### Schedules
@@ -93,7 +94,7 @@ Omit a value to use its default. Rustward validates even unused inputs.
 A schedule specifies a task ID, a UTC cron expression and optional fixed
 inputs. The five fields are minute, hour, day of month, month and day of week.
 Sunday is 0. Use `*`, numbers, comma-separated lists or ascending ranges.
-At least one day field must be `*`. For example, `0 2 * * 1-5` runs at 02:00
+At least one day field must be `*`. For example, `0 2 * * 1-5` is due at 02:00
 UTC on weekdays.
 
 Expand a task’s schedule summary to pause or resume individual schedules.
@@ -141,7 +142,7 @@ run's standard error. Systemd removes the directory when the unit stops.
 ### Run from a private Git repository
 
 Use a repository table in place of the task's `working_directory`. The
-executable comes from the admitted runtime or a shared Python environment. The
+program comes from the prepared runtime or a shared Python environment. The
 optional directory is relative to the checkout. For example, a playbook argument of
 `site.yml` below selects `playbooks/site.yml`.
 
@@ -188,14 +189,14 @@ directory = "playbooks"
 ```
 
 Each dispatch still fetches its branch. Prepare and activate the environment
-separately with the [operator commands](docs/ARCHITECTURE.md#shared-python-environments).
+separately with the [administrator commands](docs/ARCHITECTURE.md#shared-python-environments).
 
 ## Start and control the service
 
 Use a dedicated non-root account with a systemd user manager. Give it
-ownership of the state database directory and private log and work directories.
+ownership of the state database directory and private output and work roots.
 Use absolute paths for the [catalogs](docs/ARCHITECTURE.md#prepared-runtimes)
-and work directory. Set `runtime_id` to the prepared runtime ID and
+and work root. Set `runtime_id` to the prepared runtime ID and
 `preparation_uid` to the separate preparation account’s numeric UID.
 
 ```sh
@@ -212,11 +213,11 @@ printf '%s\n' '{"command":"resume"}' | rustward ctl main
 ```
 
 Use the same service name, UID and network namespace for `serve` and `ctl`.
-Resuming dispatch leaves review blocks in place. SIGTERM, SIGINT and `shutdown` close admission and
-dispatch while active runs drain.
+Review blocks still apply after you resume dispatch. SIGTERM, SIGINT and
+`shutdown` close admission and dispatch while active runs finish.
 
 The service supports offline backup and restore, output retention,
-structured logs and private monitoring. See the
+service logs and private monitoring. See the
 [architecture overview](docs/ARCHITECTURE.md) for the storage and recovery model.
 
 ### Private web access
@@ -257,6 +258,7 @@ just check
 
 `just doctor` checks the main development tools and hook configuration.
 It does not install packages or test browser and host runners.
+`just check` includes [terminology checks](AGENTS.md#terminology-principles).
 
 ### Linux releases
 

@@ -5,6 +5,7 @@ use std::{cell::Cell, collections::VecDeque, fs::File, os::fd::AsFd, rc::Rc, tim
 use zbus::zvariant::Value;
 
 struct FakeManager {
+    direct: bool,
     version: Result<String, ManagerError>,
     replies: VecDeque<Result<Snapshot, ManagerError>>,
     response: Result<(), ManagerError>,
@@ -47,6 +48,9 @@ impl Manager for FakeManager {
     }
     fn snapshot(&mut self, _: &str) -> Result<Snapshot, ManagerError> {
         self.replies.pop_front().unwrap()
+    }
+    fn snapshot_for_observation(&mut self, name: &str) -> Result<(Snapshot, bool), ManagerError> {
+        Ok((self.snapshot(name)?, self.direct))
     }
     fn stop(&mut self, _: &str, mode: StopMode) -> Result<(), ManagerError> {
         self.last_stop.set(Some(mode));
@@ -94,6 +98,7 @@ fn manager(
     response: Result<(), ManagerError>,
 ) -> FakeManager {
     FakeManager {
+        direct: true,
         version: Ok("257.13-1~deb13u1".into()),
         replies: replies.into(),
         response,
@@ -532,3 +537,21 @@ fn references_recovered_units_without_a_start_and_rejects_changed_identity() {
 
 #[path = "supervision/stop.rs"]
 mod stop;
+
+#[test]
+fn a_running_launcher_without_program_evidence_stays_starting() {
+    let mut raw = snapshot();
+    raw.main_pid = u32::MAX;
+    let mut mgr = manager(vec![Ok(raw.clone()), Ok(raw)], Ok(()));
+    mgr.direct = false;
+    let mut adapter = Systemd::new(mgr, Groups(GroupState::Populated)).unwrap();
+    assert_eq!(
+        adapter.observe(&id(), None).unwrap(),
+        Observation::Known {
+            identity: identity(),
+            state: ExecutionState::Starting,
+            exit: None,
+            cleanup: Cleanup::Pending,
+        }
+    );
+}

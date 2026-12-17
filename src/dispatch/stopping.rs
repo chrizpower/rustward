@@ -6,7 +6,7 @@ use super::Session;
 use crate::{
     admission::{Error, storage},
     capture,
-    supervision::{ExecutionIdentity, Observation, RunId, StopMode, StopOutcome, Supervisor},
+    supervision::{ExecutionIdentity, Observation, RunId, StopState, Supervisor},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,21 +38,24 @@ pub struct Times {
     pub completed_at_ms: Option<i64>,
 }
 
-pub(super) struct Active {
+pub(super) struct ActiveRun {
     pub(super) deadline: Option<Instant>,
-    pub(super) grace: Duration,
-    stopping: Option<Instant>,
+    pub(super) grace_period: Duration,
+    stop: StopState,
     identity: Option<ExecutionIdentity>,
-    graceful_sent: bool,
     pub(super) start_called: bool,
     pub(super) cleaned: bool,
 }
-impl Active {
+impl ActiveRun {
     pub(super) fn expired(&self, now: Instant) -> bool {
         self.deadline.is_some_and(|deadline| now >= deadline)
     }
-    pub(super) fn new(now: Instant, timeout: Option<u32>, grace: u32) -> Result<Self, Error> {
-        if timeout == Some(0) || grace == 0 {
+    pub(super) fn new(
+        now: Instant,
+        timeout: Option<u32>,
+        grace_period_seconds: u32,
+    ) -> Result<Self, Error> {
+        if timeout == Some(0) || grace_period_seconds == 0 {
             return Err(Error::Storage);
         }
         let deadline = timeout
@@ -63,21 +66,21 @@ impl Active {
             .transpose()?;
         Ok(Self {
             deadline,
-            grace: Duration::from_secs(grace.into()),
-            stopping: None,
+            grace_period: Duration::from_secs(grace_period_seconds.into()),
+            stop: StopState::default(),
             identity: None,
-            graceful_sent: false,
             start_called: false,
             cleaned: false,
         })
     }
-    pub(super) fn recovered(grace: Duration) -> Self {
+    pub(super) fn recovered(grace_period: Duration) -> Self {
         Self {
             deadline: None,
-            grace,
-            stopping: Some(Instant::now()),
+            grace_period,
+            stop: StopState::Requested {
+                first: Instant::now(),
+            },
             identity: None,
-            graceful_sent: false,
             start_called: true,
             cleaned: false,
         }
@@ -85,6 +88,10 @@ impl Active {
 }
 
 impl Session {
+    pub(crate) fn stop_started(&self, id: &str) -> Option<Instant> {
+        self.active.get(id)?.stop.started()
+    }
+
     pub(super) fn retain_record(&mut self, run_id: &str, record: &super::Record) {
         if let Some(active) = self.active.get_mut(run_id) {
             active.identity = record.identity.clone();
@@ -113,16 +120,14 @@ impl Session {
         let ids: Vec<_> = self
             .active
             .iter()
-            .filter(|(_, active)| active.stopping.is_none() && active.expired(now))
+            .filter(|(_, active)| active.stop.started().is_none() && active.expired(now))
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
             if self.safety.failed() {
                 break;
             }
-            if self.decide_stop(&id, StopReason::Timeout)? == StopDecision::Recorded {
-                self.active.get_mut(&id).unwrap().stopping = Some(now);
-            }
+            self.decide_stop_at(&id, StopReason::Timeout, now)?;
         }
         Ok(())
     }
@@ -135,6 +140,15 @@ impl Session {
         &mut self,
         run_id: &str,
         reason: StopReason,
+    ) -> Result<StopDecision, Error> {
+        self.decide_stop_at(run_id, reason, Instant::now())
+    }
+
+    fn decide_stop_at(
+        &mut self,
+        run_id: &str,
+        reason: StopReason,
+        now: Instant,
     ) -> Result<StopDecision, Error> {
         let not_started = self
             .active
@@ -167,7 +181,7 @@ impl Session {
         if matches!(saved, Ok(StopDecision::Recorded))
             && let Some(active) = self.active.get_mut(run_id)
         {
-            active.stopping.get_or_insert_with(Instant::now);
+            active.stop.request(now);
             active.cleaned |= not_started;
         }
         saved
@@ -203,9 +217,7 @@ impl Session {
     pub(super) fn retain_observation(&mut self, run_id: &str, observation: &Observation) {
         if let Some(active) = self.active.get_mut(run_id)
             && let Observation::Known { identity, .. } = observation
-            && identity.control_group.starts_with('/')
-            && identity.control_group.len() <= 4096
-            && !identity.control_group.contains('\0')
+            && identity.valid()
             && active
                 .identity
                 .as_ref()
@@ -223,33 +235,16 @@ impl Session {
         for id in ids {
             let active = &self.active[&id];
             if !self.safety.failed()
-                && active.stopping.is_none()
-                && active.deadline.is_some_and(|deadline| now >= deadline)
+                && active.stop.started().is_none()
+                && active.expired(now)
+                && let Err(error) = self.decide_stop_at(&id, StopReason::Timeout, now)
             {
-                match self.decide_stop(&id, StopReason::Timeout) {
-                    Ok(StopDecision::Recorded) => {
-                        self.active.get_mut(&id).unwrap().stopping = Some(now)
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        failed.get_or_insert(error);
-                    }
-                }
+                failed.get_or_insert(error);
             }
-            if self.safety.failed() {
-                self.active
-                    .get_mut(&id)
-                    .unwrap()
-                    .stopping
-                    .get_or_insert(now);
-            } else {
+            if !self.safety.failed() {
                 match self.run_state(&id) {
                     Ok(Some(state)) if state.result.is_some() => {
-                        self.active
-                            .get_mut(&id)
-                            .unwrap()
-                            .stopping
-                            .get_or_insert(now);
+                        self.active.get_mut(&id).unwrap().stop.request(now);
                     }
                     Err(error) => {
                         failed.get_or_insert(error);
@@ -257,17 +252,19 @@ impl Session {
                     _ => {}
                 }
             }
+            let active = self.active.get_mut(&id).unwrap();
             if self.safety.failed() {
-                self.active
-                    .get_mut(&id)
-                    .unwrap()
-                    .stopping
-                    .get_or_insert(now);
+                active.stop.request(now);
             }
-            let active = &self.active[&id];
-            if active.stopping.is_none() || active.cleaned {
+            if active.cleaned {
                 continue;
             }
+            let Some(mode) = active
+                .stop
+                .due(now, active.grace_period, active.identity.is_some())
+            else {
+                continue;
+            };
             let run_id = RunId::new(&id).map_err(|_| Error::Storage)?;
             if active.identity.is_none() {
                 let observation = supervisor
@@ -288,20 +285,11 @@ impl Session {
                 continue;
             }
             let Some(identity) = &active.identity else {
+                active.stop.discovery_failed(now, mode);
                 continue;
-            };
-            let force = now.saturating_duration_since(active.stopping.unwrap()) >= active.grace;
-            if active.graceful_sent && !force {
-                continue;
-            }
-            let mode = if force {
-                StopMode::Force
-            } else {
-                StopMode::Graceful
             };
             let outcome = supervisor.stop(&run_id, identity, mode);
-            active.graceful_sent |= matches!(outcome, Ok(StopOutcome::Accepted));
-            if !matches!(outcome, Ok(StopOutcome::Accepted))
+            if !active.stop.record_stop(now, mode, outcome)
                 && !self.safety.failed()
                 && let Err(error) = self.observe(&id, &Observation::Uncertain)
             {

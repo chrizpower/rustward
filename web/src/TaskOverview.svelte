@@ -48,7 +48,7 @@
 
 <h1>Tasks</h1>
 {#if service?.scheduling_paused}
-  <p class="notice"><strong>Scheduling paused.</strong> You can still submit manual runs. Rustward skips missed occurrences.</p>
+  <p class="notice"><strong>Scheduling paused.</strong> You can still request runs manually. Rustward skips due occurrences.</p>
 {/if}
 {#if service?.paused}
   <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. Active runs continue.</p>

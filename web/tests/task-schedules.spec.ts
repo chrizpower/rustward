@@ -75,7 +75,7 @@ for (const theme of ['light', 'dark'] as const) {
       } } });
     });
     await page.goto(consoleUrl + '/#schedule/example');
-    await expect(page.getByText('Admitted', { exact: true })).toBeVisible();
+    await expect(page.getByText('Request accepted', { exact: true })).toBeVisible();
     await expect(page.getByText(/^Skipped\./)).toHaveCount(5);
     await expect(page.getByText('Skipped. A run for this schedule was already queued.')).toBeVisible();
   });

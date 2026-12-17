@@ -1,4 +1,4 @@
-"""Prepare separate A05 stores and preserve their external review blocks."""
+"""Prepare separate A05 stores and preserve dispatch blocks for uncertain external work."""
 import json
 from pathlib import Path
 import pwd

@@ -93,11 +93,16 @@ environment.
 
 ## Task paths and writable directories
 
-Both executable and working_directory keep their admitted absolute paths. The
-executable must be a listed executable file inside the selected runtime. The
-working directory must be that runtime root or a listed folder. No path is
-remapped, and no argument is changed. Selecting another runtime path requires a
-new task definition. Each admitted run keeps its original snapshot and path.
+For a program in a prepared runtime, `executable` keeps its admitted absolute
+path and must identify a listed executable file. For a
+[shared Python environment](../ARCHITECTURE.md#shared-python-environments),
+it names a file in the selected version's `bin` directory.
+
+The `working_directory` field keeps its admitted absolute path to the runtime
+root or a listed folder. A [repository task](task-repositories.md) instead
+uses the Git checkout or a directory inside it. Rustward preserves the
+admitted paths and arguments. Selecting another runtime path requires a new
+task definition. Each admitted run keeps its original task snapshot.
 
 `WorkRoot::open(path)` takes a separate private directory owned by the service
 user with mode 0700. Ancestors must belong to the service user or root. Writable
@@ -108,11 +113,12 @@ never reused. `check` rejects changed ownership, permissions, or directory
 identity. Root and child replacement are detected. Setup failure can leave
 partial evidence. Dropping a handle never deletes data.
 
-A run's writable directory is outside the catalog and does not replace its
-working_directory. These directories separate run data. They are not a security
-boundary between hostile tasks running as the same user. Age-based retention
-removes these directories for eligible runs. Work-storage errors set the shared failure gate when consumed
-by dispatch. Invalid or reused paths record a definite pre-launch failure.
+The writable run directory is outside the catalog and separate from the
+working directory. It separates run data but cannot protect tasks from
+other tasks running as the same user. Age-based retention removes writable
+run directories for eligible runs. During dispatch, storage errors in these
+directories set the shared failure gate.
+Invalid or reused paths record a definite pre-launch failure.
 
 ## Pre-launch checks
 
@@ -177,7 +183,8 @@ Verification hashes declared files, checks ownership and modes, rechecks links,
 checks observed file replacement/change, and rereads the manifest and catalog.
 The controller verifies runtime and host before setup and again after capture
 setup. All hashing and setup run outside the main polling and emergency paths.
-The protected log root and writable directory are also checked before use.
+Rustward also checks the protected root for run output and the writable run
+directory before use.
 
 The preparer must supply complete dependencies and the correct launcher. Hashes
 do not establish a binary's behavior or discover arbitrary imports, subprocesses,

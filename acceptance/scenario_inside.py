@@ -37,7 +37,7 @@ def run(case, revision):
             capacity = os.statvfs(root / "logs")
             status["log_filesystem"] = {"free_bytes":capacity.f_bavail * capacity.f_frsize, "total_bytes":capacity.f_blocks * capacity.f_frsize}
             if status["log_filesystem"]["free_bytes"] != 0:
-                raise RuntimeError("log filesystem was not exhausted")
+                raise RuntimeError("run output filesystem still had free space")
         if case == "A08":
             checked(user_command(account, [TOOLS / "acceptance", "runtime-queue-missing", root]), timeout=30)
             removed = root / "removed-runtimes"

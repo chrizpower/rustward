@@ -217,7 +217,7 @@ fn native_preparation_refuses_missing_host_changed_runtime_and_capture_collision
 }
 
 #[test]
-fn replaced_private_log_root_is_rejected_in_setup_and_recovery() {
+fn replaced_private_output_root_is_rejected_in_setup_and_recovery() {
     let n = Native::new(true);
     let (_session, permit) = n.permit();
     let id = permit.launch().run_id.clone();
@@ -261,10 +261,10 @@ fn removal_checks_the_pinned_root_and_retries_absent_output() {
         Err(admission::Error::Storage)
     );
     fs::remove_file(work.path()).unwrap();
-    let logs = fixture.roots.logs.path();
-    fs::rename(logs, logs.with_extension("old")).unwrap();
-    fs::create_dir(logs).unwrap();
-    mode(logs, 0o700);
+    let output_root = fixture.roots.logs.path();
+    fs::rename(output_root, output_root.with_extension("old")).unwrap();
+    fs::create_dir(output_root).unwrap();
+    mode(output_root, 0o700);
     assert_eq!(
         fixture.roots.remove_expired_files(&id),
         Err(admission::Error::Storage)

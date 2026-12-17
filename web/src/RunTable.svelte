@@ -17,7 +17,7 @@
 <div class="table-frame" role="region" aria-label={name} tabindex="0">
   <table aria-label={name}>
     <thead>
-      <tr><th scope="col">Run</th><th scope="col">Task</th><th scope="col">State</th>
+      <tr><th scope="col">Run</th><th scope="col">Task</th><th scope="col">Phase and result</th>
         <th scope="col">{queued ? 'Queue time' : 'Duration'}</th><th scope="col">Trigger</th><th scope="col">Latest event</th>
         {#if runAction}<th scope="col">Actions</th>{/if}</tr>
     </thead>

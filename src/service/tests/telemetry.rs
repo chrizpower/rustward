@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn protected_log_capacity_is_visible_without_dispatching() {
+fn protected_output_blocks_dispatch() {
     let mut fixture = Fixture::new();
     fixture.admit();
     let telemetry = Telemetry::start(|_| Ok(())).unwrap();
@@ -63,5 +63,5 @@ fn configuration_requires_a_proxy_and_does_not_echo_invalid_values() {
     assert_eq!(open(), "Metrics require a private web proxy");
     assert!(!root.path().join("state.db").exists());
     fs::write(&path, format!("{settings}metrics = 'synthetic secret'\n")).unwrap();
-    assert_eq!(open(), "Invalid service configuration");
+    assert_eq!(open(), "Invalid configuration");
 }

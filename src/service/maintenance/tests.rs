@@ -15,10 +15,14 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["tasks", "schedules", LOGS] {
+        for name in ["tasks", "schedules", OUTPUT_DIRECTORY] {
             fs::create_dir(root.path().join(name)).unwrap();
         }
-        fs::set_permissions(root.path().join(LOGS), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(
+            root.path().join(OUTPUT_DIRECTORY),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
         fs::write(
             root.path().join("tasks/report.toml"),
             include_str!("../../../examples/tasks/synthetic-report.toml"),
@@ -56,8 +60,8 @@ impl Fixture {
         (key, run_id)
     }
 
-    fn log(&self, id: &str) -> PathBuf {
-        let path = self.path(LOGS).join(id);
+    fn output_file(&self, id: &str) -> PathBuf {
+        let path = self.path(OUTPUT_DIRECTORY).join(id);
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         let file = path.join("stdout.log");
@@ -95,7 +99,7 @@ fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
     let (_, completed) = fixture.queue(&mut store);
     store.cancel_queued(&completed).unwrap();
     let unknown_old_key = store.issue_key().unwrap();
-    let original_log = fixture.log(&active);
+    let original_output = fixture.output_file(&active);
     let mut dispatch = Session::open(&database, Limits::default()).unwrap();
     dispatch.set_paused(false).unwrap();
     assert!(matches!(dispatch.claim_next(), Ok(Claim::Ready(_))));
@@ -112,15 +116,18 @@ fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
     );
     assert!(run(&["release".as_ref(), archive.as_os_str()]).is_err());
     let corrupted = fixture.path("corrupted");
-    let backup_log = archive.join(LOGS).join(&active).join("stdout.log");
-    fs::write(&backup_log, b"changed").unwrap();
+    let backup_output = archive
+        .join(OUTPUT_DIRECTORY)
+        .join(&active)
+        .join("stdout.log");
+    fs::write(&backup_output, b"changed").unwrap();
     assert!(
         restore(&archive, &corrupted)
             .unwrap_err()
             .contains("manifest")
     );
     assert!(!corrupted.exists());
-    fs::copy(&original_log, &backup_log).unwrap();
+    fs::copy(&original_output, &backup_output).unwrap();
 
     run(&[
         "restore".as_ref(),
@@ -132,7 +139,13 @@ fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
     assert!(!restored.join(MANIFEST).exists());
     let restore_db = restored.join(DATABASE);
     assert_eq!(
-        fs::read(restored.join(LOGS).join(&active).join("stdout.log")).unwrap(),
+        fs::read(
+            restored
+                .join(OUTPUT_DIRECTORY)
+                .join(&active)
+                .join("stdout.log")
+        )
+        .unwrap(),
         b"synthetic output\n"
     );
     let mut store = Store::open(&restore_db).unwrap();
@@ -242,7 +255,7 @@ fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
 }
 
 #[test]
-fn retention_retries_partial_log_removal_and_keeps_protected_history() {
+fn retention_retries_partial_output_removal_and_keeps_protected_history() {
     let fixture = Fixture::new();
     let path = fixture.path(DATABASE);
     let mut store = Store::open(&path).unwrap();
@@ -267,31 +280,31 @@ fn retention_retries_partial_log_removal_and_keeps_protected_history() {
     .unwrap();
     db.execute("INSERT INTO launches (run_id,start_state,cleanup_confirmed,review_required,log_bytes) VALUES (?1,'accepted',1,1,17),(?2,'accepted',0,0,17)",
         params![protected,active]).unwrap();
-    let old_log = fixture.log(&old);
-    let retry_log = fixture.log(&retry);
-    let protected_log = fixture.log(&protected);
-    let logs = WorkRoot::open(fixture.path(LOGS)).unwrap();
-    let root = logs.checked_directory().unwrap();
+    let old_output = fixture.output_file(&old);
+    let retry_output = fixture.output_file(&retry);
+    let protected_output = fixture.output_file(&protected);
+    let output_root = WorkRoot::open(fixture.path(OUTPUT_DIRECTORY)).unwrap();
+    let root = output_root.checked_directory().unwrap();
     assert_eq!(
         store.expire(11, |id| {
             if id.as_str() == retry {
                 return Err(Error::Storage);
             }
-            crate::capture::remove_logs(root, id).map_err(|_| Error::Storage)
+            crate::capture::remove_output(root, id).map_err(|_| Error::Storage)
         }),
         Err(Error::Storage)
     );
-    assert!(!old_log.exists());
-    assert!(retry_log.exists());
+    assert!(!old_output.exists());
+    assert!(retry_output.exists());
     let mut store = Store::open(&path).unwrap();
     assert!(store.run_state(&old).unwrap().is_some());
     assert_eq!(
-        store.expire(11, |id| crate::capture::remove_logs(root, id)
+        store.expire(11, |id| crate::capture::remove_output(root, id)
             .map_err(|_| Error::Storage)),
         Ok(2)
     );
-    assert!(!retry_log.exists());
-    assert!(protected_log.exists());
+    assert!(!retry_output.exists());
+    assert!(protected_output.exists());
     assert_eq!(
         fixture.submit(&mut store, &old_key),
         Ok(Admission::HistoryRemoved { run_id: old })
@@ -317,16 +330,16 @@ fn backup_rejects_unsafe_files_and_invalid_manifest() {
     let fixture = Fixture::new();
     let mut store = Store::open(fixture.path(DATABASE)).unwrap();
     let (_, id) = fixture.queue(&mut store);
-    let log = fixture.log(&id);
+    let output_file = fixture.output_file(&id);
     let archive = fixture.path("backup");
     let config = fixture.path("rustward.toml");
-    let bad = log.with_file_name("unexpected");
+    let bad = output_file.with_file_name("unexpected");
     fs::write(&bad, b"extra").unwrap();
     assert!(backup(&config, &archive).is_err());
     fs::remove_file(bad).unwrap();
-    fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&output_file, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(backup(&config, &archive).is_err());
-    files::set_private_file(&log).unwrap();
+    files::set_private_file(&output_file).unwrap();
     backup(&config, &archive).unwrap();
     assert!(backup(&archive.join("missing.toml"), &fixture.path("invalid")).is_err());
     fs::write(archive.join(MANIFEST), b"invalid").unwrap();
@@ -359,7 +372,7 @@ fn backup_requires_protected_completed_output() {
             .contains("Protected output")
     );
     assert!(!archive.exists());
-    fixture.log(&id);
+    fixture.output_file(&id);
     backup(&config, &archive).unwrap();
     let target = fixture.path("restored");
     restore(&archive, &target).unwrap();

@@ -1,9 +1,21 @@
 <script lang="ts">
   import Timestamp from './Timestamp.svelte';
-  import type { RunInfo } from './api';
+  import type { CleanupReason, RunInfo } from './api';
   import { duration } from './view';
 
   let { id, run }: { id: string; run: RunInfo } = $props();
+  const cleanup = $derived(run.state.phase === 'CleaningUp' ? run.cleanup : null);
+  const waitingFor: Record<CleanupReason, string> = {
+    preparation: 'Run preparation to finish',
+    observation: 'Confirmation of the systemd unit state',
+    unit_exit: 'The main process to exit',
+    local_processes: 'Local processes to stop',
+    unit_stop: 'The systemd unit to stop after program exit',
+    local_cleanup: 'Confirmation of local cleanup',
+    unit_release: 'Release of the systemd unit reference',
+    output_capture: 'Output capture to finish',
+    output_recovery: 'Output recovery to finish',
+  };
   const end = $derived(run.state.phase === 'Completed' ? run.completed_ms : run.observed_ms);
   const queueEnd = $derived(run.state.phase === 'Queued' || run.state.result === 'Cancellation'
     ? run.dispatched_ms ?? end : run.dispatched_ms);
@@ -19,6 +31,13 @@
   <dl aria-label="Run statistics">
     <div><dt>Duration</dt><dd>{duration(run.dispatched_ms, end)}</dd></div>
     <div><dt>Queue time</dt><dd>{duration(run.admitted_ms, queueEnd)}</dd></div>
+    {#if cleanup}
+      <div><dt>Waiting for</dt><dd>{waitingFor[cleanup.reason] ?? 'Unknown'}</dd></div>
+      <div>
+        <dt>{cleanup.recovered ? 'Cleanup time since recovery' : 'Cleanup time'}</dt>
+        <dd>{duration(0, cleanup.elapsed_ms)}</dd>
+      </div>
+    {/if}
     {#if exit}
       {#if 'Code' in exit}
         <div><dt>Exit code</dt><dd>{exit.Code}</dd></div>
@@ -66,7 +85,7 @@
         <dt>Local cleanup confirmed</dt><dd>{yesNo(record.cleanup_confirmed)}</dd>
         <dt>Review required</dt><dd>{yesNo(record.review_required)}</dd>
         <dt>Output failed</dt><dd>{yesNo(record.output_failed)}</dd>
-        <dt>{run.state.phase === 'Completed' ? 'Log space retained' : 'Log space reserved'}</dt><dd>{bytes(record.log_bytes)}</dd>
+        <dt>{run.state.phase === 'Completed' ? 'Retained output' : 'Output reservation'}</dt><dd>{bytes(record.log_bytes)}</dd>
       {/if}
       {#if output}
         <dt>Output synchronized</dt><dd>{yesNo(output.synchronized)}</dd>
@@ -79,7 +98,7 @@
         {/each}
       {/if}
     </dl>
-    <p class="muted">Duration starts at dispatch and includes setup and cleanup.</p>
+    <p class="muted">Duration starts at dispatch and includes preparation and cleanup.</p>
   </details>
 </div>
 

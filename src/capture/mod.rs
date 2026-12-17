@@ -4,7 +4,7 @@ mod retention;
 use crate::supervision::{Output, RunId};
 pub use evidence::{Evidence, StreamEvidence};
 pub use recovery::recover;
-pub(crate) use retention::remove_logs;
+pub(crate) use retention::remove_output;
 use std::{
     fs::{DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
@@ -199,16 +199,16 @@ impl Shared {
     }
 }
 
-trait LogSink: Write + Send + 'static {
+trait OutputSink: Write + Send + 'static {
     fn sync(&mut self) -> io::Result<()>;
 }
-impl LogSink for File {
+impl OutputSink for File {
     fn sync(&mut self) -> io::Result<()> {
         self.sync_all()
     }
 }
 
-fn drain(mut reader: impl Read, mut sink: impl LogSink, shared: &Shared, stream: Stream) {
+fn drain(mut reader: impl Read, mut sink: impl OutputSink, shared: &Shared, stream: Stream) {
     let counters = &shared.counters[stream.index()];
     let mut buffer = [0u8; BUFFER_SIZE];
     loop {
@@ -307,7 +307,7 @@ fn storage(error: io::Error) -> SetupError {
 }
 
 impl Capture {
-    /// Create a new per-run log directory under an existing protected root.
+    /// Use an existing protected directory as the root for run output.
     pub fn create(
         root: &Path,
         run_id: &RunId,
@@ -339,8 +339,8 @@ impl Capture {
     }
 
     fn start(
-        stdout: impl LogSink,
-        stderr: impl LogSink,
+        stdout: impl OutputSink,
+        stderr: impl OutputSink,
         options: Options,
     ) -> Result<(Self, OutputWriters), SetupError> {
         let (out_reader, out_writer) = UnixStream::pair().map_err(|_| SetupError::Resources)?;
@@ -375,7 +375,7 @@ impl Capture {
     fn spawn(
         &mut self,
         reader: UnixStream,
-        sink: impl LogSink,
+        sink: impl OutputSink,
         stream: Stream,
     ) -> Result<(), SetupError> {
         let shared = self.shared.clone();
@@ -428,8 +428,8 @@ impl Capture {
         })
     }
 
-    /// Wait for both streams to end and both log files to be synchronized.
-    /// Close all local output writers before waiting; remote writers also need to close.
+    /// Close all local output writers before waiting. Remote writers must
+    /// also close for the workers to reach EOF and synchronize both output files.
     pub fn finish(mut self) -> Result<Report, CaptureError> {
         self.join();
         let report = self.report();

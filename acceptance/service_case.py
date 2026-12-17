@@ -83,7 +83,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
             return False
         wait_for(check, "daemon completion deadline")
 
-    def logs(run_id):
+    def output_directory(run_id):
         return service_root / "logs" / run_id
 
     def work(run_id):
@@ -99,10 +99,10 @@ def run(root, tools, account, fixture, user_command, port, mail):
             completed(first)
             _, _, second = submit()
             completed(second)
-            require(logs(first).is_dir(), "logs reclaimed before pressure")
+            require(output_directory(first).is_dir(), "output removed before storage pressure")
             _, _, third = submit()
             completed(third)
-            require(not logs(first).exists() and logs(second).is_dir(), "reclamation order differs")
+            require(not output_directory(first).exists() and output_directory(second).is_dir(), "output removal order differs")
             require(request("status", run_id=first)["result"] == "Success", "reclamation lost history")
 
             _, _, failed = submit("fail")
@@ -125,7 +125,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
             require(request("status", run_id=queued)["phase"] == "Queued", "A queued run started during review")
             require(len((work(interrupted) / "starts.jsonl").read_text().splitlines()) == 1,
                     "An interrupted run restarted")
-            require((logs(interrupted) / "stdout.log").stat().st_size == 11, "recovery lost protected output")
+            require((output_directory(interrupted) / "stdout.log").stat().st_size == 11, "recovery lost protected output")
             reviewed, = request("reviews")
             require(reviewed["run_id"] == interrupted, "wrong run needs review")
             request("acknowledge", acknowledgement_id="a" * 64, review=reviewed,
@@ -154,7 +154,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
             require(row == expected, "Planned shutdown changed a queued run or stopped the active run")
         require(database.execute("SELECT log_bytes FROM launches WHERE run_id=?", (first,)).fetchone() == (0,),
                 "reclamation did not release accounting")
-    require((logs(draining) / "stdout.log").read_bytes() == b"A02_STDOUT\n", "drained output is missing")
+    require((output_directory(draining) / "stdout.log").read_bytes() == b"A02_STDOUT\n", "drained output is missing")
     (evidence / "daemon.json").write_text(json.dumps({
         "status": "passed", "reclaimed": first, "interrupted": interrupted,
         "email_run_ids": [failed, interrupted],

@@ -1,4 +1,4 @@
-"""Check working tree file sizes and local links in Markdown documents."""
+"""Check working tree file sizes, domain terms and local Markdown links."""
 import os
 from pathlib import Path
 import re
@@ -7,6 +7,32 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 LIMIT = 20_000
+SOURCE = {".rs", ".py", ".ts", ".js", ".svelte", ".html", ".css", ".sh",
+          ".toml", ".yml", ".yaml", ".sql"}
+CAMEL_BOUNDARY = r"(?<=[a-z])(?=[A-Z])"
+
+
+def phrase(*words):
+    separator = rf"(?:\s+|{CAMEL_BOUNDARY})"
+    pattern = separator.join(f"(?i:{word})" for word in words)
+    return re.compile(rf"(?:\b|{CAMEL_BOUNDARY}){pattern}(?:\b|{CAMEL_BOUNDARY})")
+
+
+TERMS = {
+    phrase("queued", "tasks?|requests?"): "queued run",
+    phrase("missed", "runs?"): "missed occurrence",
+    phrase("execution", "retr(?:y|ies)"): "run again",
+    phrase("external", "reviews?"): "review external work",
+    phrase("run", "log", "limits?"): "output limit per run",
+}
+
+
+def terminology(path, lines):
+    for number, line in lines:
+        words = line.replace("-", " ").replace("_", " ")
+        for term, replacement in TERMS.items():
+            for match in term.finditer(words):
+                yield f"{path}:{number} replace '{match[0]}' with '{replacement}' (docs/GLOSSARY.md)"
 
 
 def files():
@@ -57,8 +83,15 @@ def problems():
         size = path.lstat().st_size
         if not exempt and size > LIMIT:
             yield f"{path} has {size} bytes. Split it into files of at most {LIMIT} bytes."
-        if path.suffix.lower() == ".md" and not path.is_symlink():
+        if path.is_symlink():
+            continue
+        if path.suffix.lower() == ".md":
             documents[path] = list(prose(path))
+            if not exempt:
+                yield from terminology(path, documents[path])
+        elif not exempt and path.suffix.lower() in SOURCE:
+            with path.open(encoding="utf-8") as source:
+                yield from terminology(path, enumerate(source, 1))
     anchors = {path: headings(lines) for path, lines in documents.items()}
     for path, lines in documents.items():
         for number, line in lines:
@@ -77,4 +110,4 @@ if __name__ == "__main__":
     errors = list(problems())
     if errors:
         sys.exit("\n".join(errors))
-    print("File sizes and local Markdown links passed.")
+    print("File sizes, domain terms and local Markdown links passed.")

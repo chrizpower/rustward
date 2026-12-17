@@ -228,16 +228,16 @@ evidence paths. Inspect both Rustward state and the test target where relevant.
 
 | ID | Action and conditions | Pass criteria |
 | --- | --- | --- |
-| A01 | Submit the local playbook through manual admission. Repeat the same submission key and payload | Both submissions identify one run. The playbook starts once, receives the expected typed values, writes the expected content, and completes with Success after local cleanup and output capture |
+| A01 | Submit the local playbook through manual admission. Retry submission with the same manual request key, task ID and submitted inputs | Both submissions identify one run. The playbook starts once, receives the expected typed values, writes the expected content, and completes with Success after local cleanup and output capture |
 | A02 | Run an ordinary command through the same admission and execution path | It completes with the expected result and output. No Ansible-specific branch or dependency is added to the execution core |
 | A03 | Run the playbook against the isolated SSH target using synthetic credentials | The expected target change is verified. Host-key verification remains enabled, no interactive input is needed, and the synthetic secret marker is absent from retained service data and output |
 | A04 | Cause a playbook task to fail. Separately make the target unreachable | Each run records Failure with exit evidence and useful output. Success is not reported. Local cleanup is confirmed before its execution slot is released |
 | A05 | Cancel a queued run. Separately cancel and time out active remote work at a known synchronization point | The queued run never starts. Active runs retain Cancellation or Timeout as applicable. All local children end before slot release. Uncertain external work blocks further dispatch pending review |
-| A06 | Kill the Rustward service after remote work starts, with another run queued. Restart it | Recovery preserves queued runs, does not automatically retry interrupted runs, and records Interruption where the normal result cannot be established. Uncertain external work blocks new starts. Acknowledgement requires local completion and review of current evidence |
+| A06 | Kill the Rustward service after remote work starts, with another run queued. Restart it | Recovery preserves queued runs, does not automatically retry interrupted runs, and records Interruption where the normal result cannot be established. Uncertain external work blocks new starts. The administrator can acknowledge the review only after completion and with unchanged evidence |
 | A07 | Start remote asynchronous work and interrupt its local controller while the remote action remains observable | Evidence distinguishes local cleanup from remote completion. Dispatch remains blocked while external work is uncertain. Review records what happened remotely or explicitly accepts remaining risk. It does not turn the interrupted result into Success |
 | A08 | Admit work with runtime A, then select runtime B before dispatch. Repeat while A is active | Queued and active runs retain A and its fixed code and dependencies. New admissions can select B. Removing a selected runtime causes explicit failure, with no substitution of B |
-| A09 | Generate output beyond the configured per-run limit | Retained output stays within the limit, truncation is recorded, output continues to drain, and the playbook does not block on full output pipes |
-| A10 | Inject a log-storage failure during active remote work, with another run queued | Admission and dispatch close, local stopping starts without requiring another successful database write, and no unsupported durable success is reported. Uncertain external work requires review under P06 |
+| A09 | Generate output beyond the configured output limit per run | Retained output stays within the limit, truncation is recorded, output continues to drain, and the playbook does not block on full output pipes |
+| A10 | Inject a storage failure while saving run output during active remote work, with another run queued | Admission and dispatch close, local stopping starts without requiring another successful database write, and no unsupported durable success is reported. Uncertain external work requires review under P06 |
 
 A01 and A02 establish the first local integration result. A03 through A10 are
 required before this acceptance test is complete. Existing generic tests still
@@ -255,7 +255,7 @@ integration tests against the same execution path.
 - **A05:** Use a fresh target and separate host pin. Active cases require a
   matching live marker with run ID, typed inputs, PID, and process start time.
   The timeout uses 60 real seconds from dispatch, with a 45-second startup
-  deadline and a two-second cleanup grace. Check both review blocks after
+  deadline and a two-second grace period. Check both review blocks after
   reopening the separate cancellation and timeout stores. Docker checks that
   the queued case marker is absent before and after. See
   `ssh-fixture/evidence/A05.json` and the two `stopping-*-fixture/` stores.
@@ -263,8 +263,8 @@ integration tests against the same execution path.
   matching remote marker. Check one start, retained invocation/cgroup identity,
   queued runs, and unknown historical output counts. For A07 independently
   confirm the same remote async process is still alive after local cleanup.
-  Acknowledge one completed run with the unchanged evidence. Confirm its
-  result stays Interruption and the queued run stays queued.
+  Acknowledge the review of one completed run with unchanged evidence.
+  Confirm its result stays Interruption and the queued run stays queued.
 - **A08:** Use separate prepared A and B runtime trees. Check the original
   snapshot, arguments, revisions, and fingerprint while A is queued, active,
   and complete. A third admission selects A before removal. Its failure must
@@ -273,11 +273,11 @@ integration tests against the same execution path.
 - **A09:** Emit 1 MiB on each stream remotely and require independent target
   completion evidence. The local capture retains exactly 65,536 bytes and
   records truncation and Success. Either stream can consume the allowance.
-- **A10:** Exhaust a private 1 MiB log tmpfs during a held SQLite write lock.
+- **A10:** Exhaust a private 1 MiB tmpfs for run output during a held SQLite write lock.
   Confirm the local unit stops and the gate closes before unlock, without a
   saved result. After unlock, require Interruption, failed output, review,
   and queued runs without a start. Confirm zero free bytes on the private
-  log filesystem. After stopping all writers, save both streams to
+  output filesystem. After stopping all writers, save both streams to
   `exported-logs/` and compare lengths and SHA-256 hashes with
   `evidence/A10-export.json`. A missing stream prevents a pass even when
   its expected length is zero.

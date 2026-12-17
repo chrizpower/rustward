@@ -21,7 +21,7 @@ use crate::{
 };
 
 const DATABASE: &str = "state.db";
-const LOGS: &str = "logs";
+const OUTPUT_DIRECTORY: &str = "logs";
 const MANIFEST: &str = "manifest.json";
 const USAGE: &str = "Usage:
   rustward state backup <rustward.toml> <new-backup-directory>
@@ -142,7 +142,7 @@ fn backup(config: &Path, target: &Path) -> Result<(), String> {
     let config = config::load(config).map_err(message)?;
     let storage = &config.service().storage;
     let _lock = lock_database(&storage.state_database)?;
-    let logs = WorkRoot::open(&storage.log_directory).map_err(message)?;
+    let output_root = WorkRoot::open(&storage.log_directory).map_err(message)?;
     let stage = files::stage(target)?;
     let database = stage.path().join(DATABASE);
     snapshot(&storage.state_database, &database).map_err(state_error)?;
@@ -163,7 +163,11 @@ fn backup(config: &Path, target: &Path) -> Result<(), String> {
 
     let mut manifest = files::Manifest::new();
     manifest.insert(DATABASE.to_owned(), files::file(&database, None)?);
-    files::logs(&logs, &stage.path().join(LOGS), &mut manifest)?;
+    files::copy_run_output(
+        &output_root,
+        &stage.path().join(OUTPUT_DIRECTORY),
+        &mut manifest,
+    )?;
     for (id, expected) in protected {
         if output_bytes(&manifest, &id) != expected as u64 {
             return Err(format!("Protected output is incomplete for run {id}"));
@@ -176,7 +180,7 @@ fn backup(config: &Path, target: &Path) -> Result<(), String> {
 fn restore(source: &Path, target: &Path) -> Result<(), String> {
     WorkRoot::open(source).map_err(message)?;
     let expected = files::read_manifest(&source.join(MANIFEST))?;
-    let logs = WorkRoot::open(source.join(LOGS)).map_err(message)?;
+    let output_root = WorkRoot::open(source.join(OUTPUT_DIRECTORY)).map_err(message)?;
     let stage = files::stage(target)?;
     let database = stage.path().join(DATABASE);
     let mut actual = files::Manifest::new();
@@ -184,7 +188,11 @@ fn restore(source: &Path, target: &Path) -> Result<(), String> {
         DATABASE.to_owned(),
         files::file(&source.join(DATABASE), Some(&database))?,
     );
-    files::logs(&logs, &stage.path().join(LOGS), &mut actual)?;
+    files::copy_run_output(
+        &output_root,
+        &stage.path().join(OUTPUT_DIRECTORY),
+        &mut actual,
+    )?;
     if actual != expected {
         return Err("Backup contents differ from the manifest".into());
     }
@@ -203,7 +211,7 @@ fn restore(source: &Path, target: &Path) -> Result<(), String> {
 fn output_bytes(manifest: &files::Manifest, id: &str) -> u64 {
     ["stdout.log", "stderr.log"]
         .iter()
-        .filter_map(|stream| manifest.get(&format!("logs/{id}/{stream}")))
+        .filter_map(|stream| manifest.get(&format!("{OUTPUT_DIRECTORY}/{id}/{stream}")))
         .map(|entry| entry.bytes)
         .sum()
 }

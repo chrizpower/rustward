@@ -207,7 +207,7 @@ def run(preview, directory):
         stop(rustward)
         require(rustward.returncode == 0, "Pilot service did not stop cleanly")
         wait_for(lambda: delivered("RustwardUnavailable"), "SMTP did not receive the outage alert")
-        require("RustwardUnhealthy" not in observed, "An operator pause or review emitted a health alert")
+        require("RustwardUnhealthy" not in observed, "An administrator pause or review emitted a health alert")
     report = {"status": "passed", "recipient": RECIPIENT, "delivered": sorted(observed)}
     (directory / "pilot-alerts.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))

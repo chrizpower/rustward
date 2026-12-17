@@ -107,7 +107,7 @@
       }
       let saved = readSession<Pending>(stash);
       if (saved && JSON.stringify(saved.inputs) !== JSON.stringify(inputs)) {
-        throw new ApiError('Restore the pending submission values before retrying.');
+        throw new ApiError('Restore the submitted inputs before you retry the submission.');
       }
       if (!saved) {
         saved = { key: (await control('issue_key', {})).key, inputs };
@@ -157,7 +157,7 @@
       <TaskInput input={field.input} bind:value={field.value} bind:empty={field.empty} error={errors.find(error => error.id === field.input.id)?.message} />
     {/each}
     {#if pending}
-      <p class="muted">Retry the pending submission with the same values.</p>
+      <p class="muted">Retry with the same inputs. If Rustward accepted the request, you will get the same run ID.</p>
     {/if}
     <button type="submit" class="primary" disabled={busy}>{submitLabel}</button>
   </form>

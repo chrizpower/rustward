@@ -165,14 +165,17 @@ fn put_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn fingerprint(task_id: &str, values: &BTreeMap<String, Value>) -> Result<Vec<u8>, Error> {
-    if values.len() > 256 {
+fn fingerprint(
+    task_id: &str,
+    submitted_inputs: &BTreeMap<String, Value>,
+) -> Result<Vec<u8>, Error> {
+    if submitted_inputs.len() > 256 {
         return Err(Error::TooLarge);
     }
     let mut bytes = b"rustward-request-v1".to_vec();
     put_text(&mut bytes, task_id)?;
-    bytes.extend_from_slice(&(values.len() as u64).to_be_bytes());
-    for (id, value) in values {
+    bytes.extend_from_slice(&(submitted_inputs.len() as u64).to_be_bytes());
+    for (id, value) in submitted_inputs {
         put_text(&mut bytes, id)?;
         match value {
             Value::String(text) => {
@@ -490,10 +493,10 @@ impl Store {
         key: &str,
         config: &Config,
         task_id: &str,
-        submitted_values: &BTreeMap<String, Value>,
+        submitted_inputs: &BTreeMap<String, Value>,
         runtime_id: &str,
     ) -> Result<Admission, Error> {
-        self.admit_with_gate(key, config, task_id, submitted_values, runtime_id, false)
+        self.admit_with_gate(key, config, task_id, submitted_inputs, runtime_id, false)
     }
 }
 
@@ -501,7 +504,7 @@ fn insert_run(
     transaction: &rusqlite::Transaction<'_>,
     config: &Config,
     task_id: &str,
-    submitted_values: &BTreeMap<String, Value>,
+    submitted_inputs: &BTreeMap<String, Value>,
     runtime_id: &str,
     limit: u32,
 ) -> Result<String, Error> {
@@ -509,11 +512,11 @@ fn insert_run(
         return Err(Error::InvalidRuntime);
     }
     let arguments = config
-        .arguments(task_id, submitted_values)
+        .arguments(task_id, submitted_inputs)
         .map_err(|_| Error::InvalidInputs)?;
-    let (snapshot, config_snapshot) = config.admission_snapshot(task_id);
+    let (task_snapshot, definitions_snapshot) = config.admission_snapshot(task_id);
     let arguments = serde_json::to_string(&arguments).unwrap();
-    if snapshot.len() + arguments.len() > 1024 * 1024 {
+    if task_snapshot.len() + arguments.len() > 1024 * 1024 {
         return Err(Error::TooLarge);
     }
     let count: u32 = transaction
@@ -530,7 +533,7 @@ fn insert_run(
     transaction.execute(
         "INSERT INTO runs (run_id, task_id, task_snapshot, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase, admitted_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)",
-        params![run_id, task_id, snapshot, revision(b"rustward-definition-v1", &snapshot), revision(b"rustward-configuration-v2", &config_snapshot), serde_json::to_string(submitted_values).unwrap(), arguments, runtime_id, utc_ms()?]
+        params![run_id, task_id, task_snapshot, revision(b"rustward-definition-v1", &task_snapshot), revision(b"rustward-configuration-v2", &definitions_snapshot), serde_json::to_string(submitted_inputs).unwrap(), arguments, runtime_id, utc_ms()?]
     ).map_err(storage)?;
     if let Some(policy) = config.repository_policy(task_id) {
         transaction

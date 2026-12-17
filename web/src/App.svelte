@@ -179,7 +179,7 @@
       {:else if section === 'schedule'}
         <ScheduleDetails {id} {actions} updated={message => finish(at, message)} />
       {:else if section === 'reviews'}
-        <h1>Review</h1>
+        <h1>Review external work</h1>
         <PagedList {actions} empty="No pending reviews." more="Show more reviews" pageSize={10}
           load={(after: string | undefined, signal) => control('reviews', { after: after ?? null }, signal)} cursor={review => review.run_id}>
           {#snippet row(review)}

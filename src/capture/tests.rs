@@ -61,7 +61,7 @@ impl Write for Sink {
         }
     }
 }
-impl LogSink for Sink {
+impl OutputSink for Sink {
     fn sync(&mut self) -> io::Result<()> {
         self.state.lock().unwrap().syncs += 1;
         if self.failure == Some(FailureKind::Sync) {
@@ -308,7 +308,7 @@ fn nonblocking_completion_waits_for_sync_while_monitor_remains_available() {
             Ok(())
         }
     }
-    impl LogSink for HeldSync {
+    impl OutputSink for HeldSync {
         fn sync(&mut self) -> io::Result<()> {
             self.entered.send(()).unwrap();
             self.release.recv().unwrap();

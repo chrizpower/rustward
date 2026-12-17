@@ -129,9 +129,18 @@ fn missing_unit_does_not_release_capacity_and_release_failure_requires_review() 
     assert!(!c.record(&id).unwrap().unwrap().cleanup_confirmed);
     f.ended(&id);
     f.fake.0.lock().unwrap().release_failure = true;
-    c.tick(Instant::now()).unwrap();
+    let now = Instant::now();
+    c.tick(now).unwrap();
     assert_eq!(c.active_runs(), 1);
+    assert_eq!(
+        c.cleanup_status(&id, Instant::now()).map(|s| s.reason),
+        Some("unit_release")
+    );
     f.fake.0.lock().unwrap().release_failure = false;
+    c.tick(now + Duration::from_millis(99)).unwrap();
+    assert!(f.fake.0.lock().unwrap().released.is_empty());
+    c.tick(now + Duration::from_millis(100)).unwrap();
+    assert_eq!(f.fake.0.lock().unwrap().released.len(), 1);
     completed(&mut c, &id);
     assert!(c.record(&id).unwrap().unwrap().review_required);
 }
@@ -242,7 +251,7 @@ fn unfinished_output_recovery_never_supports_success_and_missing_files_require_r
         );
         c.tick(Instant::now()).unwrap();
     }
-    fs::remove_file(f.preparation.logs.join(&id).join("stderr.log")).unwrap();
+    fs::remove_file(f.preparation.output_root.join(&id).join("stderr.log")).unwrap();
     f.ended(&id);
     f.safety = Safety::default();
     let mut c = f.controller(Limits::default());

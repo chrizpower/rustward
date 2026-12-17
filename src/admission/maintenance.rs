@@ -180,7 +180,10 @@ impl Store {
         })
     }
 
-    pub(crate) fn begin_restore(&mut self, log_bytes: impl Fn(&str) -> u64) -> Result<(), Error> {
+    pub(crate) fn begin_restore(
+        &mut self,
+        output_bytes: impl Fn(&str) -> u64,
+    ) -> Result<(), Error> {
         self.perform(|db| {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -218,7 +221,7 @@ impl Store {
                     .map_err(storage)?
             };
             for id in active {
-                let bytes = i64::try_from(log_bytes(&id)).map_err(|_| Error::Storage)?;
+                let bytes = i64::try_from(output_bytes(&id)).map_err(|_| Error::Storage)?;
                 if tx
                     .execute(
                         "UPDATE launches SET log_bytes=?2 WHERE run_id=?1",

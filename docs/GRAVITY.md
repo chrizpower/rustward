@@ -100,7 +100,7 @@ decision on 2026-11-20.
   backups and rollback copies. Rustward cannot guarantee historical replay.
   After reclamation, allow one preparation retry for the same commit before
   launch. The run deadline still applies. P02 governs interrupted runs.
-- **Shared Python environments:** The operator prepares them offline.
+- **Shared Python environments:** The administrator prepares them offline.
   Dispatch pins the active version per run.
 - **Reason and cost:** Keep runtimes stable and pick up branch updates while
   queued. Dispatch needs remote access. Referenced trees need storage.
@@ -108,17 +108,17 @@ decision on 2026-11-20.
   Verify the admitted runtime and the commit selected at dispatch.
 - **Revisit:** Other automatic preparation or mutable code requires a decision.
 
-### P06: Stop on state or log storage failure
+### P06: Stop on state or run output storage failure
 
 - **Type and status:** Principle; accepted in this interview.
-- **Rule:** If state or log storage fails, close admission and dispatch and stop
+- **Rule:** If state or run output storage fails, close admission and dispatch and stop
   active local work. Require review when external work is uncertain. Do not
-  report a durable success without evidence. Discard output beyond the log
-  limit and keep draining both streams. This truncation is normal.
+  report a durable success without evidence. Discard output beyond the output
+  limit per run and keep draining both streams. This truncation is normal.
 - **Reason and cost:** Prevent unrecorded execution and continued loss of
   evidence. A storage fault can interrupt useful work. Letting active runs
   finish would reduce interruptions but can lose their results.
-- **Check:** Inject metadata and log write failures. Confirm admission and
+- **Check:** Inject metadata and output write failures. Confirm admission and
   dispatch close and local stopping does not depend on another successful
   database write. Check output flooding separately from storage faults.
 - **Revisit:** Changing how Rustward stops active runs requires an explicit decision.
@@ -126,21 +126,21 @@ decision on 2026-11-20.
 ### P07: Enforce configurable resource bounds
 
 - **Type and status:** Principle; defaults accepted in this interview.
-- **Rule:** Start with one active run, a queue of 100 runs, a 10 MiB log
-  limit per run, a 1 GiB aggregate retained-log limit, and 30-day retention.
-  Retention cleanup must preserve queued and active run records and records
-  needed for unresolved external review. Completed history can expire. Protect
-  retained review output until acknowledgement. Reserve the full per-run log
-  allowance before dispatch. Reclaim eligible completed logs in completion
-  order to make room. Keep the run queued if protected output and existing
-  reservations leave too little capacity.
+- **Rule:** Start with one active run, a queue of 100 runs, a 10 MiB output
+  limit per run, a 1 GiB total output limit, and 30-day retention.
+  Retention must preserve queued and active run records and records
+  needed to review external work. Completed history can expire. Protect
+  retained review output until acknowledgement. Reserve the full output limit
+  per run at dispatch. Remove eligible output in completion order to make room.
+  Keep the run queued if protected output and existing reservations leave too
+  little capacity.
   Make these limits configurable and enforce them. Metadata and transient
   buffers also need bounds; their values remain open. Exception accepted by the
   user on 2026-11-08: compact records for admitted manual request keys remain
   indefinitely with no fixed storage ceiling. Monitor their cumulative growth.
   Other metadata bounds and P06 storage-failure behavior still apply.
 - **Reason and cost:** Prevent task activity from exhausting service resources.
-  Bounds can reject requests or remove retained output. Protected logs can block
+  Bounds can reject requests or remove retained output. Protected output can block
   dispatch. Permanent key records grow with admissions and require monitoring.
 - **Check:** Exercise queue saturation, output flooding, and retention under
   load. Measure rather than infer memory and response-time behavior.
@@ -158,7 +158,7 @@ before completing the change.
 
 The user accepted these rules on 2026-11-08.
 
-Use separate service configuration, one TOML file per task, and one TOML file per
+Use separate service settings, one TOML file per task, and one TOML file per
 schedule. TOML is the sole source of definitions; SQLite retains runtime state.
 Allow nested folders in both definition roots. Derive IDs from relative paths
 without `.toml`, with separate task and schedule scopes. Each component starts
@@ -178,24 +178,29 @@ identity changes, not cosmetic edits. Check nested equal basenames, invalid
 references, symlinks, rejected updates, and preservation of admitted runs.
 A change to definition ownership or identity requires a new user decision.
 
+Task revisions include the ID and task label. Argument order matters.
+Comments, whitespace, TOML key order and explicit values equal to defaults
+do not change the revision. The revision of task and schedule definitions
+excludes service settings and definition roots.
+
 ## Accepted telemetry scope
 
 On 2026-11-08, the user accepted structured service logs and private
 Prometheus-compatible `/metrics` for monitoring. Keep run output and sensitive
 data out of service logs. Use bounded metric labels and keep the endpoint
-private and read-only. P06 governs state and task-log failures. Production
+private and read-only. P06 governs state and run output failures. Production
 collection belongs in the deployment repository.
 
 ## Accepted operational controls
 
 The user accepted these effects in the glossary interview on 2026-11-08:
 
-- Schedule pause stops new scheduled requests and records known occurrences as
-  skipped. Manual requests and queued runs remain eligible. Resume does not replay
+- Pausing scheduling stops new scheduled requests. Rustward records known
+  occurrences as skipped. Manual requests and queued runs remain eligible. Resume does not replay
   skipped occurrences. A known pause alone is not a schedule gap.
-- Dispatch pause stops new starts without stopping active runs or closing admission.
-- Admission closed rejects requests from all triggers. By itself, it does not stop
-  queued runs from dispatching or stop active runs.
+- Pausing dispatch prevents new starts without stopping active runs or closing admission.
+- Closing admission rejects new requests from all triggers. By itself it
+  leaves queued runs eligible for dispatch and active runs unaffected.
 
 The controls can be combined. Other safety blocks still apply.
 See [the glossary](GLOSSARY.md).
@@ -230,16 +235,16 @@ from old generations. Normal restart preserves the issuer generation.
 | Source and trigger | Component and conditions | Required response and success measure |
 | --- | --- | --- |
 | P02: Service dies during external work | Recovery; one run is active and others are queued | Keep queued runs blocked until acknowledgement. Do not retry interrupted runs automatically. |
-| P02: Operator requests planned maintenance | Dispatch; a run is active | Pause new starts; finish active runs before restart |
+| P02: Administrator requests planned maintenance | Dispatch; a run is active | Pause new starts; finish active runs before restart |
 | P03: Prepared runtime changes | Queue and executor; admitted runs remain queued | Queued runs retain the original runtime. New admissions can select the new runtime. |
-| P06: A write fails | State or log storage; a run is active | Close admission and dispatch; stop local work; require review if external work is uncertain |
-| P07: Output exceeds 10 MiB | Log capture; default limits apply | Mark truncation, continue draining, and keep buffers and retained output bounded |
-| P02: Administrator accepts remaining risk | Review; an interrupted run has incomplete external evidence and dispatch is paused | Record evidence, uncertainty, affected runs, and reason; retain interrupted result; dispatch pause still prevents starts |
-| P07: Retention age expires | History cleanup; an interrupted run needs external review | Preserve the review record; do not treat age alone as permission to delete it |
+| P06: A write fails | State or run output storage; a run is active | Close admission and dispatch; stop local work; require review if external work is uncertain |
+| P07: Output exceeds 10 MiB | Output capture; default limits apply | Mark truncation, continue draining, and keep buffers and retained output bounded |
+| P02: Administrator accepts remaining risk | Review; an interrupted run has incomplete external evidence and dispatch is paused | Record evidence, uncertainty, affected runs, and reason; retain interrupted result; dispatch stays paused |
+| P07: Retention age expires | History cleanup; an interrupted run needs review of external work | Preserve the review record; do not treat age alone as permission to delete it |
 | Accepted controls: Schedule is paused | Scheduler; a due occurrence is known and evaluation remains reliable | Record a skipped occurrence, not a gap; do not replay it on resume |
 | Admission contract: Old request is retried | Admission; run history is deleted but its permanent key record remains | Return original run ID and history-removed response; create no new run |
 | Restore contract: Backup lacks a later admission | Restored service; old-generation key is unknown | Reject the key; create no run; keep restored queued runs blocked for review |
-| Retention contract: Protected logs fill allowance | Dispatch; a queued run cannot reserve its full log limit | Keep the run queued, report the block, and preserve protected output |
+| Retention contract: Protected output fills the total output limit | Dispatch; a queued run cannot reserve its full output limit | Keep the run queued, report the block, and preserve protected output |
 | Confirmed scope: Service misses cron times | Scheduler restarts after downtime | Execute no missed occurrence; report the gap and select a future occurrence |
 
 ## Release and production boundaries
@@ -284,8 +289,7 @@ adapted to software terminology.
 ### Decision history
 
 The user accepted C01, P01, P02, P03, P06 and P07 on 2026-11-07.
-P02 replaces the proposal to stop active runs during planned shutdown
-with draining. The user also requested separate glossary maintenance rules.
+P02 lets active runs finish during planned shutdown. The user also requested separate glossary maintenance rules.
 
 On 2026-11-08 the user accepted the glossary, execution contracts and
 document roles. The following decisions apply.
@@ -293,15 +297,16 @@ document roles. The following decisions apply.
 - P02 permits acknowledgement of remaining risk. Keep operational controls
   separate and require restore review. The P07 permanent request key exception
   replaces expiry. Other bounds and P06 still apply.
-- Use TOML in place of YAML and `toml::Value` for submitted values. Preserve
+- Use TOML in place of YAML and `toml::Value` for submitted inputs. Preserve
   version 1 task fields, domain rules, stored identities and normalized
   snapshots. Workloads own their external formats, including Ansible inventory.
 - Apply the [file layout and identity rules](#accepted-configuration-ownership-and-identity).
-  Normalize configuration revisions without service settings. Preserve stored
-  revisions and request identity across schema changes.
+  Exclude service settings from the revision of task and schedule definitions.
+  Preserve stored revisions and request identity across schema changes.
 - Use the [UTC cron subset](#admission-and-scheduling), FIFO and `NotQueued`
   for cancellation races. Require conservative recovery and cleanup evidence.
-- Start the execution timeout at dispatch. Allow separate cleanup grace.
+- Start the timeout at dispatch. New tasks default to one hour. Allow a
+  separate grace period.
   The first durable result wins unless incomplete output changes Success
   to Interruption and requires review.
 - Use the P01 user manager and a synthetic test adapter. Require isolated
@@ -311,3 +316,9 @@ On 2026-11-09 the user accepted [one review note for one completed run](ARCHITEC
 with unchanged evidence. Bind the service, manager, runtime policy and private
 roots to one non-root UID. Allow no new privileges or capabilities. Pin host
 dependencies and use a clean environment. Preserve history.
+
+The user selected shared Python environments on 2026-12-01 and run numbers,
+queue time and run duration on 2026-12-14. On 2026-12-17 the user selected
+cleanup time since observation or recovery and approved the revised glossary.
+Use the same terms for user actions, implementation and tests. Keep existing
+interface names for compatibility.

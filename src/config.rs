@@ -41,14 +41,14 @@ struct TaskDefinition {
     inputs: Vec<InputDeclaration>,
     #[serde(default = "default_timeout")]
     timeout_seconds: u32,
-    #[serde(default = "default_grace")]
+    #[serde(default = "default_grace_period")]
     cleanup_grace_seconds: u32,
 }
 
 fn default_timeout() -> u32 {
     3600
 }
-fn default_grace() -> u32 {
+fn default_grace_period() -> u32 {
     30
 }
 
@@ -279,19 +279,19 @@ impl Config {
         )
     }
 
-    /// Validate submitted values and generate one argument per configured entry.
-    /// Missing values use defaults. Errors do not include submitted values.
+    /// Each argument entry produces one argument, including repeated input references.
+    /// Missing inputs use defaults. Errors omit submitted inputs.
     pub fn arguments(
         &self,
         task_id: &str,
-        values: &BTreeMap<String, Value>,
+        submitted_inputs: &BTreeMap<String, Value>,
     ) -> Result<Vec<String>, String> {
         let task = self
             .tasks
             .iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| format!("task {task_id}: unknown task ID"))?;
-        let input_values = task.validate_submitted_values(values)?;
+        let input_values = task.validate_submitted_inputs(submitted_inputs)?;
         Ok(task
             .arguments
             .iter()
@@ -351,7 +351,7 @@ impl Config {
                 "credential_file": task.credential_file,
                 "arguments": task.arguments,
                 "timeout": {"seconds": task.timeout_seconds, "matches_default": task.timeout_seconds == default_timeout()},
-                "cleanup_grace": {"seconds": task.cleanup_grace_seconds, "matches_default": task.cleanup_grace_seconds == default_grace()},
+                "cleanup_grace": {"seconds": task.cleanup_grace_seconds, "matches_default": task.cleanup_grace_seconds == default_grace_period()},
             });
             if let Some(name) = &task.python_environment {
                 view["definition"]["python_environment"] = serde_json::json!(name);
@@ -364,7 +364,7 @@ impl Config {
     pub(crate) fn input_errors(
         &self,
         id: &str,
-        submitted: &BTreeMap<String, Value>,
+        submitted_inputs: &BTreeMap<String, Value>,
     ) -> BTreeMap<String, &'static str> {
         let Some(task) = self.tasks.iter().find(|task| task.id == id) else {
             return BTreeMap::new();
@@ -372,7 +372,7 @@ impl Config {
         task.inputs
             .iter()
             .filter_map(|input| {
-                let error = input.resolve(submitted.get(&input.id)).err()?;
+                let error = input.resolve(submitted_inputs.get(&input.id)).err()?;
                 let message = match error {
                     "missing required input" => "Enter a value.",
                     "value is not a declared choice" => "Select one of the available values.",
@@ -401,12 +401,12 @@ impl Config {
 }
 
 impl TaskDefinition {
-    fn validate_submitted_values<'a>(
+    fn validate_submitted_inputs<'a>(
         &'a self,
-        submitted_values: &'a BTreeMap<String, Value>,
+        submitted_inputs: &'a BTreeMap<String, Value>,
     ) -> Result<BTreeMap<&'a str, &'a Value>, String> {
         let task_id = &self.id;
-        for id in submitted_values.keys() {
+        for id in submitted_inputs.keys() {
             if !self.inputs.iter().any(|input| input.id == *id) {
                 return Err(format!("task {task_id}: input {id}: undeclared input"));
             }
@@ -415,7 +415,7 @@ impl TaskDefinition {
         for input in &self.inputs {
             let fail = |message| format!("task {task_id}: input {}: {message}", input.id);
             if let Some(value) = input
-                .resolve(submitted_values.get(&input.id))
+                .resolve(submitted_inputs.get(&input.id))
                 .map_err(fail)?
             {
                 input_values.insert(input.id.as_str(), value);

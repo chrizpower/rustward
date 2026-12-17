@@ -37,7 +37,7 @@ fn captures_arguments_output_and_completion_in_order() {
     assert_eq!(evidence.stdout.observed_bytes, Some(16));
     assert_eq!(evidence.stderr.retained_bytes, 15);
     assert_eq!(
-        fs::read(f.preparation.logs.join(&id).join("stdout.log")).unwrap(),
+        fs::read(f.preparation.output_root.join(&id).join("stdout.log")).unwrap(),
         b"synthetic output"
     );
     assert_eq!(f.fake.0.lock().unwrap().released, [id]);
@@ -125,6 +125,10 @@ fn canceled_preparation_never_launches_and_keeps_its_slot_until_io_returns() {
     until(|| f.preparation.entered.load(Ordering::Acquire));
     c.cancel_active(&id).unwrap();
     c.tick(Instant::now()).unwrap();
+    assert_eq!(
+        c.cleanup_status(&id, Instant::now()).map(|s| s.reason),
+        Some("preparation")
+    );
     assert_eq!(c.active_runs(), 1);
     f.preparation.hold.store(false, Ordering::Release);
     until(|| {
@@ -139,7 +143,7 @@ fn canceled_preparation_never_launches_and_keeps_its_slot_until_io_returns() {
 }
 
 #[test]
-fn recovery_synchronizes_partial_logs_without_starting_again() {
+fn recovery_synchronizes_partial_output_without_starting_again() {
     let mut f = Fixture::new();
     let (_, id) = f.admit();
     {
@@ -185,7 +189,7 @@ fn complete_for_retention(f: &Fixture, c: &mut Controller<Fake>, id: &str) {
 }
 
 #[test]
-fn reclaims_only_the_oldest_logs_needed_for_dispatch() {
+fn removes_only_the_oldest_output_needed_for_dispatch() {
     let mut f = Fixture::new();
     let (_, oldest) = f.admit();
     let (_, newer) = f.admit();
@@ -199,8 +203,14 @@ fn reclaims_only_the_oldest_logs_needed_for_dispatch() {
     complete_for_retention(&f, &mut c, &oldest);
     complete_for_retention(&f, &mut c, &newer);
     complete_for_retention(&f, &mut c, &queued);
-    assert!(!f.preparation.logs.join(&oldest).exists());
-    assert!(f.preparation.logs.join(&newer).join("stdout.log").is_file());
+    assert!(!f.preparation.output_root.join(&oldest).exists());
+    assert!(
+        f.preparation
+            .output_root
+            .join(&newer)
+            .join("stdout.log")
+            .is_file()
+    );
     assert_eq!(
         c.run_state(&oldest).unwrap().unwrap().result,
         Some(RunResult::Success)
@@ -236,7 +246,7 @@ fn keeps_review_output_when_dispatch_is_blocked() {
     ));
     assert!(
         f.preparation
-            .logs
+            .output_root
             .join(&protected)
             .join("stdout.log")
             .is_file()
@@ -258,7 +268,7 @@ fn deletion_failure_keeps_the_charge_and_restart_retries_partial_removal() {
         retained_log_bytes: 40,
         ..Limits::default()
     };
-    let directory = f.preparation.logs.join(&old);
+    let directory = f.preparation.output_root.join(&old);
     let stderr = directory.join("stderr.log");
     {
         let mut c = f.controller(limits);
@@ -312,7 +322,7 @@ fn rolled_back_claim_retries_after_durable_file_removal() {
             c.start_next(),
             Err(crate::controller::Error::State(admission::Error::Storage))
         ));
-        assert!(!f.preparation.logs.join(&old).exists());
+        assert!(!f.preparation.output_root.join(&old).exists());
     }
     db.execute_batch("DROP TRIGGER reject_claim").unwrap();
     f.safety = Safety::default();
@@ -327,7 +337,7 @@ fn rolled_back_claim_retries_after_durable_file_removal() {
 }
 
 #[test]
-fn insufficient_reclaimable_output_leaves_existing_logs_intact() {
+fn insufficient_space_leaves_retained_output_intact() {
     let mut f = Fixture::new();
     let (_, complete) = f.admit();
     let (_, active) = f.admit();
@@ -350,7 +360,7 @@ fn insufficient_reclaimable_output_leaves_existing_logs_intact() {
     );
     assert!(
         f.preparation
-            .logs
+            .output_root
             .join(&complete)
             .join("stdout.log")
             .is_file()
@@ -361,4 +371,104 @@ fn insufficient_reclaimable_output_leaves_existing_logs_intact() {
     });
     f.ended(&active);
     completed(&mut c, &active);
+}
+
+#[test]
+fn cleanup_reports_the_current_wait_until_output_closes() {
+    let mut f = Fixture::new();
+    let (_, id) = f.admit();
+    let mut c = f.controller(Limits::default());
+    c.set_paused(false).unwrap();
+    c.start_next().unwrap();
+    started(&mut c, &f);
+    assert_eq!(
+        c.cleanup_status(&id, Instant::now()).map(|s| s.reason),
+        None
+    );
+    let writer = f.fake.0.lock().unwrap().writers[&id].0.try_clone().unwrap();
+    let start = Instant::now();
+    for (ms, state, reason) in [
+        (0, ExecutionState::Exited, "unit_stop"),
+        (2400, ExecutionState::Stopping, "local_processes"),
+        (6300, ExecutionState::Ended, "local_cleanup"),
+    ] {
+        f.fake.0.lock().unwrap().observations.insert(
+            id.clone(),
+            Observation::Known {
+                identity: identity(),
+                state,
+                exit: Some(ProcessExit::Code(0)),
+                cleanup: Cleanup::Pending,
+            },
+        );
+        let now = start + Duration::from_millis(ms);
+        c.tick(now).unwrap();
+        let status = c.cleanup_status(&id, now).unwrap();
+        assert_eq!(status.reason, reason);
+        assert_eq!(status.elapsed_ms, ms);
+        assert!(!status.recovered);
+        assert_eq!(
+            c.run_state(&id).unwrap().unwrap().phase,
+            RunPhase::CleaningUp
+        );
+        assert!(f.fake.0.lock().unwrap().released.is_empty());
+    }
+    f.ended(&id);
+    c.tick(start + Duration::from_secs(7)).unwrap();
+    assert_eq!(
+        c.cleanup_status(&id, Instant::now()).map(|s| s.reason),
+        Some("output_capture")
+    );
+    assert_eq!(c.active_runs(), 1);
+    drop(writer);
+    completed(&mut c, &id);
+    assert!(c.cleanup_status(&id, Instant::now()).is_none());
+    assert_eq!(
+        c.run_state(&id).unwrap().unwrap().result,
+        Some(RunResult::Success)
+    );
+}
+
+#[test]
+fn recovered_cleanup_reports_elapsed_time_and_retries_unchanged_observations() {
+    let mut f = Fixture::new();
+    let (_, id) = f.admit();
+    {
+        let mut c = f.controller(Limits::default());
+        c.set_paused(false).unwrap();
+        c.start_next().unwrap();
+        started(&mut c, &f);
+        c.cancel_active(&id).unwrap();
+        c.tick(Instant::now()).unwrap();
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let telemetry = crate::telemetry::Telemetry::start(move |bytes| {
+        let value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        if value["event"] == "cleanup_pending" {
+            sender.send(value).unwrap();
+        }
+        Ok(())
+    })
+    .unwrap();
+    f.safety = Safety::observed(telemetry);
+    let mut c = f.controller(Limits::default());
+    let start = Instant::now();
+    c.tick(start).unwrap();
+    let status = c.cleanup_status(&id, start).unwrap();
+    assert_eq!(status.elapsed_ms, 0);
+    assert!(status.recovered);
+    let now = start + Duration::from_secs(5);
+    c.tick(now).unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(event["run_id"], id);
+    assert_eq!(event["reason"], "unit_exit");
+    assert_eq!(event["elapsed_ms"], 5000);
+    assert_eq!(event["recovered"], true);
+    f.ended(&id);
+    c.tick(now + Duration::from_millis(99)).unwrap();
+    assert!(f.fake.0.lock().unwrap().released.is_empty());
+    c.tick(now + Duration::from_millis(100)).unwrap();
+    assert_eq!(f.fake.0.lock().unwrap().released.len(), 1);
+    completed(&mut c, &id);
+    assert_eq!(f.fake.0.lock().unwrap().launches.len(), 1);
 }

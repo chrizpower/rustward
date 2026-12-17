@@ -62,7 +62,7 @@ fn private_file(path: &Path) -> Result<File, String> {
         || meta.nlink() != 1
         || meta.mode() & 0o7777 != 0o600
     {
-        return Err("Invalid backup or log file".into());
+        return Err("Invalid backup or output file".into());
     }
     Ok(file)
 }
@@ -105,7 +105,7 @@ pub(super) fn file(source: &Path, target: Option<&Path>) -> Result<Entry, String
     })
 }
 
-pub(super) fn logs(
+pub(super) fn copy_run_output(
     source: &WorkRoot,
     target: &Path,
     manifest: &mut Manifest,
@@ -121,7 +121,7 @@ pub(super) fn logs(
             entry
                 .file_name()
                 .to_str()
-                .ok_or("Invalid log directory name")?,
+                .ok_or("Invalid output directory name")?,
         )
         .map_err(message)?;
         WorkRoot::open(entry.path()).map_err(message)?;
@@ -133,12 +133,15 @@ pub(super) fn logs(
         for stream in fs::read_dir(entry.path()).map_err(message)? {
             let stream = stream.map_err(message)?;
             let name = stream.file_name();
-            let name = name.to_str().ok_or("Invalid log name")?;
+            let name = name.to_str().ok_or("Invalid output file name")?;
             if !matches!(name, "stdout.log" | "stderr.log") {
-                return Err("Unexpected entry in log directory".into());
+                return Err("Unexpected entry in output directory".into());
             }
             let hash = file(&stream.path(), Some(&output.join(name)))?;
-            manifest.insert(format!("logs/{}/{name}", id.as_str()), hash);
+            manifest.insert(
+                format!("{}/{}/{name}", super::OUTPUT_DIRECTORY, id.as_str()),
+                hash,
+            );
         }
         sync_directory(&output)?;
     }

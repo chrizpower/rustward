@@ -4,11 +4,23 @@ import json
 from pathlib import Path
 from secrets import token_hex
 import subprocess
+import time
 
 from pilot_alerts import stop
 from prepare import create_root
 from service_case import control, require, wait_for
 from ssh_credentials import encrypt, scan
+
+
+def check_running_events(log, failed, pending, cancelled):
+    records = [json.loads(line) for line in log.read_text().splitlines() if line.startswith('{"timestamp_ms":')]
+    for identity in (failed, pending, cancelled):
+        events = {record["event"] for record in records if record.get("run_id") == identity}
+        require("dispatch_committed" in events, f"Missing dispatch event for {identity}")
+        if identity == cancelled:
+            require("run_observed_running" in events, "Missing Running event for active program")
+        else:
+            require("run_observed_running" not in events, f"Running event before program start for {identity}")
 
 
 def run(root, tools, account, fixture, user_command):
@@ -102,7 +114,8 @@ def run(root, tools, account, fixture, user_command):
         rotate()
         require((completed(admit(), "Failure") / "started").exists(), "Wrong password did not reach Vault")
         encrypt(account, source, "different-name", markers[-1])
-        require(not (completed(admit(), "Failure") / "started").exists(), "Wrong credential name started task")
+        failed = admit()
+        require(not (completed(failed, "Failure") / "started").exists(), "Wrong credential name started task")
         seal(rotate())
 
         task("hold", 8)
@@ -116,8 +129,11 @@ def run(root, tools, account, fixture, user_command):
             active = admit()
             report = case / "work" / active / "credential-path"
             wait_for(report.is_file, "Credential probe did not start")
+            wait_for(lambda: request("status", run_id=active)["phase"] == "Running",
+                     "Credential probe did not reach Running")
             require(Path(report.read_text()).is_file(), "Active run lacks credential file")
             if action == "cancel":
+                cancelled = active
                 request("cancel", run_id=active)
                 completed(active, "Cancellation")
             else:
@@ -137,9 +153,15 @@ def run(root, tools, account, fixture, user_command):
             pending = admit()
             request("resume")
             credential = Path(f"/run/user/{account.pw_uid}/rustward-credentials-{pending}/{name}")
-            wait_for(lambda: credential.is_file() and request("status", run_id=pending)["phase"] == "Running",
-                     "Credential setup synchronization deadline")
-            require(credential.stat().st_size == 0, "Credential already delivered")
+            wait_for(credential.is_file, "Credential setup synchronization deadline")
+            until = time.monotonic() + 1
+            while True:
+                status = request("status", run_id=pending)
+                require(credential.stat().st_size == 0, "Credential already delivered")
+                require(status["phase"] == "Launching", f"Unexpected phase during credential setup {status}")
+                if time.monotonic() >= until:
+                    break
+                time.sleep(0.1)
             process.kill()
             process.wait(timeout=10)
             process = start()
@@ -178,6 +200,7 @@ def run(root, tools, account, fixture, user_command):
         require(not (completed(revoked, "Failure") / "started").exists(), "The program started after credential revocation on restore")
         request("shutdown")
         require(process.wait(timeout=30) == 0, "Restored credential daemon shutdown failed")
+    check_running_events(case / "service.log", failed, pending, cancelled)
     for marker in markers:
         require(scan([case], marker)["status"] == "passed", "Synthetic password found in retained evidence")
     (root / "evidence/credentials.json").write_text(json.dumps({"status": "passed"}) + "\n")
@@ -220,8 +243,8 @@ def reject_remote_credentials(root, tools, account, fixture, user_command):
                 wait_for(lambda: request("status", run_id=identity)["phase"] == "Completed",
                          "SSH failure test completion deadline")
                 require(request("status", run_id=identity)["result"] == "Failure", "Expected playbook failure")
-                logs = case / "logs" / identity
-                output = (logs / "stdout.log").read_bytes() + (logs / "stderr.log").read_bytes()
+                output_directory = case / "logs" / identity
+                output = (output_directory / "stdout.log").read_bytes() + (output_directory / "stderr.log").read_bytes()
                 require(expected in output.lower(), "Playbook failed for an unexpected reason")
                 directory = Path(f"/run/user/{account.pw_uid}/rustward-credentials-{identity}")
                 require(not directory.exists(), "Failed playbook retained a credential directory")

@@ -57,7 +57,7 @@
     <pre>{JSON.stringify({ launch: review.launch }, null, 2)}</pre>
   </details>
   {#if review.state.phase === 'Completed'}
-    <p id={id + "-effect"}>Acknowledgement allows dispatch to resume when other dispatch blocks clear.</p>
+    <p id={id + "-effect"}>Check external work before you acknowledge this review. This action clears only this run’s block on dispatch.</p>
     <label for={id}>Checks, remaining uncertainty, and reason to resume</label>
     {#if noteError}<p id={id + '-error'} class="error-text" role="alert">Enter a review note.</p>{/if}
     <textarea {id} maxlength={4096} bind:this={field} bind:value={note}

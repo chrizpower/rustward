@@ -13,14 +13,14 @@ impl Store {
         key: &str,
         config: &Config,
         task_id: &str,
-        submitted_values: &BTreeMap<String, Value>,
+        submitted_inputs: &BTreeMap<String, Value>,
         runtime_id: &str,
         closed_for_request: bool,
     ) -> Result<Admission, Error> {
         let safety = self.safety.clone();
         let decision = self.perform(|connection| {
             let key_bytes = decode_key(key)?;
-            let fingerprint = fingerprint(task_id, submitted_values)?;
+            let fingerprint = fingerprint(task_id, submitted_inputs)?;
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(storage)?;
@@ -55,7 +55,7 @@ impl Store {
             if closed || closed_for_request || safety.failed() {
                 return Err(Error::Closed);
             }
-            let run_id = insert_run(&transaction, config, task_id, submitted_values, runtime_id, limit)?;
+            let run_id = insert_run(&transaction, config, task_id, submitted_inputs, runtime_id, limit)?;
             transaction.execute("INSERT INTO admissions VALUES (?1, ?2, ?3)", params![key, fingerprint, run_id]).map_err(storage)?;
             transaction.commit().map_err(storage)?;
             Ok(Admission::Admitted { run_id })

@@ -6,8 +6,8 @@ cancellation, review and recovery. The service evaluates UTC schedules,
 reloads configuration on request and drains active runs on planned shutdown.
 Vite builds the console during the Linux build.
 
-The service expires completed runs, logs and writable directories in bounded
-batches. Offline backup includes SQLite and retained output. Restore creates
+Rustward expires completed runs, output and writable run directories in batches.
+Offline backup includes SQLite and retained output. Restore creates
 a new state directory. The administrator must review unfinished runs and
 release the restored state before execution.
 
@@ -20,8 +20,10 @@ measurements. [Gravity](GRAVITY.md) owns the accepted constraints.
 The [console design rules](DESIGN.md) govern interaction and presentation.
 Lists, schedule details and output refresh without clearing form inputs.
 The run number is the admission sequence. Commands and links use the run ID.
-Duration and queue time use UTC timestamps and the service clock for active
-runs. Missing or reversed timestamps give no duration.
+Run duration and queue time use UTC timestamps and the service clock for
+active runs. Missing or reversed timestamps give no duration.
+During cleanup, run details show the reason for waiting
+and monotonic [cleanup time](GLOSSARY.md) since observation or recovery.
 
 Run details open at the end of standard output. The browser loads earlier
 pages before numbering lines and enabling case-insensitive search. It retains
@@ -34,7 +36,7 @@ shows the recorded launch, stop, cleanup, review and capture evidence. Old
 records can lack a cause. Standard error opens once if such a run has error
 output. Polling preserves a manual collapse. Copy uses all retained text and Download uses the
 original bytes from the latest poll. Both require a loaded, nonempty stream.
-The console reports truncation and reclamation.
+The console distinguishes truncated output from output removed to free space.
 
 ## Email alerts
 
@@ -91,9 +93,9 @@ flowchart TB
     DB[("Local SQLite<br/>Requests, runs, and state")]
     Prepare["External runtime preparation"]
     Runtime["Fixed code and dependencies"]
-    Systemd["systemd task supervision"]
-    Task["Run processes"]
-    Logs[("Bounded stdout and stderr logs")]
+    Systemd["systemd run supervision"]
+    Run["Run processes"]
+    Output[("Bounded run output")]
 
     Git --> CLI --> Config
     Config --> Control
@@ -108,10 +110,10 @@ flowchart TB
     Dispatch <--> DB
 
     Prepare --> Runtime
-    Dispatch --> Adapter --> Systemd --> Task
-    Runtime --> Task
-    Task --> Capture --> Logs
-    Logs --> UI
+    Dispatch --> Adapter --> Systemd --> Run
+    Runtime --> Run
+    Run --> Capture --> Output
+    Output --> UI
     DB --> UI
 
     classDef implemented fill:#d9ead3,stroke:#38761d,stroke-width:2px
@@ -133,16 +135,14 @@ requests, run state, execution identity, and review. The service uses a
 separate file store for bounded stdout and stderr.
 
 The task view shows the current validated definition, effective timing,
-credential name, ordered arguments and input schema. Submission and
+credential name, ordered arguments and inputs. Submission and
 cancellation follow the [task controls](../README.md#configure-tasks-and-schedules).
 The header controls scheduling and dispatch independently. Schedule summaries
 distinguish global and individual pauses.
 
-An admitted run fixes its task definition, generated arguments, and prepared
-runtime. Run details shows the stored task definition as read-only JSON.
-Definition changes affect future admissions. Normalize definitions
-before computing revisions. Schema defaults participate in the revision, and
-formatting does not. Preserve stored revision meanings across changes.
+Admission fixes the task snapshot, arguments and prepared runtime. Run details
+show the snapshot as read-only JSON. Only new admissions use edited definitions.
+Apply defaults before computing revisions. Preserve earlier revision meanings.
 See [configuration ownership](GRAVITY.md#accepted-configuration-ownership-and-identity).
 
 ## Request identity
@@ -156,68 +156,67 @@ and UTC due time as its identity. See [admission and scheduling](GRAVITY.md#admi
 
 ## Execution boundary
 
-The controller durably records launch intent before it calls the supervisor.
-It reserves an execution slot and log capacity through launch, execution, and
-cleanup. Admission and dispatch remain separate controls. Recovery does not
-repeat a start for an unfinished dispatched run.
+One dispatch session holds an exclusive database lock. Before launch, a
+transaction records launch intent for the oldest queued run. It reserves an
+execution slot and the full output allowance through completion. The controller
+gets a single-use launch permit. Launch intent alone cannot prove program start.
+Recovery never repeats a start. Admission and dispatch have separate controls.
 
-One dispatch session owns the database through an exclusive lock. The oldest
-queued run can start only after a transaction commits the intent and full log
-reservation. That transaction yields a permit the session can use once.
-Cancel and dispatch decisions use the same SQLite write lock. The first
-durable stop or exit decision determines the result, subject to output
-verification. The timeout runs from dispatch, including launch, on a monotonic
-clock. New runs retain the selected timeout and cleanup grace. Legacy
-snapshots without timing fields keep no timeout and a 30-second cleanup grace.
+Cancel and dispatch use the same SQLite write lock. The first durable stop or
+exit determines the result, subject to output verification. A monotonic timeout
+starts at dispatch. Tasks default to a one-hour timeout and a 30-second grace
+period. Admission fixes both settings. Legacy snapshots without timing fields
+have no timeout and a 30-second grace period.
 See the [dispatch and recovery tests](../tests/dispatch.rs).
 
-The systemd adapter uses one transient service and cgroup per run. Release
-requires evidence that the unit ended and its local processes are gone.
-The service can set a memory limit, task count limit, and CPU quota on each
-transient unit.
-The adapter binds observations to the systemd invocation ID and cgroup path.
-After a recorded exit, it can recover a removed cgroup path from the unit's
-slice and name. It compares fresh unit snapshots around a cgroup read. If the
-identity changes or the evidence stays inconsistent, cleanup remains uncertain.
-With `RemainAfterExit`, a successful program can leave its unit active.
-When the unit is `active (exited)` and the cgroup is empty or absent,
-Rustward requests `StopUnit` even after the cleanup grace period.
-`KillUnit` alone cannot deactivate a unit with no processes.
-The controller records cleanup before releasing the unit reference.
+Each run has a transient systemd service and cgroup with optional memory, task
+count and CPU limits. Rustward checks the invocation ID and cgroup path in
+fresh snapshots before and after observation. A launcher can still be preparing
+credentials when systemd reports it running. For **Running**, Rustward checks
+the main process’s cgroup and the run’s work directory in its initial
+environment. Only the program receives `RUSTWARD_WORK_DIRECTORY`.
+After exit, the unit slice and name can identify a removed cgroup.
+Inconsistent evidence blocks cleanup.
+
+Dispatch and the emergency worker use the same stop states. The first stop
+request starts the grace period. If systemd accepts the request, Rustward
+waits for the unit to end. At the deadline it forces remaining processes to
+stop. With `RemainAfterExit`, an `active (exited)` unit with an empty or
+absent cgroup still needs `StopUnit`. Retry delays grow from 100 ms to 5 s
+without delaying escalation. Cleanup requires evidence that the unit ended
+and all its local processes are gone.
+Rustward records cleanup before releasing the unit reference.
 Output handling must finish before the service records completion. A storage
 fault initiates local stopping without a successful database write.
 See [Gravity](GRAVITY.md#rules).
 
-The controller and admission store share one irreversible storage-failure
-gate for the service process. The emergency worker can request a graceful
-stop and then a forced stop after the retained grace. It works independently of
-database writes and capture synchronization. Both output streams share the
-run's retained-byte limit. The service drains both streams after truncation.
+A storage failure permanently closes the shared controller and admission gate
+for this service process. The emergency worker stops runs and enforces the
+grace period independently of database writes and capture synchronization.
+Both streams share the output limit per run. The service drains both streams after truncation.
 Recovery can preserve usable bytes while the historical observed counts
 remain unknown. Recovered output cannot establish success.
 See the [controller](../src/controller/mod.rs) and [capture tests](../tests/capture.rs).
 
-The Linux service and acceptance suite build for x86-64 and ARM64. On macOS,
-the configuration validator and shared admission, scheduling, and
-configuration tests build without the Linux service.
+Linux supports x86-64 and ARM64. macOS builds the validator and shared
+admission, scheduling and configuration tests without the service.
 
 ## Prepared runtimes
 
 External preparation publishes immutable code and dependencies. The service
 verifies the selected runtime and pinned host dependencies before launch.
-Tasks normally use their admitted executable and working directory. Each run gets
+Each run uses the selected program and working directory. It gets
 a writable run directory (`runtime::WorkDirectory`) outside the prepared runtime.
-The execution account
-holds no privileges that bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
+The execution account cannot bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
 
 The service, private roots, and authenticated systemd user manager use the
 same non-root UID. A restart uses that same account and user manager to inspect
 retained units. Preparation uses a different UID. The service uses separate
-runtime, host, work, and log roots with no path overlap. The controller checks
+runtime, host, work and output roots with no path overlap. The controller checks
 the runtime and host manifest before preparation and again before launch.
 `rustward-exec` replaces the inherited environment with the controlled
 runtime path, writable run directory, locale, and time zone. It passes the
-admitted argument vector directly to the task. See the
+admitted argument vector directly to the program. See the
 [launch profile](../src/supervision/profile.rs) and [launcher](../src/launcher.rs).
 
 A task may declare one named credential file. The admitted definition fixes
@@ -307,7 +306,7 @@ checkout reads to those accounts. Give its `checkouts/` catalog the same
 owner and mode 0755. Their ancestors must meet the protected catalog
 rules. Use 0700 preparation-owned `cache/`, `sources/` and `credentials/`.
 Give cache and checkout storage an enforced disk quota separate from state and
-logs. Allow the preparer to read its source files, SSH key and known_hosts.
+run output. Allow the preparer to read its source files, SSH key and known_hosts.
 Install Git and OpenSSH at their system paths. A policy filename is its SHA-256.
 Its UTF-8 TOML contains a single SSH URL and credential filenames, for example:
 

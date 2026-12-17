@@ -135,7 +135,7 @@ type Call = (Operation, oneshot::Sender<Response>);
 
 pub(super) struct Web {
     calls: mpsc::Receiver<Call>,
-    logs: WorkRoot,
+    output_root: WorkRoot,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     socket: Option<SocketPath>,
@@ -173,7 +173,7 @@ impl Drop for SocketPath {
 impl Web {
     pub(super) fn bind(
         options: Options,
-        logs: WorkRoot,
+        output_root: WorkRoot,
         metrics: Option<crate::telemetry::Telemetry>,
     ) -> Result<Self, String> {
         let (socket, origin, proxy_uid) = match options {
@@ -197,7 +197,7 @@ impl Web {
                 site.metrics = metrics;
                 let listener =
                     TcpListener::bind(address).map_err(|err| format!("Web TCP bind: {err}"))?;
-                return Self::start(Listener::Tcp(listener), site, logs, None);
+                return Self::start(Listener::Tcp(listener), site, output_root, None);
             }
         };
         use std::os::unix::fs::PermissionsExt;
@@ -221,13 +221,18 @@ impl Web {
         let path = SocketPath::new(socket).map_err(|err| err.to_string())?;
         std::fs::set_permissions(&path.path, std::fs::Permissions::from_mode(0o666))
             .map_err(|err| err.to_string())?;
-        Self::start(Listener::Proxy(listener, proxy_uid), site, logs, Some(path))
+        Self::start(
+            Listener::Proxy(listener, proxy_uid),
+            site,
+            output_root,
+            Some(path),
+        )
     }
 
     #[cfg(any(test, feature = "web-preview"))]
     pub(super) fn preview(
         listener: TcpListener,
-        logs: WorkRoot,
+        output_root: WorkRoot,
         metrics: Option<crate::telemetry::Telemetry>,
     ) -> Result<Self, String> {
         let origin = format!(
@@ -236,13 +241,13 @@ impl Web {
         );
         let mut site = http::Site::new(&origin, "http")?;
         site.metrics = metrics;
-        Self::start(Listener::Tcp(listener), site, logs, None)
+        Self::start(Listener::Tcp(listener), site, output_root, None)
     }
 
     fn start(
         listener: Listener,
         site: http::Site,
-        logs: WorkRoot,
+        output_root: WorkRoot,
         socket: Option<SocketPath>,
     ) -> Result<Self, String> {
         let (sender, calls) = mpsc::sync_channel(16);
@@ -251,7 +256,7 @@ impl Web {
             http::start(listener, site, sender, stop.clone()).map_err(|err| err.to_string())?;
         Ok(Self {
             calls,
-            logs,
+            output_root,
             stop,
             thread: Some(thread),
             socket,
@@ -377,11 +382,24 @@ impl Web {
                     .controller
                     .record(&run_id)
                     .map_err(super::controller_error)?;
-                let streams =
-                    view::output(&self.logs, &id, stdout, stderr, stdout_tail, stdout_history)
-                        .map_err(|_| Error::OutputUnavailable)?;
+                let streams = view::output(
+                    &self.output_root,
+                    &id,
+                    stdout,
+                    stderr,
+                    stdout_tail,
+                    stdout_history,
+                )
+                .map_err(|_| Error::OutputUnavailable)?;
                 let mut details = view::run_details(&mut service.store, &run_id, include_inputs)?;
                 details["observed_ms"] = json!(crate::admission::utc_ms()?);
+                if state.phase == crate::admission::RunPhase::CleaningUp
+                    && let Some(cleanup) = service
+                        .controller
+                        .cleanup_status(&run_id, std::time::Instant::now())
+                {
+                    details["cleanup"] = json!(cleanup);
+                }
                 details["state"] = json!(state);
                 details["record"] = json!(record);
                 details["streams"] = streams;

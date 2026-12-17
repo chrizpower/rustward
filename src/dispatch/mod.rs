@@ -100,12 +100,12 @@ pub struct Session {
     owner: Arc<File>,
     limits: Limits,
     safety: crate::safety::Safety,
-    active: BTreeMap<String, stopping::Active>,
+    active: BTreeMap<String, stopping::ActiveRun>,
     pub(crate) checkouts: Arc<crate::repository::Protection>,
 }
 
 #[derive(Deserialize)]
-struct Command {
+struct TaskSnapshot {
     #[serde(default)]
     id: String,
     credential_file: Option<String>,
@@ -115,10 +115,10 @@ struct Command {
     repository: Option<crate::config::Repository>,
     #[serde(default)]
     timeout_seconds: Option<u32>,
-    #[serde(default = "legacy_grace")]
+    #[serde(default = "legacy_grace_period")]
     cleanup_grace_seconds: u32,
 }
-fn legacy_grace() -> u32 {
+fn legacy_grace_period() -> u32 {
     30
 }
 
@@ -193,9 +193,9 @@ impl Session {
             let mut statement = connection.prepare("SELECT run_id,task_snapshot FROM runs WHERE dispatched=1 AND phase!='completed'").map_err(storage)?;
             let rows = statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).map_err(storage)?;
             for row in rows {
-                let (id, snapshot) = row.map_err(storage)?;
-                let command: Command = serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
-                active.insert(id, stopping::Active::recovered(Duration::from_secs(command.cleanup_grace_seconds.into())));
+                let (id, snapshot_bytes) = row.map_err(storage)?;
+                let task: TaskSnapshot = serde_json::from_slice(&snapshot_bytes).map_err(|_| Error::Storage)?;
+                active.insert(id, stopping::ActiveRun::recovered(Duration::from_secs(task.cleanup_grace_seconds.into())));
             }
             Ok(())
         })?;
@@ -227,13 +227,13 @@ impl Session {
         let mut records = Vec::new();
         for id in ids {
             let active = &self.active[&id];
-            let grace = active.grace;
+            let grace_period = active.grace_period;
             let called = active.start_called;
             let record = self.record(&id)?.ok_or(Error::Storage)?;
             records.push((
                 crate::supervision::RunId::new(&id).map_err(|_| Error::Storage)?,
                 record,
-                grace,
+                grace_period,
                 called,
             ));
         }
@@ -259,22 +259,22 @@ impl Session {
         self.store.run_state(run_id)
     }
 
-    /// Reserve a slot and full log allowance for the oldest queued run.
+    /// Reserve an execution slot and the full output limit for the oldest queued run.
     pub fn claim_next(&mut self) -> Result<Claim, Error> {
         self.claim(None, |_| Err(crate::runtime::Error::Missing))
     }
 
     pub(crate) fn claim_with_reclamation(
         &mut self,
-        mut remove_logs: impl FnMut(&RunId) -> Result<(), Error>,
+        mut remove_output: impl FnMut(&RunId) -> Result<(), Error>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
-        self.claim(Some(&mut remove_logs), select_python)
+        self.claim(Some(&mut remove_output), select_python)
     }
 
     fn claim(
         &mut self,
-        remove_logs: Option<&mut retention::RemoveLogs<'_>>,
+        remove_output: Option<&mut retention::RemoveOutput<'_>>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
         if self.safety.failed() {
@@ -296,45 +296,45 @@ impl Session {
             let Some(available) = limits.retained_log_bytes.checked_sub(limits.log_bytes_per_run) else {
                 return Ok(Claim::Blocked(Block::LogCapacity));
             };
-            let needed = used.saturating_sub(available) as i64;
-            if needed > 0 && remove_logs.is_none() {
+            let bytes_to_free = used.saturating_sub(available) as i64;
+            if bytes_to_free > 0 && remove_output.is_none() {
                 return Ok(Claim::Blocked(Block::LogCapacity));
             }
             type QueuedRun = (String, Vec<u8>, String, String, Option<String>);
             let row: Option<QueuedRun> = transaction.query_row(
                 "SELECT run_id, task_snapshot, arguments, runtime_id,repository_policy FROM runs WHERE phase='queued' ORDER BY sequence LIMIT 1",
                 [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?))).optional().map_err(storage)?;
-            let Some((run_id, snapshot, arguments, runtime_id,policy)) = row else { return Ok(Claim::Blocked(Block::Empty)); };
-            if let Some(remove_logs) = remove_logs
-                && needed > 0
-                && !retention::reclaim(&transaction, needed, remove_logs)?
+            let Some((run_id, snapshot_bytes, arguments, runtime_id,policy)) = row else { return Ok(Claim::Blocked(Block::Empty)); };
+            if let Some(remove_output) = remove_output
+                && bytes_to_free > 0
+                && !retention::reclaim(&transaction, bytes_to_free, remove_output)?
             {
                 return Ok(Claim::Blocked(Block::LogCapacity));
             }
             if self.safety.failed() {
                 return Err(Error::Closed);
             }
-            let command: Command = serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
+            let task: TaskSnapshot = serde_json::from_slice(&snapshot_bytes).map_err(|_| Error::Storage)?;
             let now = Instant::now();
-            let active = stopping::Active::new(now, command.timeout_seconds, command.cleanup_grace_seconds)?;
+            let active = stopping::ActiveRun::new(now, task.timeout_seconds, task.cleanup_grace_seconds)?;
             let deadline = active.deadline;
             timing = Some((run_id.clone(), active));
             let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
-            let credential_file = command.credential_file.as_deref()
-                .map(|name| crate::supervision::CredentialFile::new(&command.id, name))
+            let credential_file = task.credential_file.as_deref()
+                .map(|name| crate::supervision::CredentialFile::new(&task.id, name))
                 .transpose().map_err(|_| Error::Storage)?;
-            let python_environment = command.python_environment.map(|name| {
+            let python_environment = task.python_environment.map(|name| {
                 let selection = select_python(&name);
                 Box::new(PythonEnvironmentRun { name, selection })
             });
             let python_version = python_environment.as_ref().and_then(|environment|
                 environment.selection.as_ref().ok().map(|selection| &selection.version));
-            let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: command.executable,
-                working_directory: command.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(command.cleanup_grace_seconds.into()) };
+            let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: task.executable,
+                working_directory: task.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(task.cleanup_grace_seconds.into()) };
             let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
             transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version) VALUES (?1,'intent',?2,?3)", params![run_id, limits.log_bytes_per_run as i64,python_version]).map_err(storage)?;
-            let repository = match (command.repository, policy) {
+            let repository = match (task.repository, policy) {
                 (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
                     Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None, protection:self.checkouts.clone() }))
                 }

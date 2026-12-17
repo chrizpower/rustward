@@ -35,11 +35,11 @@ test('checkout failure shows the next check before output and keeps codes in Det
   await expect(panel).toContainText('could not write the checkout');
   await expect(panel).toContainText('Check free space');
   await expect(panel).toContainText('eligible for cleanup');
-  await expect(panel).toContainText('command did not start');
+  await expect(panel).toContainText('program did not start');
   await expect(panel).not.toContainText('observed no');
   await expect(page.getByText('ENOSPC')).toBeHidden();
   await page.getByText('Details', { exact: true }).press('Enter');
-  for (const text of ['checkout_write', 'no_space', 'ENOSPC', 'no_eligible', 'Preparation retry', 'Space reclaimed']) {
+  for (const text of ['checkout_write', 'no_space', 'ENOSPC', 'no_eligible', 'Preparation retry', 'Space reclaimed', 'Retained output']) {
     await expect(page.getByText(text, { exact: true })).toBeVisible();
   }
   await page.setViewportSize({ width: 320, height: 800 });
@@ -51,7 +51,7 @@ const cases: [string, Partial<Launch> | null, RunInfo['state']['result']][] = [
   ['specific error is unavailable', { repository_failure: 'storage', start_state: 'rejected' }, 'Failure'],
   ['retry also failed', { repository_diagnostic: { stage: 'checkout_write', reason: 'no_space',
     cleanup: 'reclaimed', retried: true } }, 'Failure'],
-  ['writable run directory, the log directory', { launch_failure: 'work_directory' }, 'Failure'],
+  ['writable run directory, the output directory', { launch_failure: 'work_directory' }, 'Failure'],
   ['storage and permissions for the writable run directory', { launch_failure: 'work_storage' }, 'Failure'],
   ['runtime changed', { launch_failure: 'runtime_changed', start_state: 'rejected' }, 'Failure'],
   ['Output capture setup failed', { capture_setup_failure: 'exists', start_state: 'rejected' }, 'Failure'],
@@ -69,7 +69,7 @@ const cases: [string, Partial<Launch> | null, RunInfo['state']['result']][] = [
     ...silent, stderr: { retained_bytes: 2, observed_bytes: 2, truncated: false },
   } }, 'Failure'],
   ['observed no standard output', { exit: { Code: 1 }, output_evidence: silent }, 'Failure'],
-  ['Retention cleanup removed', { log_bytes: 0, output_evidence: {
+  ['Rustward removed output to free space', { log_bytes: 0, output_evidence: {
     ...silent, stderr: { retained_bytes: 2, observed_bytes: 2, truncated: false },
   } }, 'Failure'],
   ['truncated output', { output_evidence: {

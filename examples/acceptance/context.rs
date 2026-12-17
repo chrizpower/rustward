@@ -102,7 +102,8 @@ impl Context {
                 .map_err(|e| format!("host catalog: {e:?}"))?,
             work: WorkRoot::open(self.root.join("work"))
                 .map_err(|e| format!("work root: {e:?}"))?,
-            logs: WorkRoot::open(self.root.join("logs")).map_err(|e| format!("log root: {e:?}"))?,
+            logs: WorkRoot::open(self.root.join("logs"))
+                .map_err(|e| format!("output root: {e:?}"))?,
         };
         let supervisor = native_supervisor()?;
         Controller::open(

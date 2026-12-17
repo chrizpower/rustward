@@ -49,7 +49,7 @@
   {:else if input.type === 'boolean'}
     Both values
   {:else}
-    No choice list
+    No list specified
   {/if}
 {/snippet}
 
@@ -72,7 +72,7 @@
       <section class="definition-panel" aria-labelledby="definition-execution">
         <h2 id="definition-execution">Execution</h2>
         <dl>
-          <dt>Executable</dt><dd><code>{definition.executable}</code></dd>
+          <dt>Program</dt><dd><code>{definition.executable}</code></dd>
           {#if definition.repository}
             <dt>Repository source</dt><dd><code>{definition.repository.source}</code></dd>
             <dt>Branch</dt><dd><code>{definition.repository.branch}</code></dd>
@@ -85,7 +85,7 @@
             <dt>Working directory</dt><dd><code>{definition.working_directory}</code></dd>
           {/if}
           {#if definition.python_environment}
-            <dt>Python environment</dt>
+            <dt>Shared Python environment</dt>
             <dd><code>{definition.python_environment}</code></dd>
           {/if}
           <dt>Credential file</dt>
@@ -101,7 +101,7 @@
             {duration(definition.timeout.seconds)}
             {#if definition.timeout.matches_default}<small>Default value</small>{/if}
           </dd>
-          <dt>Cleanup grace</dt>
+          <dt>Grace period</dt>
           <dd>
             {duration(definition.cleanup_grace.seconds)}
             {#if definition.cleanup_grace.matches_default}<small>Default value</small>{/if}
@@ -136,7 +136,7 @@
                 <dt>Type</dt><dd>{label(selectedInput.type)}</dd>
                 <dt>Required</dt><dd>{selectedInput.required ? 'Yes' : 'No'}</dd>
                 <dt>Default</dt><dd>{@render defaultValue(selectedInput)}</dd>
-                <dt>Choices</dt><dd>{@render choices(selectedInput)}</dd>
+                <dt>Allowed values</dt><dd>{@render choices(selectedInput)}</dd>
               </dl>
             </div>
           {/if}
@@ -147,14 +147,14 @@
     </section>
 
     <section aria-labelledby="definition-inputs">
-      <h2 class="input-heading" id="definition-inputs">Input schema</h2>
+      <h2 class="input-heading" id="definition-inputs">Inputs</h2>
       {#if task.inputs.length}
         <div class="table-frame">
           <table aria-labelledby="definition-inputs">
             <thead>
               <tr>
                 <th scope="col">Input</th><th scope="col">Type</th><th scope="col">Required</th>
-                <th scope="col">Default</th><th scope="col">Choices</th>
+                <th scope="col">Default</th><th scope="col">Allowed values</th>
               </tr>
             </thead>
             <tbody>

@@ -1,5 +1,6 @@
 mod bus;
 mod cgroup;
+mod program;
 
 pub use bus::UserBus;
 pub use cgroup::CgroupFs;
@@ -47,6 +48,10 @@ pub trait Manager {
     fn version(&mut self) -> Result<String, ManagerError>;
     fn start(&mut self, name: &str, properties: &[(&str, Value<'_>)]) -> Result<(), ManagerError>;
     fn snapshot(&mut self, name: &str) -> Result<Snapshot, ManagerError>;
+    /// The flag is true only when Type=exec starts the program directly.
+    fn snapshot_for_observation(&mut self, name: &str) -> Result<(Snapshot, bool), ManagerError> {
+        self.snapshot(name).map(|snapshot| (snapshot, false))
+    }
     fn stop(&mut self, name: &str, mode: StopMode) -> Result<(), ManagerError>;
     fn release(&mut self, name: &str) -> Result<(), ManagerError>;
 }
@@ -287,6 +292,7 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             }
             names.extend(
                 [
+                    "RUSTWARD_WORK_DIRECTORY",
                     "LD_PRELOAD",
                     "LD_LIBRARY_PATH",
                     "LD_AUDIT",
@@ -338,7 +344,7 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         let name = unit_name(run_id);
         let mut retained = expected.cloned();
         for _ in 0..3 {
-            let before = match self.manager.snapshot(&name) {
+            let (before, direct) = match self.manager.snapshot_for_observation(&name) {
                 Ok(snapshot) => snapshot,
                 Err(ManagerError::Missing) => {
                     return Ok((Observation::Missing, GroupState::Unknown));
@@ -350,20 +356,30 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             };
             retained = Some(identity.clone());
             let group = self.cgroups.state(&identity.control_group);
-            let after = match self.manager.snapshot(&name) {
+            let started = direct
+                || (before.active_state == "active"
+                    && before.sub_state == "running"
+                    && before.main_pid != 0
+                    && group == GroupState::Populated
+                    && program::started(before.main_pid, &identity.control_group, run_id));
+            let (after, still_direct) = match self.manager.snapshot_for_observation(&name) {
                 Ok(snapshot) => snapshot,
                 Err(_) => return Ok(UNCERTAIN),
             };
             if self.identity(run_id, &after, Some(&identity))?.is_none() {
                 return Ok(UNCERTAIN);
             }
-            if before != after {
+            if before != after || direct != still_direct {
                 continue;
             }
             let state = match before.active_state.as_str() {
                 "activating" => ExecutionState::Starting,
                 "active" if before.sub_state == "running" && before.main_pid > 0 => {
-                    ExecutionState::Running
+                    if started {
+                        ExecutionState::Running
+                    } else {
+                        ExecutionState::Starting
+                    }
                 }
                 "active" if before.sub_state == "exited" && before.exit_timestamp > 0 => {
                     ExecutionState::Exited

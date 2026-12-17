@@ -13,7 +13,7 @@
   let busy = $state(false);
   let request = 0;
   const reason = $derived(status?.dispatch_block === 'ReviewRequired' ? 'Review required' :
-    status?.dispatch_block === 'LogCapacity' ? 'Log capacity' : '');
+    status?.dispatch_block === 'LogCapacity' ? 'Not enough space for output' : '');
 
   const message = $derived(!status ? (unavailable ? 'Service unavailable' : 'Checking dispatch') :
     status.failed ? 'Service failed' : status.draining ? 'Draining' :
@@ -89,5 +89,5 @@
 </button>
 <span class="visually-hidden" role="status">{scheduleMessage}</span>
 <span class="control-effect" id="scheduling-effect" hidden={!scheduleAction}>{scheduling
-  ? 'Resume skips missed times and keeps individual pauses.'
+  ? 'Resume does not replay skipped occurrences. Individual pauses stay in effect.'
   : 'Pause stops scheduled requests. Manual requests remain available. Queued runs can still start.'}</span>

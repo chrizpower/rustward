@@ -1,10 +1,10 @@
 const errorMessages: ReadonlyMap<string, string> = new Map([
-  ['InvalidInputs', 'The submitted values do not match the task input schema.'],
-  ['PayloadConflict', 'This request key belongs to a different submission.'],
+  ['InvalidInputs', 'The submitted inputs do not meet the task’s input rules.'],
+  ['PayloadConflict', 'This manual request key belongs to a different submission.'],
   ['QueueFull', 'The queue is full.'],
   ['Closed', 'Admission is closed.'],
   ['ReviewChanged', 'The review changed. Open it again before acknowledging.'],
-  ['NotCompleted', 'Local cleanup must finish before acknowledgement.'],
+  ['NotCompleted', 'Wait for the run to complete before you acknowledge the review.'],
 ]);
 
 export interface Actions {

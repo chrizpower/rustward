@@ -13,7 +13,7 @@
 
   function decisionText(decision: string) {
     switch (decision) {
-      case 'admitted': return 'Admitted';
+      case 'admitted': return 'Request accepted';
       case 'paused': return 'Skipped. Scheduling was paused.';
       case 'admission_closed': return 'Skipped. Admission was closed.';
       case 'schedule_queued': return 'Skipped. A run for this schedule was already queued.';
@@ -47,7 +47,7 @@
     }}>{paused ? 'Resume schedule' : 'Pause schedule'}</ActionButton>
     {#if history.global_paused}<span>All schedules paused</span>{/if}
   </div>
-  <p id="schedule-effect" class="muted">A schedule pause stops new requests from this schedule. Queued runs can still start.</p>
+  <p id="schedule-effect" class="muted">Pausing this schedule stops new requests from it. Queued runs can still start.</p>
   {:else}
     <p class="notice">This schedule has been removed. Its history is available below.</p>
   {/if}
@@ -71,7 +71,13 @@
       <div class="entry">
         <span><Timestamp ms={gap.after_ms} /> to <Timestamp ms={gap.through_ms} /></span>
         <span class="status attention">{label(gap.reason)}</span>
-        <span>Missed: {gap.missed_count ?? 'Unknown'}</span>
+        <span>
+          {#if gap.missed_count == null}
+            Missed occurrences unknown
+          {:else}
+            {gap.missed_count} missed {gap.missed_count === 1 ? 'occurrence' : 'occurrences'}
+          {/if}
+        </span>
       </div>
     {/snippet}
   </PagedList>

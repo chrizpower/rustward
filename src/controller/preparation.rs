@@ -304,7 +304,7 @@ impl Preparation for Roots {
         self.work
             .remove_expired(id)
             .map_err(|_| crate::admission::Error::Storage)?;
-        capture::remove_logs(root, id).map_err(|_| crate::admission::Error::Storage)
+        capture::remove_output(root, id).map_err(|_| crate::admission::Error::Storage)
     }
 
     fn recover(

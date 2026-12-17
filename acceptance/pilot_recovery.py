@@ -110,7 +110,7 @@ def run(root, tools, account, fixture, user_command):
                 "Known admission did not keep its identity")
         request(new_name, "submit", key=stale_key, task_id="ordinary", inputs={}, error="InvalidKey")
         old_output = restored / "logs" / first["run_id"] / "stdout.log"
-        require(old_output.read_bytes() == b"A02_STDOUT\n", "Restored task output differs")
+        require(old_output.read_bytes() == b"A02_STDOUT\n", "Restored run output differs")
         require(admitted_occurrences(new_name) == [first], "Restore replayed an earlier occurrence")
         request(new_name, "resume")
         completed(new_name, kept)

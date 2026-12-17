@@ -68,13 +68,13 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
         "task='ordinary'\ncron='0 0 * * *'\n[inputs]\nname='scheduled'\n",
     )?;
     let config = config::load(path.join("rustward.toml"))?;
-    let logs = WorkRoot::open(path.join("logs")).map_err(|error| format!("{error:?}"))?;
+    let output_root = WorkRoot::open(path.join("logs")).map_err(|error| format!("{error:?}"))?;
     let db = path.join("state.db");
     let telemetry = pilot.then(Telemetry::stderr).transpose()?;
     let safety = telemetry
         .clone()
         .map_or_else(Safety::default, Safety::observed);
-    let controller = controller::preview::controller(&db, logs.clone(), safety.clone())
+    let controller = controller::preview::controller(&db, output_root.clone(), safety.clone())
         .map_err(|error| format!("{error:?}"))?;
     let mut store = Store::open_with_safety(&db, safety.clone()).map_err(state_error)?;
     if pilot {
@@ -92,7 +92,7 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
     let host = if container { "0.0.0.0" } else { "127.0.0.1" };
     let listener = TcpListener::bind((host, port))?;
     let port = listener.local_addr()?.port();
-    let web = web::Web::preview(listener, logs, telemetry)?;
+    let web = web::Web::preview(listener, output_root, telemetry)?;
     let control = control::listen(&format!("preview-{}", std::process::id()))?;
     println!("Rustward preview: http://127.0.0.1:{port}");
     run(service, control, &stop, Some(&web))?;

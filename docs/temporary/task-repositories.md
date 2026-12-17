@@ -9,10 +9,11 @@ describes the systemd socket, source policy and storage layout.
 
 ## Operation and limits
 
-- Admission retains the task, runtime, branch, directory and source policy
-  digest while offline. A submission retry uses the original run. Branch
-  deletion, access revocation, an unavailable remote and unsupported files
-  fail preparation. A scheduled occurrence keeps its admitted run.
+- Admission saves the task snapshot, prepared runtime ID, branch, directory
+  and source policy digest without network access. If you retry an accepted
+  submission, Rustward returns the original run ID. Preparation fails if the
+  branch is deleted, access is revoked, the remote is unavailable or the
+  files are unsupported. A scheduled occurrence keeps its admitted run.
 - A cold fetch creates a private bare repository. Warm fetches update the
   requested tracking ref with an explicit forced refspec. A push after the
   fetch cannot change the observed commit. Overlapping tasks share the bare
@@ -26,8 +27,11 @@ describes the systemd socket, source policy and storage layout.
   preparers. Bound pack and staging space with the deployment disk quota.
 - Dispatch and publication use independent durable records. Failure after
   publication can leave an unused tree. Failure after the launch intent uses
-  the existing recovery and review path. Online cleanup removes unused published
-  checkouts. Inspect abandoned staging and retired directories offline.
+  the existing recovery and review path. Online cleanup removes eligible
+  unused checkouts. After checkout space or quota runs out, retry publication
+  once if cleanup removed a tree. This preparation retry uses the same run
+  and commit without another fetch. The original time limit still applies.
+  Inspect abandoned staging and retired directories offline.
 - Track fetch, shared fetch and publication events in the journal. Inspect
   the repository failure reason or pinned commit in run detail. A stable tree
   remains available while later fetches replace or rewind its branch.

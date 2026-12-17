@@ -1,3 +1,5 @@
+mod stop;
+pub(crate) use stop::{Retry, StopState};
 mod credential;
 pub use credential::CredentialFile;
 mod profile;
@@ -47,6 +49,21 @@ pub struct ExecutionIdentity {
     pub control_group: String,
 }
 
+impl ExecutionIdentity {
+    pub(crate) fn valid(&self) -> bool {
+        self.invocation != [0; 16]
+            && self.control_group != "/"
+            && self
+                .control_group
+                .split('/')
+                .skip(1)
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && self.control_group.starts_with('/')
+            && self.control_group.len() <= 4096
+            && !self.control_group.contains('\0')
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ProcessExit {
     Code(i32),
@@ -60,6 +77,16 @@ pub enum ExecutionState {
     Exited,
     Stopping,
     Ended,
+}
+
+impl ExecutionState {
+    pub(crate) fn accepts(self, exit: Option<&ProcessExit>, cleanup: Cleanup) -> bool {
+        match self {
+            Self::Starting | Self::Running => exit.is_none() && cleanup == Cleanup::Pending,
+            Self::Exited | Self::Stopping => cleanup == Cleanup::Pending,
+            Self::Ended => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

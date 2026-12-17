@@ -168,6 +168,11 @@ fn missing_exit_and_inconsistent_evidence_require_review() {
         known(ExecutionState::Ended, None, Cleanup::Confirmed),
         known(ExecutionState::Running, None, Cleanup::Confirmed),
         known(
+            ExecutionState::Exited,
+            Some(ProcessExit::Code(0)),
+            Cleanup::Confirmed,
+        ),
+        known(
             ExecutionState::Running,
             Some(ProcessExit::Code(0)),
             Cleanup::Pending,
@@ -188,6 +193,16 @@ fn missing_exit_and_inconsistent_evidence_require_review() {
         let permit = claim(&mut session);
         start(&mut session, permit, &mut Fake::new(&fixture.path)).unwrap();
         session.observe(&run, &observation).unwrap();
+        assert_eq!(
+            session.record(&run).unwrap().unwrap().cleanup_confirmed,
+            matches!(
+                observation,
+                Observation::Known {
+                    state: ExecutionState::Ended,
+                    ..
+                }
+            )
+        );
         assert_eq!(
             session.run_state(&run).unwrap().unwrap().result,
             Some(RunResult::Interruption)

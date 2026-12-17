@@ -82,7 +82,7 @@ pub fn complete_stopped(state: &RunState, record: &Record, result: RunResult) ->
     )?;
     require(
         record.cleanup_confirmed && record.review_required && !record.output_failed,
-        "stopped run lacks cleanup or external review evidence",
+        "stopped run lacks evidence of local cleanup or review of external work",
     )?;
     require(
         record.identity.is_some()

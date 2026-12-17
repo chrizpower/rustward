@@ -10,8 +10,8 @@
       case 'runtime_invalid': return 'The runtime is invalid. Check its manifest and limits.';
       case 'runtime_changed': return 'The runtime changed. Verify the selected files against the manifest.';
       case 'runtime_unsafe': return 'The runtime failed a safety check. Check file ownership and permissions.';
-      case 'runtime_command': return 'Check that the runtime provides the configured command.';
-      case 'work_directory': return 'Check the writable run directory, the log directory and their permissions.';
+      case 'runtime_command': return 'Check that the runtime provides the configured program.';
+      case 'work_directory': return 'Check the writable run directory, the output directory and their permissions.';
       case 'work_storage': return 'Check storage and permissions for the writable run directory.';
       default: return 'Check the launch failure in Details and the service logs.';
     }
@@ -55,14 +55,14 @@
 
   function failure({ record, state }: RunInfo) {
     if (state.result === 'Timeout') {
-      return ['Run timed out', 'Check the task timeout. The time limit includes setup and execution.'];
+      return ['Run timed out', 'The time limit starts at dispatch and includes preparation. Check the task timeout.'];
     }
     if (state.result === 'Interruption') {
-      if (record?.stop_reason === 'storage') return ['Storage failure interrupted the run', 'Check state and log storage.'];
-      if (record?.stop_reason === 'capture') return ['Output capture interrupted the run', 'Check log storage and the service logs.'];
+      if (record?.stop_reason === 'storage') return ['Storage failure interrupted the run', 'Check storage for state and run output.'];
+      if (record?.stop_reason === 'capture') return ['Output capture interrupted the run', 'Check storage for run output and read the service logs.'];
       if (record?.start_state === 'conflict') return ['Launch conflict', 'Check the existing systemd unit and verify any external work.'];
       if (record?.start_state === 'uncertain') return ['Launch status unknown', 'Check the systemd unit and verify any external work.'];
-      return ['Run interrupted', 'Check the service logs and verify any external work before you submit another run.'];
+      return ['Run interrupted', 'Check the service logs and review external work before you run the task again.'];
     }
     const diagnostic = record?.repository_diagnostic;
     if (diagnostic || record?.repository_failure) {
@@ -72,14 +72,14 @@
       switch (record.capture_setup_failure) {
         case 'exists': return ['Output capture setup failed', 'Check for existing output files for this run.'];
         case 'resources': return ['Output capture setup failed', 'Check available system resources.'];
-        default: return ['Output capture setup failed', 'Check log storage and permissions.'];
+        default: return ['Output capture setup failed', 'Check storage and permissions for run output.'];
       }
     }
     if (record?.launch_failure) return ['Launch failed', launchAdvice(record.launch_failure)];
     if (record?.start_state === 'rejected') return ['Launch rejected', 'Check the service logs and systemd journal.'];
     if (record?.exit) {
       if ('Signal' in record.exit) return [`Process ended on signal ${record.exit.Signal}`, 'Check the systemd journal for this run.'];
-      if (record.exit.Code !== 0) return [`Process exited with code ${record.exit.Code}`, 'Check the command documentation for this exit code.'];
+      if (record.exit.Code !== 0) return [`Process exited with code ${record.exit.Code}`, 'Check the program documentation for this exit code.'];
     }
     return ['Run failed', 'The run record does not identify the cause. Check the service logs.'];
   }
@@ -105,7 +105,7 @@
     <p>Rustward removed unused checkouts. The preparation retry also failed.</p>
   {/if}
   {#if record?.start_state === 'rejected'}
-    <p>The command did not start.</p>
+    <p>The program did not start.</p>
   {/if}
   {#if record?.output_failed || output?.synchronized === false}
     <p>Output capture failed. Output can be incomplete.</p>
@@ -116,7 +116,7 @@
   {#if empty && run.state.phase === 'Completed'}
     {#if output && (output.stdout.retained_bytes || output.stderr.retained_bytes)}
       {#if record?.log_bytes === 0}
-        <p>Retention cleanup removed captured output.</p>
+        <p>Rustward removed output to free space.</p>
       {:else}
         <p>Captured output is unavailable.</p>
       {/if}
@@ -129,7 +129,7 @@
     {/if}
   {/if}
   {#if output?.stdout.truncated || output?.stderr.truncated}
-    <p>Rustward truncated output at the log limit.</p>
+    <p>Rustward truncated output that exceeded the output limit per run.</p>
   {/if}
 </section>
 

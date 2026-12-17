@@ -89,24 +89,12 @@ impl Session {
                     state,
                     exit,
                     cleanup,
-                } if identity.control_group.starts_with('/')
-                    && identity.control_group.len() <= 4096
-                    && !identity.control_group.contains('\0')
+                } if identity.valid()
+                    && state.accepts(exit.as_ref(), *cleanup)
                     && record
                         .identity
                         .as_ref()
-                        .is_none_or(|original| original == identity)
-                    && !matches!(
-                        (state, cleanup),
-                        (
-                            ExecutionState::Starting
-                                | ExecutionState::Running
-                                | ExecutionState::Stopping,
-                            Cleanup::Confirmed
-                        )
-                    )
-                    && !(exit.is_some()
-                        && matches!(state, ExecutionState::Starting | ExecutionState::Running)) =>
+                        .is_none_or(|original| original == identity) =>
                 {
                     Some((identity, state, exit, cleanup))
                 }

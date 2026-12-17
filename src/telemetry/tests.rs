@@ -7,8 +7,7 @@ use crate::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[test]
-fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
+fn capture_records() -> (Telemetry, mpsc::Receiver<Value>) {
     let (sender, records) = mpsc::channel();
     let telemetry = Telemetry::start(move |bytes| {
         sender
@@ -17,6 +16,55 @@ fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
         Ok(())
     })
     .unwrap();
+    (telemetry, records)
+}
+
+#[test]
+fn cleanup_progress_limits_reason_changes_and_reminders_per_run() {
+    let (telemetry, records) = capture_records();
+    let mut log = CleanupLog::default();
+    for (ms, reason) in [
+        (4_999, "local_processes"),
+        (5_000, "local_processes"),
+        (9_999, "unit_stop"),
+        (10_000, "unit_stop"),
+        (15_000, "unit_stop"),
+        (309_999, "unit_stop"),
+        (310_000, "unit_stop"),
+    ] {
+        log.update(&telemetry, "a", reason, Duration::from_millis(ms), false);
+    }
+    CleanupLog::default().update(
+        &telemetry,
+        "b",
+        "output_recovery",
+        Duration::from_secs(6),
+        true,
+    );
+    drop(telemetry);
+    let emitted: Vec<_> = records.into_iter().collect();
+    assert_eq!(emitted.len(), 4);
+    for (record, (run, reason, ms, recovered)) in emitted.iter().zip([
+        ("a", "local_processes", 5_000, false),
+        ("a", "unit_stop", 10_000, false),
+        ("a", "unit_stop", 310_000, false),
+        ("b", "output_recovery", 6_000, true),
+    ]) {
+        assert_eq!(record.as_object().unwrap().len(), 8);
+        assert!(record["timestamp_ms"].is_i64());
+        assert_eq!(record["severity"], "info");
+        assert_eq!(record["event"], "cleanup_pending");
+        assert_eq!(record["component"], "execution");
+        assert_eq!(record["run_id"], run);
+        assert_eq!(record["reason"], reason);
+        assert_eq!(record["elapsed_ms"], ms);
+        assert_eq!(record["recovered"], recovered);
+    }
+}
+
+#[test]
+fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
+    let (telemetry, records) = capture_records();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("state.db");
     let mut store = Store::open_with_safety(&path, Safety::observed(telemetry.clone())).unwrap();

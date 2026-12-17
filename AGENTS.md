@@ -103,9 +103,12 @@ see [DDD sources](#ddd-sources).
   and past-tense event names (`RunCancelled`). These examples do not define
   interfaces or transitions, or require CQRS or event sourcing.
 - Rustward-selected optional practice: maintain the formal glossary.
-- User recommendation, not foundational DDD: automate terminology checks.
-  Checks are not implemented here. Agree terms before selecting check scope;
-  review meaning because text matches alone cannot prove consistent usage.
+- The user selected narrow terminology checks on 2026-12-17. Run
+  `just check-repository` to check authored prose, source and tests.
+  [The checker](scripts/check_repository.py) flags specific phrases and
+  suggests glossary terms. Review context separately, especially where
+  external interfaces or service logs use similar words. Agree on terms and
+  scope before adding checks.
 
 A bounded context defines where a domain model and its language have one
 meaning. Rustward has not assigned separate contexts. Record different meanings

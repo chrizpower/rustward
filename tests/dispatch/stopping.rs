@@ -529,7 +529,7 @@ fn failed_observation_write_keeps_identity_for_emergency_stopping() {
 }
 
 #[test]
-fn legacy_queued_snapshot_keeps_no_timeout_and_thirty_second_grace() {
+fn legacy_queued_snapshot_keeps_no_timeout_and_thirty_second_grace_period() {
     let mut fixture = Fixture::new();
     let (_, id) = fixture.admit();
     let db = fixture.db();
@@ -558,3 +558,6 @@ fn legacy_queued_snapshot_keeps_no_timeout_and_thirty_second_grace() {
     assert!(fake.stops.is_empty());
     assert_eq!(session.run_state(&id).unwrap().unwrap().result, None);
 }
+
+#[path = "stopping/retries.rs"]
+mod retries;

@@ -1,5 +1,5 @@
 ---
-- name: Drain output after the configured log limit
+- name: Drain output after the output limit per run
   hosts: fixture
   gather_facts: false
   tasks:

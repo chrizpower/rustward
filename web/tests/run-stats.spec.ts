@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import type { ApiRequest } from '../src/api';
+import type { ApiRequest, RunInfo } from '../src/api';
 import { duration } from '../src/view';
 import { test } from './fixtures';
 
@@ -100,3 +100,47 @@ test('schedule timestamps distinguish repeated local hours and keep the UTC cron
   await expect(times.first()).toHaveAttribute('title', '2025-11-02 05:30:00 UTC');
   await expect(times.last()).toHaveAttribute('title', '2025-11-02 06:30:00 UTC');
 });
+
+for (const [theme, recovered] of [['light', false], ['dark', true]] as const) {
+  test(`cleanup progress follows the active run in ${theme} mode`, async ({ page, consoleUrl }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    let phase = 'CleaningUp';
+    let cleanup: RunInfo['cleanup'];
+    await page.route('**/api', route => {
+      const request: ApiRequest = route.request().postDataJSON();
+      if (request.operation !== 'output') return route.continue();
+      return route.fulfill({ json: { ok: {
+        task_id: 'backup', run_number: '42', state: { phase, result: 'Success' },
+        admitted_ms: 1000, dispatched_ms: 1500, observed_ms: 90000,
+        completed_ms: phase === 'Completed' ? 90000 : null,
+        cleanup, record: { exit: { Code: 0 }, log_bytes: phase === 'Completed' ? 12 : 2048 }, submitted_inputs: null,
+        streams: { stdout: null, stderr: null },
+      } } });
+    });
+    await page.goto(consoleUrl + '/#run/' + 'a'.repeat(64));
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(page.getByText('Cleaning up · Success')).toBeVisible();
+    const stats = page.getByLabel('Run statistics');
+    await expect(stats).not.toContainText('Waiting for');
+    cleanup = { reason: 'unit_stop', elapsed_ms: 0, recovered };
+    const timeLabel = recovered ? 'Cleanup time since recovery' : 'Cleanup time';
+    await expect(stats.getByText(timeLabel, { exact: true })).toBeVisible();
+    await expect(stats.getByText('0 ms', { exact: true })).toBeVisible();
+    await expect(stats.getByText('The systemd unit to stop after program exit')).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    cleanup = { reason: 'output_capture', elapsed_ms: 65000, recovered };
+    await expect(stats.getByText('Output capture to finish')).toBeVisible();
+    await expect(stats.getByText('1 min 5 s')).toBeVisible();
+    await page.getByText('Details', { exact: true }).click();
+    await expect(page.getByText('Output reservation', { exact: true })).toBeVisible();
+    await expect(page.getByText('2,048 B', { exact: true })).toBeVisible();
+    phase = 'Completed';
+    await expect(page.getByText('Completed · Success')).toBeVisible();
+    await expect(page.getByText('Output reservation', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Retained output', { exact: true })).toBeVisible();
+    await expect(page.getByText('12 B', { exact: true })).toBeVisible();
+    await expect(stats).not.toContainText('Waiting for');
+    await expect(stats).not.toContainText('Cleanup time');
+  });
+}

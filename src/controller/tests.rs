@@ -152,7 +152,7 @@ impl Supervisor for Fake {
     }
 }
 struct Prepare {
-    logs: PathBuf,
+    output_root: PathBuf,
     hold: AtomicBool,
     entered: AtomicBool,
     hold_after_capture: AtomicBool,
@@ -174,7 +174,7 @@ impl Preparation for Prepare {
         }
         let (capture, writers) = if failure.is_none() {
             let (capture, writers) = Capture::create(
-                &self.logs,
+                &self.output_root,
                 &permit.launch().run_id,
                 capture::Options {
                     retained_bytes: limit,
@@ -195,18 +195,18 @@ impl Preparation for Prepare {
             writers,
             work: None,
             profile: Some(
-                Profile::for_run(1000, Path::new("/synthetic/runtime"), &self.logs).unwrap(),
+                Profile::for_run(1000, Path::new("/synthetic/runtime"), &self.output_root).unwrap(),
             ),
             failure,
         }
     }
     fn remove_expired_files(&self, id: &RunId) -> Result<(), admission::Error> {
-        let root = File::open(&self.logs).unwrap();
-        capture::remove_logs(&root, id).map_err(|_| admission::Error::Storage)
+        let root = File::open(&self.output_root).unwrap();
+        capture::remove_output(&root, id).map_err(|_| admission::Error::Storage)
     }
 
     fn recover(&self, id: &RunId, limit: u64) -> Result<capture::Report, capture::CaptureError> {
-        capture::recover(&self.logs, id, limit)
+        capture::recover(&self.output_root, id, limit)
     }
 }
 pub(crate) struct Fixture {
@@ -222,15 +222,15 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("state.db");
         let store = Store::open(&path).unwrap();
-        let logs = root.path().join("logs");
-        fs::create_dir(&logs).unwrap();
-        fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+        let output_root = root.path().join("logs");
+        fs::create_dir(&output_root).unwrap();
+        fs::set_permissions(&output_root, fs::Permissions::from_mode(0o700)).unwrap();
         Self {
             _root: root,
             path,
             store,
             preparation: Arc::new(Prepare {
-                logs,
+                output_root,
                 hold: AtomicBool::new(false),
                 entered: AtomicBool::new(false),
                 hold_after_capture: AtomicBool::new(false),
@@ -240,8 +240,8 @@ impl Fixture {
             safety: Safety::default(),
         }
     }
-    pub(crate) fn log_path(&self) -> &Path {
-        &self.preparation.logs
+    pub(crate) fn output_path(&self) -> &Path {
+        &self.preparation.output_root
     }
     pub(crate) fn admit(&mut self) -> (String, String) {
         let key = self.store.issue_key().unwrap();

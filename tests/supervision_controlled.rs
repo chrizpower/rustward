@@ -53,6 +53,7 @@ impl Manager for ManagerFake {
         let unset = get("UnsetEnvironment").try_clone().unwrap();
         let names: Vec<String> = unset.try_into().unwrap();
         assert!(names.contains(&"SYNTHETIC_INHERITED".into()));
+        assert!(names.contains(&"RUSTWARD_WORK_DIRECTORY".into()));
         assert!(names.contains(&"LD_PRELOAD".into()));
         assert!(names.contains(&"GLIBC_TUNABLES".into()));
         self.calls += 1;

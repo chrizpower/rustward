@@ -21,7 +21,7 @@ fn wait_for(capture: &Capture, condition: impl Fn(Report) -> bool) {
 }
 
 #[test]
-fn creates_protected_logs_and_does_not_overwrite_existing_evidence() {
+fn protects_run_output_and_does_not_overwrite_existing_evidence() {
     assert_eq!(Options::default().retained_bytes, 10 * 1024 * 1024);
     let root = tempfile::tempdir().unwrap();
     let (capture, output) = Capture::create(root.path(), &id(), Options::default()).unwrap();

@@ -7,7 +7,7 @@ use rustix::{
 
 use crate::supervision::RunId;
 
-pub(crate) fn remove_logs(root: &File, id: &RunId) -> io::Result<()> {
+pub(crate) fn remove_output(root: &File, id: &RunId) -> io::Result<()> {
     let owner = rustix::process::geteuid().as_raw();
     let directory = match openat2(
         root,

@@ -64,7 +64,7 @@ fn tcp_web_requires_one_proxy_token_on_every_route() {
 
     let root = tempfile::tempdir().unwrap();
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let logs = WorkRoot::open(root.path()).unwrap();
+    let output = WorkRoot::open(root.path()).unwrap();
     let token_file = root.path().join("proxy-token");
     let token = "a1".repeat(32);
     let probe = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -75,23 +75,23 @@ fn tcp_web_requires_one_proxy_token_on_every_route() {
         token_file: token_file.clone(),
     };
     let origin = "https://rustward.test:8443";
-    assert!(Web::bind(options(origin), logs.clone(), None).is_err());
+    assert!(Web::bind(options(origin), output.clone(), None).is_err());
     std::fs::write(&token_file, format!("{token}\n")).unwrap();
     let mode = |bits| {
         std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(bits)).unwrap()
     };
     mode(0o644);
-    assert!(Web::bind(options(origin), logs.clone(), None).is_err());
+    assert!(Web::bind(options(origin), output.clone(), None).is_err());
     mode(0o600);
     std::fs::write(&token_file, token.to_uppercase()).unwrap();
-    assert!(Web::bind(options(origin), logs.clone(), None).is_err());
+    assert!(Web::bind(options(origin), output.clone(), None).is_err());
     std::fs::write(&token_file, format!("{token}\n")).unwrap();
-    assert!(Web::bind(options("https://rustward.test/path"), logs.clone(), None).is_err());
-    assert!(Web::bind(options(origin), logs.clone(), None).is_err());
+    assert!(Web::bind(options("https://rustward.test/path"), output.clone(), None).is_err());
+    assert!(Web::bind(options(origin), output.clone(), None).is_err());
     drop(probe);
     let _web = Web::bind(
         options(origin),
-        logs,
+        output,
         Some(crate::telemetry::Telemetry::stderr().unwrap()),
     )
     .unwrap();
@@ -154,8 +154,8 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     let address = listener.local_addr().unwrap();
     let host = address.to_string();
     let origin = format!("http://{host}");
-    let logs = WorkRoot::open(fixture.log_path()).unwrap();
-    let web = Web::preview(listener, logs, None).unwrap();
+    let output_root = WorkRoot::open(fixture.output_path()).unwrap();
+    let web = Web::preview(listener, output_root, None).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let worker = std::thread::spawn(move || {
@@ -317,6 +317,7 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     let output =
         || api(json!({"operation":"output","run_id":id,"stdout":0,"stderr":0})).1["ok"].clone();
     let queued = output();
+    assert!(queued.get("cleanup").is_none());
     assert_eq!(queued["streams"]["stdout"], Value::Null);
     assert_eq!(queued["submitted_inputs"], Value::Null);
     assert_eq!(queued["run_number"], "1");
@@ -363,6 +364,10 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
         std::thread::sleep(Duration::from_millis(10));
     }
     control(json!({"command":"cancel","run_id":id}));
+    let cleanup = &output()["cleanup"];
+    assert_eq!(cleanup["reason"], "unit_exit");
+    assert!(cleanup["elapsed_ms"].is_u64());
+    assert_eq!(cleanup["recovered"], false);
     stop.store(true, Ordering::Release);
     worker.join().unwrap();
 }
@@ -391,7 +396,12 @@ fn run_details_use_the_retained_task_definition_after_changes() {
     )
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let web = Web::preview(listener, WorkRoot::open(fixture.log_path()).unwrap(), None).unwrap();
+    let web = Web::preview(
+        listener,
+        WorkRoot::open(fixture.output_path()).unwrap(),
+        None,
+    )
+    .unwrap();
     let mut fields = BTreeMap::new();
     let current = web
         .handle(
@@ -432,25 +442,32 @@ fn unix_web_socket_rejects_the_wrong_peer_and_removes_its_path() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let socket = root.path().join("proxy.sock");
-    let logs = WorkRoot::open(root.path()).unwrap();
+    let output = WorkRoot::open(root.path()).unwrap();
     let uid = rustix::process::geteuid().as_raw();
     let options = |origin: &str, proxy_uid| Options::Unix {
         socket: socket.clone(),
         origin: origin.into(),
         proxy_uid,
     };
-    assert!(Web::bind(options("http://rustward.test", uid + 1), logs.clone(), None).is_err());
-    assert!(Web::bind(options("https://rustward.test", uid), logs.clone(), None).is_err());
+    assert!(
+        Web::bind(
+            options("http://rustward.test", uid + 1),
+            output.clone(),
+            None
+        )
+        .is_err()
+    );
+    assert!(Web::bind(options("https://rustward.test", uid), output.clone(), None).is_err());
     let web = Web::bind(
         options("https://rustward.test", uid + 1),
-        logs.clone(),
+        output.clone(),
         None,
     )
     .unwrap();
     assert!(
         Web::bind(
             options("https://rustward.test", uid + 1),
-            logs.clone(),
+            output.clone(),
             None
         )
         .is_err()
@@ -474,7 +491,7 @@ fn unix_web_socket_rejects_the_wrong_peer_and_removes_its_path() {
     let _web = Web::start(
         Listener::Proxy(listener, uid),
         site,
-        logs,
+        output,
         Some(SocketPath::new(socket.clone()).unwrap()),
     )
     .unwrap();

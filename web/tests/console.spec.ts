@@ -54,20 +54,20 @@ test('the console reconnects to the same output and cancels the run', async ({ p
 });
 
 test('run history and the queue update in place', async ({ context, page, consoleUrl }) => {
-  const operator = await context.newPage();
-  await operator.goto(consoleUrl + '/#runs/queued');
-  await expect(operator).toHaveURL(/#queue$/);
-  await expect(operator.getByRole('link', { name: 'Queue', exact: true }))
+  const administrator = await context.newPage();
+  await administrator.goto(consoleUrl + '/#runs/queued');
+  await expect(administrator).toHaveURL(/#queue$/);
+  await expect(administrator.getByRole('link', { name: 'Queue', exact: true }))
     .toHaveAttribute('aria-current', 'page');
-  await operator.getByRole('button', { name: /Pause dispatch$/ }).click();
-  await expect(operator.getByRole('button', { name: /Resume dispatch$/ })).toBeVisible();
-  await task(operator, consoleUrl, 'Long task');
+  await administrator.getByRole('button', { name: /Pause dispatch$/ }).click();
+  await expect(administrator.getByRole('button', { name: /Resume dispatch$/ })).toBeVisible();
+  await task(administrator, consoleUrl, 'Long task');
   await page.goto(consoleUrl + '/#runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
   const queue = page.getByRole('link', { name: 'Queue', exact: true });
   await queue.focus();
 
-  await operator.getByRole('button', { name: 'Run task' }).click();
+  await administrator.getByRole('button', { name: 'Run task' }).click();
   const row = page.getByRole('row').filter({ hasText: 'hold' });
   await expect(row).toContainText('Queued');
   await expect(queue).toBeFocused();
@@ -80,7 +80,7 @@ test('run history and the queue update in place', async ({ context, page, consol
   await page.getByRole('link', { name: 'Runs', exact: true }).click();
   await expect(row).toContainText('Running');
 
-  await operator.getByRole('button', { name: 'Cancel run' }).click();
+  await administrator.getByRole('button', { name: 'Cancel run' }).click();
   await expect(row).toContainText('Completed · Cancellation');
 });
 
@@ -173,9 +173,9 @@ test('schedule details refresh and schedule and dispatch pauses are independent'
   await expect(page.getByRole('button', {name: 'Resume schedule', exact: true})).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dispatch on. Pause dispatch', exact: true })).toBeVisible();
 
-  const operator = await context.newPage();
-  await operator.goto(consoleUrl + '/#schedules');
-  await operator.getByRole('button', {name: 'Pause all schedules'}).click();
+  const administrator = await context.newPage();
+  await administrator.goto(consoleUrl + '/#schedules');
+  await administrator.getByRole('button', {name: 'Pause all schedules'}).click();
   await expect(page.getByText('All schedules paused', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dispatch on. Pause dispatch', exact: true })).toBeVisible();
 });
@@ -319,10 +319,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('table', { name: 'Run history' }).getByText('Review required')).toBeVisible();
     await checkView('Runs');
     await page.getByRole('link', { name: 'Review', exact: true }).press('Enter');
-    await checkView('Review');
+    await checkView('Review external work');
     await page.getByText('Review evidence').click();
     await expect(page.locator('details time[title$=" UTC"]')).toHaveCount(2);
-    await checkView('Review');
+    await checkView('Review external work');
     await expect(page.getByRole('link', { name: 'View run #1' })).toBeVisible();
     await page.getByRole('button', { name: 'Acknowledge review' }).press('Enter');
     await expect(page.getByText('Enter a review note.')).toBeVisible();

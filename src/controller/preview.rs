@@ -15,7 +15,7 @@ use super::{
 
 pub(crate) fn controller(
     path: &Path,
-    logs: WorkRoot,
+    output_root: WorkRoot,
     safety: Safety,
 ) -> Result<Controller<Fake>, super::Error> {
     let session = dispatch::Session::open_with_safety(
@@ -27,7 +27,12 @@ pub(crate) fn controller(
         safety.clone(),
     )
     .map_err(super::Error::State)?;
-    Controller::from_parts(session, Fake::default(), Arc::new(Prepare(logs)), safety)
+    Controller::from_parts(
+        session,
+        Fake::default(),
+        Arc::new(Prepare(output_root)),
+        safety,
+    )
 }
 
 struct Prepare(WorkRoot);
@@ -67,7 +72,7 @@ impl Preparation for Prepare {
             .0
             .checked_directory()
             .map_err(|_| admission::Error::Storage)?;
-        capture::remove_logs(directory, id).map_err(|_| admission::Error::Storage)
+        capture::remove_output(directory, id).map_err(|_| admission::Error::Storage)
     }
 
     fn recover(&self, id: &RunId, limit: u64) -> Result<capture::Report, capture::CaptureError> {

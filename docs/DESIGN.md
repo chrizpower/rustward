@@ -20,7 +20,7 @@ requirements. Examples illustrate possible wording or layouts.
 - **Keep dispatch and scheduling visible.** Put their independent controls
   together in the header on every page. Show the pause icon for Pause and the
   play icon for Resume. Use a neutral color for enabled controls and lavender
-  for paused or blocked states. Show the reason when review or log capacity
+  for paused or blocked states. Show the reason when review or output capacity
   blocks dispatch.
 - **Show schedules on Tasks.** Show the active count and earliest due time
   in local time. Distinguish a global pause from an individual pause and a
@@ -29,18 +29,19 @@ requirements. Examples illustrate possible wording or layouts.
 - **Put the next decision first.** In run history, show the task, run number,
   state, and time. Identify runs that need review. Show each timestamp in
   local time with its UTC offset. Show UTC on hover.
-  Put the saved definition at admission, submitted inputs, and output in run
-  detail. Show duration first and queue time separately. Keep the full run ID,
+  Show the task snapshot, submitted inputs and run output in run details. Show duration first and queue time separately. Keep the full run ID,
   branch, commit, and Python environment version in a collapsed **Details**
   panel. Give Queue its own link in the main
   navigation so the administrator can see which runs are waiting for dispatch.
 - **Show task definitions by purpose.** Group execution settings, timing,
-  arguments, and the input schema. Show arguments in order and let the
+  arguments and inputs. Show arguments in order and let the
   administrator open the declared input for a reference. Mark timing values
   that match the schema default.
 - **Use consistent controls and language.** Use the same state labels in list
   and detail views. Use sentence case for controls. Follow IBM Carbon
-  patterns for tables and forms.
+  patterns for tables and forms. Use **Retry submission** for the same request
+  key. **Run again** means requesting a new run. Distinguish the run phase
+  from the result, and run output from service logs.
 - **Help the administrator correct errors.** Keep entered values after a
   validation error. Identify each field that needs a correction and explain
   which values it accepts. When several fields need changes, link to each

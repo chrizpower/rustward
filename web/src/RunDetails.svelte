@@ -7,7 +7,7 @@
   import StandardError from './StandardError.svelte';
   import RunFailure from './RunFailure.svelte';
   import RunStats from './RunStats.svelte';
-  import RunTaskDefinition from './RunTaskDefinition.svelte';
+  import TaskSnapshot from './TaskSnapshot.svelte';
   import { cancellationMessage, href, label, type Actions } from './view';
 
   let { id, actions }: { id: string; actions: Actions } = $props();
@@ -16,9 +16,9 @@
   let inputs = $state<string | null>(null);
   let failed = $state(false);
   let needsReview = $state(false);
-  let result = $state('');
+  let cancelFeedback = $state('');
   let info = $state.raw<RunInfo>();
-  let phase = $state('Loading run');
+  let runStatus = $state('Loading run');
   let pollError = false;
   let canCancel = $state(false);
 
@@ -41,7 +41,7 @@
         info = run;
         needsReview = run.record?.review_required ?? false;
         failed = run.state.result === 'Failure' || run.state.result === 'Timeout' || run.state.result === 'Interruption';
-        phase = [label(run.state.phase), run.state.result, run.record?.review_required ? 'Review required' : null]
+        runStatus = [label(run.state.phase), run.state.result, run.record?.review_required ? 'Review required' : null]
           .filter(Boolean).join(' · ');
         canCancel = !completed;
         let more = false;
@@ -51,7 +51,7 @@
           const evidence = run.record?.output_evidence?.[name];
           if (!chunk) {
             if (output.offset) streams[name] = new OutputBuffer();
-            streams[name].info = completed && evidence?.retained_bytes && run.record?.log_bytes === 0 ? 'Output reclaimed' : 'No output available';
+            streams[name].info = completed && evidence?.retained_bytes && run.record?.log_bytes === 0 ? 'Output removed to free space' : 'No output available';
             continue;
           }
           if (chunk.next < output.offset) {
@@ -80,24 +80,24 @@
 <div class="actions run-heading">
   <h1>{#if info}Run <code>#{info.run_number}</code>{:else}Run details{/if}</h1>
   {#if info}<code class="run-id">{info.task_id}</code>{/if}
-  <span class="status" class:attention={needsReview} class:failure={failed} role="status">{phase}</span>
+  <span class="status" class:attention={needsReview} class:failure={failed} role="status">{runStatus}</span>
   {#if canCancel}
     <ActionButton {actions} destructive action={async () => {
       const reply = await control('cancel', { run_id: id });
-      result = cancellationMessage(reply.status);
+      cancelFeedback = cancellationMessage(reply.status);
     }}>Cancel run</ActionButton>
   {/if}
 </div>
 {#if info}<RunStats {id} run={info} />{/if}
 {#if failed && info}<RunFailure run={info} {streams} />{/if}
-{#if needsReview}<a href={href('reviews')}>Open pending reviews</a>{/if}
-<p class:visually-hidden={!result} role="status">{result}</p>
+{#if needsReview}<a href={href('reviews')}>Review external work</a>{/if}
+<p class:visually-hidden={!cancelFeedback} role="status">{cancelFeedback}</p>
 <div class="output">
   <StandardOutput output={streams.stdout} number={info?.run_number} />
   <StandardError {failed} output={streams.stderr} number={info?.run_number} />
 </div>
 {#if inputs !== null}
-  <RunTaskDefinition {id} />
+  <TaskSnapshot {id} />
   <details class="panel">
     <summary>Submitted inputs</summary>
     <pre>{inputs}</pre>

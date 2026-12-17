@@ -206,7 +206,7 @@ pub(super) fn output(
 ) -> Result<Value, io::Error> {
     let root = root
         .checked_directory()
-        .map_err(|_| io::Error::other("log root changed"))?;
+        .map_err(|_| io::Error::other("output root changed"))?;
     let open = |name: &str| {
         openat2(
             root,
@@ -312,7 +312,7 @@ mod tests {
     fn tail_and_history_reads_are_bounded_and_do_not_overlap_live_output() {
         let root = tempfile::tempdir().unwrap();
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let logs = WorkRoot::open(root.path()).unwrap();
+        let output_root = WorkRoot::open(root.path()).unwrap();
         let id = RunId::new(&"a".repeat(64)).unwrap();
         let dir = root.path().join(id.as_str());
         std::fs::create_dir(&dir).unwrap();
@@ -321,8 +321,9 @@ mod tests {
         bytes.extend([b'b'; 16_384]);
         std::fs::write(&path, &bytes).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let read =
-            |tail, history| output(&logs, &id, 116_384, 0, tail, history).unwrap()["stdout"].take();
+        let read = |tail, history| {
+            output(&output_root, &id, 116_384, 0, tail, history).unwrap()["stdout"].take()
+        };
         let tail = read(true, None);
         assert_eq!(tail["next"], bytes.len());
         assert_eq!(tail["more"], false);

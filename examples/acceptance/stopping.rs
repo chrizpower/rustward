@@ -266,6 +266,6 @@ pub fn run(root: &Path, kind: &str) -> Result<()> {
         context.evidence(&format!("{case}.json"), &report)?;
         return Err(error);
     }
-    println!("{case} passed; external review remains required.");
+    println!("{case} passed; the administrator must still review external work.");
     Ok(())
 }

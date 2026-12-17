@@ -95,7 +95,7 @@ impl Options {
             work: WorkRoot::open(&self.work_directory)
                 .map_err(|error| format!("work root: {error:?}"))?,
             logs: WorkRoot::open(&config.service().storage.log_directory)
-                .map_err(|error| format!("log root: {error:?}"))?,
+                .map_err(|error| format!("output root: {error:?}"))?,
         };
         let runtime = roots
             .runtimes
@@ -152,8 +152,8 @@ pub fn serve(options: Options) -> Result<(), String> {
     )?;
     let web = web_options
         .map(|options| {
-            let logs = WorkRoot::open(&service.config.service().storage.log_directory)
-                .map_err(|error| format!("web log root: {error:?}"))?;
+            let output_root = WorkRoot::open(&service.config.service().storage.log_directory)
+                .map_err(|error| format!("web output root: {error:?}"))?;
             let metrics = service
                 .config
                 .service()
@@ -161,7 +161,7 @@ pub fn serve(options: Options) -> Result<(), String> {
                 .metrics
                 .then(|| service.safety.telemetry().cloned())
                 .flatten();
-            web::Web::bind(options, logs, metrics)
+            web::Web::bind(options, output_root, metrics)
         })
         .transpose()?;
     let observations = service.safety.telemetry().cloned();
@@ -201,7 +201,7 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         if error == config::SERVICE_FILENAME_ERROR {
             error
         } else {
-            "Invalid service configuration".to_owned()
+            "Invalid configuration".to_owned()
         }
     })?;
     telemetry.log(Event::new("configuration_accepted", "configuration"));

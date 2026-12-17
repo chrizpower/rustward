@@ -316,7 +316,7 @@ fn fifo_capacity_pause_and_admission_controls_are_independent() {
 }
 
 #[test]
-fn log_accounting_preserves_retained_bytes_and_blocks_new_claims() {
+fn output_accounting_preserves_retained_bytes_and_blocks_new_claims() {
     let mut fixture = Fixture::new();
     let (_, run) = fixture.admit();
     fixture.admit();

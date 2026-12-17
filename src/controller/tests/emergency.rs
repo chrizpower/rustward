@@ -39,11 +39,11 @@ fn discovery_and_stop_failures_require_review_without_false_cleanup() {
     for group in ["/", "/../run", "/a//b", "relative", "/a\0b"] {
         let mut id = identity();
         id.control_group = group.into();
-        assert!(!super::super::emergency::valid_identity(&id));
+        assert!(!id.valid());
     }
     let mut id = identity();
     id.invocation = [0; 16];
-    assert!(!super::super::emergency::valid_identity(&id));
+    assert!(!id.valid());
 }
 #[test]
 fn emergency_worker_panic_closes_the_controller_without_releasing_capacity() {
@@ -144,4 +144,31 @@ fn recovery_worker_panic_cannot_publish_completion_or_restart() {
 fn native_adapter_can_be_used_on_the_emergency_worker() {
     fn supported<S: Supervisor + Clone + Send + 'static>() {}
     supported::<crate::systemd::Systemd<crate::systemd::UserBus, crate::systemd::CgroupFs>>();
+}
+
+#[test]
+fn emergency_retries_discovery_and_forces_at_the_first_deadline() {
+    let registry = Registry::new(Safety::default());
+    let id = RunId::new(&"b".repeat(64)).unwrap();
+    let mut fake = Fake::default();
+    let start = Instant::now();
+    registry.insert(id.clone(), None, false, true, Duration::from_millis(150));
+    registry.safety.fail();
+    registry.step(&mut fake, start);
+    fake.0
+        .lock()
+        .unwrap()
+        .observations
+        .insert(id.as_str().into(), known(false));
+    fake.0.lock().unwrap().stop_response = Some(StopOutcome::Uncertain);
+    for (ms, count) in [(99, 0), (100, 1), (149, 1), (150, 2), (249, 2), (250, 3)] {
+        registry.step(&mut fake, start + Duration::from_millis(ms));
+        assert_eq!(fake.0.lock().unwrap().stops.len(), count);
+    }
+    let entry = registry.snapshots().pop().unwrap();
+    assert!(entry.uncertain);
+    assert!(!entry.cleaned);
+    let state = fake.0.lock().unwrap();
+    assert_eq!(state.stops[0].1, StopMode::Graceful);
+    assert_eq!(state.stops[1].1, StopMode::Force);
 }

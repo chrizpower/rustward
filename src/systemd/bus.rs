@@ -162,6 +162,10 @@ impl Manager for UserBus {
         Ok(())
     }
     fn snapshot(&mut self, name: &str) -> Result<Snapshot, ManagerError> {
+        self.snapshot_for_observation(name)
+            .map(|(snapshot, _)| snapshot)
+    }
+    fn snapshot_for_observation(&mut self, name: &str) -> Result<(Snapshot, bool), ManagerError> {
         let path = self.unit_path(name)?;
         let mut unit = self.properties(path.as_str(), "org.freedesktop.systemd1.Unit")?;
         let mut service = self.properties(path.as_str(), SERVICE)?;
@@ -193,7 +197,10 @@ impl Manager for UserBus {
         {
             snapshot.control_group = group;
         }
-        Ok(snapshot)
+        // Only direct launches omit UnsetEnvironment. Controlled launches always remove the work variable.
+        let direct = get::<Vec<String>>(&mut service, "UnsetEnvironment")
+            .is_ok_and(|names| names.is_empty());
+        Ok((snapshot, direct))
     }
     fn stop(&mut self, name: &str, mode: StopMode) -> Result<(), ManagerError> {
         let proxy = self.manager()?;

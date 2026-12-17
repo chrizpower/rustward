@@ -29,6 +29,19 @@ pub enum Start {
     Preparing(RunId),
     Blocked(dispatch::Block),
 }
+struct PendingCleanup {
+    started: Instant,
+    reason: &'static str,
+    log: crate::telemetry::CleanupLog,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct CleanupStatus {
+    reason: &'static str,
+    elapsed_ms: u64,
+    recovered: bool,
+}
+
 struct Run {
     id: RunId,
     preparation_thread: Option<JoinHandle<Prepared>>,
@@ -37,6 +50,8 @@ struct Run {
     work: Option<WorkDirectory>,
     final_report: Option<Result<capture::Report, capture::CaptureError>>,
     released: bool,
+    unit_retry: supervision::Retry,
+    cleanup: Option<PendingCleanup>,
     recovered: bool,
     failure_saved: bool,
     uncertainty_saved: bool,
@@ -53,6 +68,8 @@ impl Run {
             work: None,
             final_report: None,
             released: false,
+            unit_retry: supervision::Retry::default(),
+            cleanup: None,
             recovered: false,
             failure_saved: false,
             uncertainty_saved: false,
@@ -99,7 +116,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
     ) -> Result<Self, Error> {
         let registry = Registry::new(safety);
         let mut runs = BTreeMap::new();
-        for (id, record, grace, called) in session.control_records().map_err(Error::State)? {
+        for (id, record, grace_period, called) in session.control_records().map_err(Error::State)? {
             let reference_failed =
                 called && supervisor.reference(&id, record.identity.as_ref()).is_err();
             registry.insert(
@@ -107,10 +124,10 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                 record.identity,
                 record.cleanup_confirmed,
                 called,
-                grace,
+                grace_period,
             );
             registry.update(id.as_str(), |entry| {
-                entry.requested = Some(Instant::now());
+                entry.stop.request(Instant::now());
                 entry.uncertain = reference_failed && !record.cleanup_confirmed;
             });
             let mut run = Run::new(id.clone());
@@ -148,6 +165,17 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
     pub fn record(&mut self, id: &str) -> Result<Option<dispatch::Record>, Error> {
         self.session.record(id).map_err(Error::State)
     }
+    pub(crate) fn cleanup_status(&self, id: &str, now: Instant) -> Option<CleanupStatus> {
+        let run = self.runs.get(id)?;
+        let pending = run.cleanup.as_ref()?;
+        Some(CleanupStatus {
+            reason: pending.reason,
+            elapsed_ms: u64::try_from(now.saturating_duration_since(pending.started).as_millis())
+                .unwrap_or(u64::MAX),
+            recovered: run.recovered,
+        })
+    }
+
     pub fn active_runs(&self) -> usize {
         self.runs.len()
     }
@@ -165,7 +193,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         let result = self.session.cancel_active(id).map_err(Error::State)?;
         if result == dispatch::StopDecision::Recorded {
             self.registry
-                .update(id, |entry| entry.requested = Some(Instant::now()));
+                .update(id, |entry| entry.stop.request(Instant::now()));
         }
         Ok(result)
     }

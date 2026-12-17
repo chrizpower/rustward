@@ -76,10 +76,11 @@ and SSH host policy. See [requirement N08](requirements.md) and the
 4. **Failure and cleanup.** Unit start can precede credential delivery.
    Record a bounded diagnostic if preparation fails and preserve
    existing timeout and cancellation decisions. Systemd owns the plaintext
-   file and its lifetime. Reconcile the run's unit after service restart and
-   verify its credential file is gone before releasing the execution slot.
-   Keep dispatch blocked if cleanup is uncertain. Preserve external-work
-   review rules. See [stopping](../../src/dispatch/stopping.rs) and
+   file and its lifetime. After restart, compare the unit with the run
+   record. Confirm that the private credential directory is gone before
+   releasing the execution slot. Keep dispatch blocked if local cleanup
+   is uncertain. Follow the rules for review of external work.
+   See [stopping](../../src/dispatch/stopping.rs) and
    [completion](../../src/dispatch/evidence.rs).
 
 ## Execution boundary
@@ -104,9 +105,9 @@ key. Inspect the following outcomes through normal admission and dispatch.
 | --- | --- |
 | Vault and remote access | The playbook unlocks the synthetic Vault and makes its first connection to a disposable server using the vaulted key and a pinned host key. Verify an expected remote result. Check that the workload leaves no decrypted key under its retained home or temporary directory. |
 | No declaration | Existing tasks and older queued snapshots run with the existing launcher environment and receive no credential file. |
-| Lookup failure | Exercise a missing file, revoked authorization, a mismatched embedded name, and a decryption failure. Check the safe reason supported by the available evidence. A workload-start marker remains absent. |
+| Lookup failure | Exercise a missing file, revoked authorization, a mismatched embedded name, and a decryption failure. Check the safe reason supported by the available evidence. Check that the program never starts and the service emits no `run_observed_running` event. |
 | Workload failure | A retrieved but wrong password fails Vault decryption. A wrong host key fails SSH with strict checking enabled. Neither case produces the expected remote result. |
-| Lifetime | Check success, rejected launch, cancellation, timeout, and service restart. Include a controller crash after unit submission and before workload start. Before a later run starts, verify the old file is absent and any run-owned agent socket is unusable. |
+| Lifetime | Check success, rejected launch, cancellation, timeout, and service restart. During blocked decryption confirm Launching, then restart the controller. Confirm Running for a program that starts and waits. Before a later run starts, verify the old file is absent and any run-owned agent socket is unusable. |
 | Rotation and restore | Admit while dispatch is paused, rotate the password, and show that dispatch uses the new value with the original reference. Restore a backup, keep the queued run through restore review, and demonstrate fresh lookup. A revoked reference after restore must prevent launch. |
 | Retained data | Scan SQLite including any WAL, run output, service logs, diagnostics, previews, retained work files, and unpacked backup contents for synthetic password and private-key markers. Report paths and pass or fail without printing matches. |
 

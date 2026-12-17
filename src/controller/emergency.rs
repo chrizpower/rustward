@@ -1,9 +1,7 @@
 use crate::{
     capture::Monitor,
     safety::Safety,
-    supervision::{
-        Cleanup, ExecutionIdentity, Observation, RunId, StopMode, StopOutcome, Supervisor,
-    },
+    supervision::{Cleanup, ExecutionIdentity, Observation, RunId, StopState, Supervisor},
 };
 use std::{
     collections::BTreeMap,
@@ -21,9 +19,8 @@ pub(super) struct Entry {
     pub identity: Option<ExecutionIdentity>,
     pub cleaned: bool,
     pub called: bool,
-    pub grace: Duration,
-    pub requested: Option<Instant>,
-    pub graceful: bool,
+    pub grace_period: Duration,
+    pub stop: StopState,
     pub uncertain: bool,
     pub monitor: Option<Monitor>,
 }
@@ -45,7 +42,7 @@ impl Registry {
         identity: Option<ExecutionIdentity>,
         cleaned: bool,
         called: bool,
-        grace: Duration,
+        grace_period: Duration,
     ) {
         self.entries
             .lock()
@@ -57,9 +54,8 @@ impl Registry {
                     identity,
                     cleaned,
                     called,
-                    grace,
-                    requested: None,
-                    graceful: false,
+                    grace_period,
+                    stop: StopState::default(),
                     uncertain: false,
                     monitor: None,
                 },
@@ -85,7 +81,7 @@ impl Registry {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .get(id)
-                .is_some_and(|entry| entry.requested.is_some())
+                .is_some_and(|entry| entry.stop.started().is_some())
     }
     pub fn snapshots(&self) -> Vec<Entry> {
         self.entries
@@ -112,14 +108,20 @@ impl Registry {
         for mut entry in entries {
             let capture_fault = entry.monitor.as_ref().and_then(Monitor::failure).is_some();
             if self.safety.failed() || capture_fault {
-                entry.requested.get_or_insert(now);
+                entry.stop.request(now);
                 self.update(entry.id.as_str(), |state| {
-                    state.requested.get_or_insert(now);
+                    state.stop.request(now);
                 });
             }
-            if !entry.called || entry.cleaned || entry.requested.is_none() {
+            if !entry.called || entry.cleaned {
                 continue;
             }
+            let Some(mode) = entry
+                .stop
+                .due(now, entry.grace_period, entry.identity.is_some())
+            else {
+                continue;
+            };
             if entry.identity.is_none() {
                 match supervisor.observe(&entry.id, None) {
                     Ok(Observation::Known {
@@ -127,16 +129,7 @@ impl Registry {
                         cleanup,
                         state,
                         exit,
-                    }) if valid_identity(&identity)
-                        && !(cleanup == Cleanup::Confirmed
-                            && state != crate::supervision::ExecutionState::Ended)
-                        && !(exit.is_some()
-                            && matches!(
-                                state,
-                                crate::supervision::ExecutionState::Starting
-                                    | crate::supervision::ExecutionState::Running
-                            )) =>
-                    {
+                    }) if identity.valid() && state.accepts(exit.as_ref(), cleanup) => {
                         entry.identity = Some(identity.clone());
                         entry.cleaned = cleanup == Cleanup::Confirmed;
                         self.update(entry.id.as_str(), |state| {
@@ -147,7 +140,10 @@ impl Registry {
                         });
                     }
                     _ => {
-                        self.update(entry.id.as_str(), |state| state.uncertain = true);
+                        self.update(entry.id.as_str(), |state| {
+                            state.uncertain = true;
+                            state.stop.discovery_failed(now, mode);
+                        });
                         continue;
                     }
                 }
@@ -155,37 +151,12 @@ impl Registry {
             if entry.cleaned {
                 continue;
             }
-            let force = now.saturating_duration_since(entry.requested.unwrap()) >= entry.grace;
-            if entry.graceful && !force {
-                continue;
-            }
-            let outcome = supervisor.stop(
-                &entry.id,
-                entry.identity.as_ref().unwrap(),
-                if force {
-                    StopMode::Force
-                } else {
-                    StopMode::Graceful
-                },
-            );
-            self.update(entry.id.as_str(), |state| match outcome {
-                Ok(StopOutcome::Accepted) => state.graceful = true,
-                _ => state.uncertain = true,
+            let outcome = supervisor.stop(&entry.id, entry.identity.as_ref().unwrap(), mode);
+            self.update(entry.id.as_str(), |state| {
+                state.uncertain |= !state.stop.record_stop(now, mode, outcome);
             });
         }
     }
-}
-pub(super) fn valid_identity(identity: &ExecutionIdentity) -> bool {
-    identity.invocation != [0; 16]
-        && identity.control_group != "/"
-        && identity
-            .control_group
-            .split('/')
-            .skip(1)
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-        && identity.control_group.starts_with('/')
-        && identity.control_group.len() <= 4096
-        && !identity.control_group.contains('\0')
 }
 pub(super) struct Guard {
     stop: Arc<AtomicBool>,

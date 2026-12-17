@@ -3,21 +3,41 @@
 The service implements scheduling, explicit reload, age-based retention,
 offline backup and restore, and telemetry. The [README](../../README.md#start-and-control-the-service)
 shows how to start and control the service. Keep this working reference until
-maintained operator instructions and the deployment checks cover these contracts.
+maintained administrator instructions and the deployment checks cover these contracts.
 
 ## Scheduling
 
 [Gravity](../GRAVITY.md#admission-and-scheduling) owns occurrence identity,
-pause behavior, and the skip policy. The occurrence decision, admitted run,
-and checkpoint commit together. A new schedule starts unpaused subject to
-global pause and starts with an unknown preceding interval. Reactivation of
-an old ID preserves its checkpoint and resets its individual pause.
+pause behavior, and the skip policy. The schedule checkpoint marks the latest
+UTC minute covered by evaluation or a schedule gap. Rustward commits each
+occurrence decision, any admitted run and the checkpoint together.
+A new schedule starts without an individual pause. A global pause still
+applies. The preceding interval is unknown. Reactivating an old ID preserves
+its checkpoint and resets its individual pause.
 
 On restart or interrupted evaluation, record a gap and skip missed occurrences.
 The service detects a backward wall-clock step or a difference of more than
 two seconds from monotonic elapsed time. A backward step cannot lower a
-checkpoint. It counts missed occurrences only for known intervals of at most
+checkpoint. Rustward counts missed occurrences only for known intervals of at most
 24 hours with continuous configuration at the same schedule revision.
+
+## Interface names
+
+Use the [glossary](../GLOSSARY.md) in descriptions. Existing interfaces keep
+these names for compatibility.
+
+| Interface | Meaning |
+| --- | --- |
+| Task `executable`, `label` | Program and task label |
+| Task `cleanup_grace_seconds` | Grace period in seconds |
+| Storage `log_directory` | Root for run output, separate from service logs |
+| Limits `log_bytes_per_run`, `retained_log_bytes` | Output limit per run and total output limit in bytes |
+| Dispatch block `LogCapacity` and metric state `log_capacity` | Insufficient space for the output reservation |
+| Rust constant `DEFAULT_LOG_LIMIT` | Default output limit per run in bytes |
+| Run record `log_bytes` | Output reservation before completion and retained output size after completion |
+| Database `task_revision`, `config_revision` | Task revision and revision of task and schedule definitions |
+| Browser operation `run_task_definition` | Read the task snapshot |
+| Browser input `choices` | Allowed values for the input |
 
 ## Local control
 
@@ -35,11 +55,22 @@ read or write phase to 250 ms. The client allows 30 seconds to read its reply.
 | `status`, `cancel` | `run_id` |
 | `reviews` | Optional `after` run ID. Returns up to ten reviews in run ID order. |
 | `acknowledge` | `acknowledgement_id`, exact `review` object, and `note` |
-| `schedule_pause`, `schedule_resume` | Optional `schedule_id`. Omit it to change the global schedule pause. |
+| `schedule_pause`, `schedule_resume` | Optional `schedule_id`. Omit it to pause or resume scheduling globally. |
 | `schedule_history` | `schedule_id` and optional cursors `after_due_ms` and `after_gap_id` |
 
-To recover a lost submission reply, reuse its key and input values. To recover
-a lost acknowledgement reply, reuse its ID, exact evidence, and note.
+If a submission reply is lost, retry submission with the same manual request
+key, task ID and submitted inputs. Leave omitted inputs out, even when you know
+their defaults. To run again, use a new key.
+
+For planned maintenance, pause dispatch with `pause`. Wait for active runs
+to complete before you restart or upgrade Rustward.
+
+To review external work, compare the run record with local and external
+evidence. Record your checks, any uncertainty and the action needed. After
+completion, use `acknowledge` with the current evidence and a note that
+explains the remaining risk and why dispatch can resume. If the reply is
+lost, reuse the same ID, exact evidence and note.
+
 `schedule_history` returns up to 20 occurrence decisions and 20 gaps in order.
 Use the last due time and gap ID as cursors. Gap bounds are exclusive
 `after_ms` and inclusive `through_ms`. A null start or missed count means
@@ -113,15 +144,21 @@ was busy, and after one minute if there was no eligible history.
 Queued runs, active runs, unresolved reviews and their output, and permanent
 admission records are preserved. Schedule occurrence decisions and review
 acknowledgements also remain. An expired run no longer has a link in schedule
-history. A matching manual request retry returns `history_removed` with the
-original run ID. Log files and the writable run directory are removed before
-history is committed. Cleanup does not follow symbolic links or cross mounts
+history. If you retry the same submission after history expires, Rustward returns
+`history_removed` with the original run ID. Rustward removes the run output
+and writable run directory before it commits the history change.
+Cleanup does not follow symbolic links or cross mounts
 inside a writable run directory. An unreadable directory, mount, or excessive
-nesting stops cleanup for operator inspection. A storage
-failure closes the service under [Gravity P06](../GRAVITY.md); after repair and
-restart, retention can retry a file removal that already succeeded. Capacity
-based log reclamation continues to run before dispatch as needed. Global
-metadata bounds and monitoring of permanent-record growth remain open.
+nesting stops cleanup for administrator inspection. A storage failure
+closes admission and dispatch and stops active local work under
+[Gravity P06](../GRAVITY.md). After repair and restart, retention can retry a
+file removal that already succeeded.
+
+To make room for the next output reservation, Rustward can remove eligible
+output before history expires. It removes output in completion order and
+protects output for unresolved reviews. If the total output limit still
+prevents a full reservation, the run stays queued. Global metadata bounds
+and monitoring of permanent-record growth remain open.
 
 ## Offline application-state backup and restore
 
@@ -137,19 +174,21 @@ rustward state restore /path/to/private-state/backup /path/to/private-state/rest
 rustward state reviews /path/to/private-state/restored
 ```
 
-The backup contains a SQLite snapshot, a copy of retained log files, and a
+The backup contains a SQLite snapshot, retained run output and a
 manifest of file sizes and SHA-256 hashes. Backup detects incomplete retained
 output with a known nonzero size for unresolved completed reviews. Restore
 checks the manifest and SQLite integrity before it publishes the new directory.
-Backups contain submitted values and retained run output. Store them with the
+Backups also contain submitted inputs. Store them with the
 same access controls as live state. Keep definitions, prepared runtime and host
 catalogs, and deployment credentials with their existing owners. Provide them
 separately on the restored host.
 
-Restore rotates the manual-key issuer and closes admission and dispatch before
-the new database is published. A known old key still identifies its previous
-admission. An unknown old key is rejected. The service can open the restored
-database only after explicit release. It cannot adopt an old local process.
+An issuer generation identifies manual request keys issued between restores.
+Restart preserves it. Restore starts a new generation and closes admission
+and dispatch before publishing the new database. A known old key still
+identifies its previous admission. Rustward rejects unknown old keys.
+The service can open the restored database only after explicit release.
+It cannot adopt an old local process.
 For each run listed by `state reviews`, record one decision and a short note
 without credentials or sensitive output:
 
@@ -161,11 +200,11 @@ rustward state release /path/to/private-state/restored
 Use `cancel` for queued runs that must be discarded. Use `keep` only after
 checking that the queued run can execute safely. For an active run, use
 `interrupt` only after confirming that its original local processes are gone.
-This records an interruption. The run still requires the normal external
-review and acknowledgement before dispatch resumes.
+This records Interruption. Review external work and acknowledge the review
+before you resume dispatch.
 
 Disable the original instance before bringing up restored state. Point the new
-configuration at the restored `state.db` and `logs`. Use a fresh work directory.
+configuration at the restored `state.db` and `logs`. Use a fresh root for writable run directories.
 Start the service. Dispatch starts paused and requires an explicit resume.
 Use the supported restore command for every backup. A raw rollback of a live
 database has no restore review or new issuer generation.
@@ -177,29 +216,59 @@ acceptance image build runs the same tests before running the isolated host suit
 
 Rustward writes one JSON record per line to standard error. For the systemd
 service, route standard error to the journal. Deployment owns journal rotation,
-retention, and collection. Run output stays in the existing run log files.
+retention, and collection. Rustward stores run output separately.
 
 Records carry the UTC timestamp in milliseconds, severity, event, and component.
 Run, task, and schedule IDs are included where available. Reasons use fixed
 codes. A committed dispatch is a launch intent. A launch reply records what
 the supervisor reported. Only an observed running transition emits
 `run_observed_running`. Admission and completion records follow their database
-commits. A restore note remains in the state database. Request keys, submitted
-values, command arguments, run output, and raw error text are excluded from
+commits. A restore note remains in the state database. Manual request keys, submitted
+inputs, command arguments, run output, and raw error text are excluded from
 structured service records.
 
-**Known evidence gap.** The [console design](../DESIGN.md) requires the task
-program to have started before Rustward reports **Running**. The systemd
-observer can see a running main process while the launcher is still preparing
-credentials. Neither that state nor `run_observed_running` proves that the
-task program started. Verify program start separately until the observer can
-distinguish the launcher from the task program.
+**Program start.** For a controlled run, `Type=exec` confirms the launcher
+started. Rustward removes `RUSTWARD_WORK_DIRECTORY` from the launcher’s
+environment. The launcher supplies it when it executes the program.
+The [observer](../../src/systemd/program.rs) checks the main PID in the
+run’s populated cgroup between matching systemd observations. It reads the
+cgroup and initial environment through one process directory. It checks for
+an absolute work directory ending in this run ID and logs no environment data.
+
+If procfs denies access or the evidence is incomplete, the phase stays
+**Launching** until Rustward confirms program start or records a result.
+A short program can exit between observations without a **Running** event.
+Timeout and cancellation still apply. A direct systemd launch without a
+launcher uses `Type=exec` to confirm program start.
+
+If a run is still in **Cleaning up** after five seconds, Rustward logs
+`cleanup_pending` with the run ID, reason code, and elapsed cleanup time in
+milliseconds (`elapsed_ms`). The `recovered` field is true for a run found
+during recovery. For these runs the timer starts again at recovery.
+Rustward reports the current reason if it differs from the
+last report for that run and at least five seconds have passed. If the reason
+stays the same, Rustward sends a reminder every five minutes.
+
+The console shows the same wait in run details. The codes identify the
+current step. They do not prove why a step has stalled.
+
+| Reason | Pending step |
+| --- | --- |
+| `preparation` | Finish preparation after a stop request |
+| `observation` | Confirm the unit state |
+| `unit_exit` | Wait for the main process to exit |
+| `unit_stop` | Stop the unit after program exit |
+| `local_processes` | Finish stopping local processes |
+| `local_cleanup` | Verify local cleanup after the unit ended |
+| `unit_release` | Release the unit reference |
+| `output_capture` | Finish output capture |
+| `output_recovery` | Recover output after restart |
 
 The log worker accepts up to 128 waiting records of at most 4 KiB each. When
 the queue is full or the worker cannot write a record, Rustward counts the loss
 and continues. Shutdown waits up to 100 ms for a flush acknowledgement. A service
-log loss or failed scrape does not trigger the state and task-log storage
-failure policy.
+log loss or failed scrape does not trigger the storage failure policy for
+state and run output.
 
 ### Private monitoring
 
@@ -235,12 +304,12 @@ HTTP 200. A failing probe returns HTTP 503. Health requires a service-loop
 heartbeat within 10 seconds and a healthy controller. A paused, draining, or
 review-blocked service can still be healthy. Readiness requires health and an
 idle dispatch state or ordinary execution capacity in use. A pause, drain,
-unresolved review, or log capacity block makes readiness fail.
+unresolved review, or insufficient space for output makes readiness fail.
 
 The pilot alerts when a run fails, times out, or ends in interruption, when a
 schedule gap is recorded, and when Rustward becomes unhealthy or unreachable.
 A pause, drain, full execution capacity, or readiness block alone is displayed
-in operator status. A run interruption can still alert while dispatch waits
+in service status. A run interruption can still alert while dispatch waits
 for review. Alert rules use process-local measurements. An event followed by
 a restart between scrapes can be missed.
 

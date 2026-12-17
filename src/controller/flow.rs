@@ -1,12 +1,30 @@
-use super::{Bound, Controller, Error, Run, emergency::valid_identity, preparation::Failure};
+use super::{Bound, Controller, Error, PendingCleanup, Run, preparation::Failure};
 use crate::{
     admission,
     capture::{self, FailureKind},
-    supervision::{Observation, Supervisor},
+    supervision::{ExecutionState, Observation, Supervisor},
 };
 use std::time::Instant;
 
 impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
+    fn wait_for_cleanup(&self, run: &mut Run, now: Instant, reason: &'static str) {
+        let pending = run.cleanup.get_or_insert_with(|| PendingCleanup {
+            started: now,
+            reason,
+            log: Default::default(),
+        });
+        pending.reason = reason;
+        if let Some(telemetry) = self.registry.safety.telemetry() {
+            pending.log.update(
+                telemetry,
+                run.id.as_str(),
+                reason,
+                now.saturating_duration_since(pending.started),
+                run.recovered,
+            );
+        }
+    }
+
     pub(super) fn advance(&mut self, run: &mut Run, now: Instant) -> Result<bool, Error> {
         if run.worker_failed {
             return Err(Error::Resources);
@@ -75,6 +93,9 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             }
         }
         if run.preparation_thread.is_some() {
+            if self.session.stop_started(run.id.as_str()).is_some() {
+                self.wait_for_cleanup(run, now, "preparation");
+            }
             return Ok(false);
         }
         self.poll_run(run, now)
@@ -105,13 +126,13 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             .record(id)
             .map_err(Error::State)?
             .ok_or(Error::State(admission::Error::Storage))?;
-        if entry.called && !run.released {
+        if entry.called && !run.released && run.unit_retry.due(now) {
             let observed = self
                 .supervisor
                 .observe(&run.id, record.identity.as_ref())
                 .unwrap_or(Observation::Uncertain);
             if let Observation::Known { identity, .. } = &observed
-                && valid_identity(identity)
+                && identity.valid()
             {
                 self.registry.update(id, |state| {
                     if state
@@ -123,12 +144,17 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                     }
                 });
             }
-            if run.last.as_ref() != Some(&observed)
+            let unchanged = run.last.as_ref() == Some(&observed);
+            if !unchanged
                 && !(record.start_state == "rejected"
                     && record.cleanup_confirmed
                     && observed == Observation::Missing)
             {
                 self.session.observe(id, &observed).map_err(Error::State)?;
+                if matches!(observed, Observation::Known { .. }) {
+                    self.registry.update(id, |entry| entry.stop.progress());
+                    run.unit_retry = Default::default();
+                }
                 run.last = Some(observed.clone());
             }
             record = self
@@ -140,6 +166,9 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                 state.identity = record.identity.clone();
                 state.cleaned |= record.cleanup_confirmed;
             });
+            if unchanged && run.cleanup.is_some() && !record.cleanup_confirmed {
+                run.unit_retry.record(now);
+            }
             if record.cleanup_confirmed {
                 match observed {
                     Observation::Missing => run.released = true,
@@ -147,15 +176,18 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                         if let Some(identity) = &record.identity {
                             if self.supervisor.release(&run.id, identity).is_ok() {
                                 run.released = true;
-                            } else if !run.uncertainty_saved {
-                                self.session
-                                    .observe(id, &Observation::Uncertain)
-                                    .map_err(Error::State)?;
-                                run.uncertainty_saved = true;
+                            } else {
+                                run.unit_retry.record(now);
+                                if !run.uncertainty_saved {
+                                    self.session
+                                        .observe(id, &Observation::Uncertain)
+                                        .map_err(Error::State)?;
+                                    run.uncertainty_saved = true;
+                                }
                             }
                         }
                     }
-                    _ => {}
+                    Observation::Uncertain => run.unit_retry.record(now),
                 }
             }
         } else if !entry.called && record.cleanup_confirmed {
@@ -168,7 +200,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             .ok_or(Error::State(admission::Error::Storage))?;
         if state.result.is_some() {
             self.registry.update(id, |entry| {
-                entry.requested.get_or_insert(now);
+                entry.stop.request(now);
             });
         }
         if run.final_report.is_none()
@@ -187,6 +219,10 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             run.capture.take();
         }
         if !record.cleanup_confirmed || !run.released {
+            if state.result.is_some() {
+                let reason = unit_wait(run.last.as_ref(), record.cleanup_confirmed);
+                self.wait_for_cleanup(run, now, reason);
+            }
             return Ok(false);
         }
         if run.recovered && run.recovery.is_none() && run.final_report.is_none() {
@@ -216,6 +252,15 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             })?);
         }
         let Some(report) = run.final_report else {
+            self.wait_for_cleanup(
+                run,
+                now,
+                if run.recovered {
+                    "output_recovery"
+                } else {
+                    "output_capture"
+                },
+            );
             return Ok(false);
         };
         if run.recovered && !run.failure_saved {
@@ -244,5 +289,20 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             .finish_evidence(id, &evidence)
             .map_err(Error::State)?;
         Ok(true)
+    }
+}
+
+fn unit_wait(observation: Option<&Observation>, confirmed: bool) -> &'static str {
+    let Some(Observation::Known { state, .. }) = observation else {
+        return "observation";
+    };
+    if confirmed {
+        return "unit_release";
+    }
+    match state {
+        ExecutionState::Starting | ExecutionState::Running => "unit_exit",
+        ExecutionState::Exited => "unit_stop",
+        ExecutionState::Stopping => "local_processes",
+        ExecutionState::Ended => "local_cleanup",
     }
 }

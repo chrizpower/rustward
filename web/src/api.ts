@@ -97,12 +97,15 @@ type Launch = {
   };
 };
 export type Chunk = { next: number; bytes: number[]; more: boolean; history?: number[] };
+export type CleanupReason = 'preparation' | 'observation' | 'unit_exit' | 'local_processes' |
+  'unit_stop' | 'local_cleanup' | 'unit_release' | 'output_capture' | 'output_recovery';
 export type RunInfo = RunTimes & {
   run_number: string;
   task_id: string;
   repository_branch: string | null;
   state: RunState;
   record: Launch | null;
+  cleanup?: { reason: CleanupReason; elapsed_ms: number; recovered: boolean } | null;
 };
 type Output = RunInfo & {
   submitted_inputs: string | null;

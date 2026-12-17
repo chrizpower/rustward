@@ -46,6 +46,35 @@ class RepositoryTests(unittest.TestCase):
         source.write_bytes(b"x" * 20001)
         self.assertIn("new file has 20001", self.check(1))
 
+    def test_domain_terms_in_prose_source_and_tests(self):
+        cases = [
+            ("guide.md", "QuEuEd " "TASKS", "queued run"),
+            ("queue.rs", "fn cancel_queued_" "request() {}", "queued run"),
+            ("schedule.py", "MISSED_" "RUNS = 0", "missed occurrence"),
+            ("action.spec.ts", "expectExecution" "Retries()", "run again"),
+            ("Review.svelte", "<h1>External " "review</h1>", "review external work"),
+            ("output.ts", "const perRun" "LogLimit = 1", "output limit per run"),
+        ]
+        for name, text, _ in cases:
+            (self.root / name).write_text(f"\n{text}\n")
+        self.git("add", "guide.md")
+        errors = self.check(1).splitlines()
+        self.assertEqual(len(errors), len(cases), errors)
+        for name, _, term in cases:
+            self.assertTrue(any(f"{name}:2 " in error and term in error for error in errors), errors)
+
+    def test_domain_term_boundaries_and_exclusions(self):
+        (self.root / "source.rs").write_text(
+            "DEFAULT_LOG_LIMIT log_capacity cleanup_grace\n"
+            "systemd job, attempt, service log limit, queued runs, missed occurrences\n"
+            "dequeued_tasks missed_runtime external_reviewer\n")
+        sample = "queued-" "request"
+        (self.root / "guide.md").write_text(f"```\n{sample}\n```\n")
+        (self.root / ".gitattributes").write_text("generated.ts -token-limit\n")
+        (self.root / "generated.ts").write_text(sample)
+        (self.root / "link.ts").symlink_to("generated.ts")
+        self.check(0)
+
     def test_relative_paths_headings_and_code_examples(self):
         (self.root / "docs").mkdir()
         (self.root / "docs/guide.md").write_text(
