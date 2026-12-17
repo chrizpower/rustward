@@ -150,11 +150,11 @@ pub fn run(context: &Context) -> Result<()> {
             .run_state(&queued)
             .map_err(|e| format!("queued state: {e:?}"))?
             .is_some_and(|state| state.phase == RunPhase::Queued),
-        "recovery lost or started queued work",
+        "recovery lost or started a queued run",
     )?;
     require(
         !context.work(&queued).exists(),
-        "recovery prepared queued work automatically",
+        "recovery prepared a queued run automatically",
     )?;
     context.evidence("local-recovery.json",&json!({"status":"passed","run_id":id,"queued_run_id":queued,"before":before,"state":state,"record":record,"start_count":1}))?;
     Ok(())

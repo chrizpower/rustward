@@ -10,7 +10,7 @@ fn ok(response: Response) -> Value {
 }
 
 #[test]
-fn service_retries_admission_and_drains_active_work_on_shutdown() {
+fn submission_retry_keeps_the_run_and_shutdown_drains_active_runs() {
     let mut fixture = Fixture::new();
     let (send, records) = std::sync::mpsc::channel();
     let telemetry = Telemetry::start(move |bytes| {
@@ -280,7 +280,7 @@ fn storage_failure_closes_the_service_loop() {
 }
 
 #[test]
-fn restart_requires_review_before_dispatching_queued_work() {
+fn restart_requires_review_before_dispatching_queued_runs() {
     let mut fixture = Fixture::new();
     let (_, id) = fixture.admit();
     let (_, waiting) = fixture.admit();
@@ -346,7 +346,7 @@ fn restart_requires_review_before_dispatching_queued_work() {
 }
 
 #[test]
-fn loss_of_storage_stops_active_work_before_service_exits() {
+fn loss_of_storage_stops_active_runs_before_service_exits() {
     let mut fixture = Fixture::new();
     let (_, id) = fixture.admit();
     let mut service = Service::new(

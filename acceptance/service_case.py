@@ -122,9 +122,9 @@ def run(root, tools, account, fixture, user_command, port, mail):
             require(mail.get(timeout=10) == "Rustward interruption - recovery", "missing recovery email")
             wait_for(lambda: request("service_status")["dispatch_block"] == "ReviewRequired",
                      "dispatch did not report review block")
-            require(request("status", run_id=queued)["phase"] == "Queued", "queued work started during review")
+            require(request("status", run_id=queued)["phase"] == "Queued", "A queued run started during review")
             require(len((work(interrupted) / "starts.jsonl").read_text().splitlines()) == 1,
-                    "interrupted task restarted")
+                    "An interrupted run restarted")
             require((logs(interrupted) / "stdout.log").stat().st_size == 11, "recovery lost protected output")
             reviewed, = request("reviews")
             require(reviewed["run_id"] == interrupted, "wrong run needs review")
@@ -151,7 +151,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
         require(not database.execute("PRAGMA foreign_key_check").fetchall(), "daemon database foreign keys")
         for run_id, expected in ((draining, ("completed", "success", 1)), (preserved, ("queued", None, 0))):
             row = database.execute("SELECT phase,result,dispatched FROM runs WHERE run_id=?", (run_id,)).fetchone()
-            require(row == expected, "planned shutdown changed queued work or stopped the active task")
+            require(row == expected, "Planned shutdown changed a queued run or stopped the active run")
         require(database.execute("SELECT log_bytes FROM launches WHERE run_id=?", (first,)).fetchone() == (0,),
                 "reclamation did not release accounting")
     require((logs(draining) / "stdout.log").read_bytes() == b"A02_STDOUT\n", "drained output is missing")

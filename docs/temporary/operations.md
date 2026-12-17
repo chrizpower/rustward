@@ -13,7 +13,7 @@ and checkpoint commit together. A new schedule starts unpaused subject to
 global pause and starts with an unknown preceding interval. Reactivation of
 an old ID preserves its checkpoint and resets its individual pause.
 
-On restart or interrupted evaluation, record a gap and skip missed work.
+On restart or interrupted evaluation, record a gap and skip missed occurrences.
 The service detects a backward wall-clock step or a difference of more than
 two seconds from monotonic elapsed time. A backward step cannot lower a
 checkpoint. It counts missed occurrences only for known intervals of at most
@@ -141,7 +141,7 @@ The backup contains a SQLite snapshot, a copy of retained log files, and a
 manifest of file sizes and SHA-256 hashes. Backup detects incomplete retained
 output with a known nonzero size for unresolved completed reviews. Restore
 checks the manifest and SQLite integrity before it publishes the new directory.
-Backups contain submitted values and retained task output. Store them with the
+Backups contain submitted values and retained run output. Store them with the
 same access controls as live state. Keep definitions, prepared runtime and host
 catalogs, and deployment credentials with their existing owners. Provide them
 separately on the restored host.
@@ -158,7 +158,7 @@ rustward state decide /path/to/private-state/restored RUN_ID cancel 'Checked the
 rustward state release /path/to/private-state/restored
 ```
 
-Use `cancel` for queued work that must be discarded. Use `keep` only after
+Use `cancel` for queued runs that must be discarded. Use `keep` only after
 checking that the queued run can execute safely. For an active run, use
 `interrupt` only after confirming that its original local processes are gone.
 This records an interruption. The run still requires the normal external
@@ -177,7 +177,7 @@ acceptance image build runs the same tests before running the isolated host suit
 
 Rustward writes one JSON record per line to standard error. For the systemd
 service, route standard error to the journal. Deployment owns journal rotation,
-retention, and collection. Task output stays in the existing run log files.
+retention, and collection. Run output stays in the existing run log files.
 
 Records carry the UTC timestamp in milliseconds, severity, event, and component.
 Run, task, and schedule IDs are included where available. Reasons use fixed
@@ -185,8 +185,15 @@ codes. A committed dispatch is a launch intent. A launch reply records what
 the supervisor reported. Only an observed running transition emits
 `run_observed_running`. Admission and completion records follow their database
 commits. A restore note remains in the state database. Request keys, submitted
-values, command arguments, task output, and raw error text are excluded from
+values, command arguments, run output, and raw error text are excluded from
 structured service records.
+
+**Known evidence gap.** The [console design](../DESIGN.md) requires the task
+program to have started before Rustward reports **Running**. The systemd
+observer can see a running main process while the launcher is still preparing
+credentials. Neither that state nor `run_observed_running` proves that the
+task program started. Verify program start separately until the observer can
+distinguish the launcher from the task program.
 
 The log worker accepts up to 128 waiting records of at most 4 KiB each. When
 the queue is full or the worker cannot write a record, Rustward counts the loss

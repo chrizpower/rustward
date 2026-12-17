@@ -175,7 +175,7 @@ def run(root, tools, account, fixture, user_command):
         process = start()
         request("resume")
         completed(queued, "Success")
-        require(not (completed(revoked, "Failure") / "started").exists(), "Revoked restored task started")
+        require(not (completed(revoked, "Failure") / "started").exists(), "The program started after credential revocation on restore")
         request("shutdown")
         require(process.wait(timeout=30) == 0, "Restored credential daemon shutdown failed")
     for marker in markers:

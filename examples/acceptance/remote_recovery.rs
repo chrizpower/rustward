@@ -120,7 +120,7 @@ pub fn run(root: &Path, case: &str, task: &str, kind: &str) -> Result<()> {
             .map_err(|e| format!("queued: {e:?}"))?
             .is_some_and(|s| s.phase == RunPhase::Queued)
             && !context.work(&queued).exists(),
-        "queued work was lost or started",
+        "a queued run was lost or started",
     )?;
     require(
         c.active_runs() == 0,
@@ -181,7 +181,7 @@ pub fn run(root: &Path, case: &str, task: &str, kind: &str) -> Result<()> {
                 .map_err(|e| format!("retained queue: {e:?}"))?
                 .is_some_and(|s| s.phase == RunPhase::Queued)
                 && !context.work(&queued).exists(),
-            "acknowledgement started queued work",
+            "acknowledgement started a queued run",
         )?;
         acknowledgement = Some(ack);
     }

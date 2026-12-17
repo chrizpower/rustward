@@ -11,6 +11,18 @@
   let history = $state<ScheduleHistory>();
   let refreshError = $state('');
 
+  function decisionText(decision: string) {
+    switch (decision) {
+      case 'admitted': return 'Admitted';
+      case 'paused': return 'Skipped. Scheduling was paused.';
+      case 'admission_closed': return 'Skipped. Admission was closed.';
+      case 'schedule_queued': return 'Skipped. A run for this schedule was already queued.';
+      case 'queue_full': return 'Skipped. The queue was full.';
+      case 'too_large': return 'Skipped. The request exceeded the size limit.';
+      default: return label(decision);
+    }
+  }
+
   onMount(() => poll(async signal => {
     try {
       const latest = await control('schedule_history', { schedule_id: id }, signal);
@@ -46,7 +58,7 @@
     {#snippet row(occurrence)}
       <div class="entry">
         <Timestamp ms={occurrence.due_ms} />
-        <span>{label(occurrence.decision)}</span>
+        <span>{decisionText(occurrence.decision)}</span>
         {#if occurrence.run_id}<a class="run-id" href={href('run', occurrence.run_id)}>Run #{occurrence.run_number}</a>{/if}
       </div>
     {/snippet}

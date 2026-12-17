@@ -11,8 +11,8 @@
       case 'runtime_changed': return 'The runtime changed. Verify the selected files against the manifest.';
       case 'runtime_unsafe': return 'The runtime failed a safety check. Check file ownership and permissions.';
       case 'runtime_command': return 'Check that the runtime provides the configured command.';
-      case 'work_directory': return 'Check the working directory and its permissions.';
-      case 'work_storage': return 'Check storage and permissions for the run work directory.';
+      case 'work_directory': return 'Check the writable run directory, the log directory and their permissions.';
+      case 'work_storage': return 'Check storage and permissions for the writable run directory.';
       default: return 'Check the launch failure in Details and the service logs.';
     }
   }
@@ -28,7 +28,7 @@
       case 'manifest': return 'Checkout manifest preparation failed';
       case 'publish': return 'Checkout publication failed';
       case 'verify': return 'Checkout verification failed';
-      case 'cleanup': return 'Repository cleanup failed';
+      case 'cleanup': return 'Checkout cleanup failed';
       default: return 'Repository preparation failed';
     }
   }
@@ -99,10 +99,10 @@
   {:else if cleanup === 'insufficient'}
     <p>Cleanup did not free enough space.</p>
   {:else if cleanup === 'failed'}
-    <p>Repository cleanup failed. Check the service logs.</p>
+    <p>Checkout cleanup failed. Check the service logs.</p>
   {/if}
   {#if cleanup === 'reclaimed' && record?.repository_diagnostic?.retried}
-    <p>Rustward removed unused checkouts. The retry also failed.</p>
+    <p>Rustward removed unused checkouts. The preparation retry also failed.</p>
   {/if}
   {#if record?.start_state === 'rejected'}
     <p>The command did not start.</p>

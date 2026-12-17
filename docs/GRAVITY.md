@@ -76,9 +76,9 @@ decision on 2026-11-20.
 - **Reason and cost:** Avoid unsafe overlap and repeated external changes.
   Review can delay the queue; draining can delay maintenance. Continuing after
   local cleanup would reduce delay but would not resolve external uncertainty.
-- **Check:** Inject failure around task launch and completion. Confirm queued
-  work remains blocked, interrupted work is not retried, and planned maintenance
-  waits for active work. Test stale evidence and atomic acknowledgement.
+- **Check:** Inject failure around launch and completion. Confirm queued
+  runs remain blocked, interrupted runs are not retried, and planned maintenance
+  waits for active runs. Test stale evidence and atomic acknowledgement.
 - **Revisit:** Independent task survival across upgrades requires a separate
   lifecycle and output-capture decision.
 
@@ -86,7 +86,7 @@ decision on 2026-11-20.
 
 - **Status:** Accepted.
 - **Rule:** Prepare runtimes externally. Admission fixes the runtime for queued
-  and active work. Do not fetch code or install dependencies during execution
+  and active runs. Do not fetch code or install dependencies during execution
   except for the declared repository fetch below.
 - **Task repositories:** The administrator selected SSH fetch at dispatch.
   Admission fixes the source and branch. Before launch, record the commit
@@ -99,7 +99,7 @@ decision on 2026-11-20.
   digest in retained history. The source repository owner keeps Git history,
   backups and rollback copies. Rustward cannot guarantee historical replay.
   After reclamation, allow one preparation retry for the same commit before
-  launch. The run deadline still applies. P02 governs interrupted work.
+  launch. The run deadline still applies. P02 governs interrupted runs.
 - **Shared Python environments:** The operator prepares them offline.
   Dispatch pins the active version per run.
 - **Reason and cost:** Keep runtimes stable and pick up branch updates while
@@ -113,15 +113,15 @@ decision on 2026-11-20.
 - **Type and status:** Principle; accepted in this interview.
 - **Rule:** If state or log storage fails, close admission and dispatch and stop
   active local work. Require review when external work is uncertain. Do not
-  report a durable success without evidence. Reaching a configured log size
-  limit is normal truncation, not a storage failure; continue draining output.
+  report a durable success without evidence. Discard output beyond the log
+  limit and keep draining both streams. This truncation is normal.
 - **Reason and cost:** Prevent unrecorded execution and continued loss of
-  evidence. A storage fault can interrupt useful work. Letting active work
-  finish would reduce interruption but can lose its result.
+  evidence. A storage fault can interrupt useful work. Letting active runs
+  finish would reduce interruptions but can lose their results.
 - **Check:** Inject metadata and log write failures. Confirm admission and
   dispatch close and local stopping does not depend on another successful
   database write. Check output flooding separately from storage faults.
-- **Revisit:** A different active-work policy requires an explicit decision.
+- **Revisit:** Changing how Rustward stops active runs requires an explicit decision.
 
 ### P07: Enforce configurable resource bounds
 
@@ -175,13 +175,13 @@ Reason and cost: Separate service settings from work definitions and allow
 folder grouping without duplicate names for identity. Folder reorganization
 changes IDs and requires reference updates. Review file and folder moves as
 identity changes, not cosmetic edits. Check nested equal basenames, invalid
-references, symlinks, rejected updates, and preservation of admitted work.
+references, symlinks, rejected updates, and preservation of admitted runs.
 A change to definition ownership or identity requires a new user decision.
 
 ## Accepted telemetry scope
 
 On 2026-11-08, the user accepted structured service logs and private
-Prometheus-compatible `/metrics` for monitoring. Keep task output and sensitive
+Prometheus-compatible `/metrics` for monitoring. Keep run output and sensitive
 data out of service logs. Use bounded metric labels and keep the endpoint
 private and read-only. P06 governs state and task-log failures. Production
 collection belongs in the deployment repository.
@@ -212,7 +212,7 @@ Use five-field UTC cron with numbers, lists, ascending ranges, and standalone
 `*`. Reject steps and extensions. Require one day field to be `*`. Use an
 established parser and evaluator. Each occurrence belongs to one schedule ID
 and UTC due time. Track the schedule revision separately. Schedule edits
-do not reopen handled occurrences. Skip missed work and report periods without
+do not reopen handled occurrences. Skip missed occurrences and report periods without
 reliable evaluation as gaps. Keep at most one queued run per schedule within
 the shared queue limit. Record further due occurrences as skipped while it
 remains queued.
@@ -220,7 +220,7 @@ remains queued.
 ## Application-state restore
 
 Restore begins with admission and dispatch closed. Review restored queued and
-active work before any can execute. It may have completed after the backup.
+active runs before execution. They may have completed after the backup.
 Never replay restored work automatically. Start a new manual-key issuer
 generation. Known old keys identify restored admissions. Reject unknown keys
 from old generations. Normal restart preserves the issuer generation.
@@ -229,16 +229,16 @@ from old generations. Normal restart preserves the issuer generation.
 
 | Source and trigger | Component and conditions | Required response and success measure |
 | --- | --- | --- |
-| P02: Service dies during external work | Recovery; a run is active and other requests are queued | Preserve queued requests; start none before acknowledgement; retry no interrupted task automatically |
-| P02: Operator requests planned maintenance | Dispatch; a task is active | Pause new starts; finish active work before restart |
-| P03: Prepared runtime changes | Queue and executor; old requests remain accepted | Old requests retain the original runtime; new requests can select the new runtime |
-| P06: A write fails | State or log storage; a task is active | Close admission and dispatch; stop local work; require review if external work is uncertain |
+| P02: Service dies during external work | Recovery; one run is active and others are queued | Keep queued runs blocked until acknowledgement. Do not retry interrupted runs automatically. |
+| P02: Operator requests planned maintenance | Dispatch; a run is active | Pause new starts; finish active runs before restart |
+| P03: Prepared runtime changes | Queue and executor; admitted runs remain queued | Queued runs retain the original runtime. New admissions can select the new runtime. |
+| P06: A write fails | State or log storage; a run is active | Close admission and dispatch; stop local work; require review if external work is uncertain |
 | P07: Output exceeds 10 MiB | Log capture; default limits apply | Mark truncation, continue draining, and keep buffers and retained output bounded |
 | P02: Administrator accepts remaining risk | Review; an interrupted run has incomplete external evidence and dispatch is paused | Record evidence, uncertainty, affected runs, and reason; retain interrupted result; dispatch pause still prevents starts |
 | P07: Retention age expires | History cleanup; an interrupted run needs external review | Preserve the review record; do not treat age alone as permission to delete it |
 | Accepted controls: Schedule is paused | Scheduler; a due occurrence is known and evaluation remains reliable | Record a skipped occurrence, not a gap; do not replay it on resume |
 | Admission contract: Old request is retried | Admission; run history is deleted but its permanent key record remains | Return original run ID and history-removed response; create no new run |
-| Restore contract: Backup lacks a later admission | Restored service; old-generation key is unknown | Reject the key; create no run; keep restored queued work blocked for review |
+| Restore contract: Backup lacks a later admission | Restored service; old-generation key is unknown | Reject the key; create no run; keep restored queued runs blocked for review |
 | Retention contract: Protected logs fill allowance | Dispatch; a queued run cannot reserve its full log limit | Keep the run queued, report the block, and preserve protected output |
 | Confirmed scope: Service misses cron times | Scheduler restarts after downtime | Execute no missed occurrence; report the gap and select a future occurrence |
 
@@ -284,7 +284,7 @@ adapted to software terminology.
 ### Decision history
 
 The user accepted C01, P01, P02, P03, P06 and P07 on 2026-11-07.
-P02 replaces the proposal to stop active work during planned shutdown
+P02 replaces the proposal to stop active runs during planned shutdown
 with draining. The user also requested separate glossary maintenance rules.
 
 On 2026-11-08 the user accepted the glossary, execution contracts and

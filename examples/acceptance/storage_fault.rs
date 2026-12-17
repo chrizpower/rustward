@@ -122,7 +122,7 @@ pub fn run(root: &Path) -> Result<()> {
             .map_err(|e| format!("queued state: {e:?}"))?
             .is_some_and(|s| s.phase == RunPhase::Queued)
             && !context.work(&queued).exists(),
-        "storage failure started or lost queued work",
+        "storage failure started or lost a queued run",
     )?;
     context.evidence("A10.json",&json!({"case":"A10","status":"passed","run_id":id,"queued_run_id":queued,"remote_before":remote,"before":before,"state":state,"record":record,"storage_gate_closed":true,"stopped_while_sqlite_locked":true}))
 }

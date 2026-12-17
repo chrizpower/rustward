@@ -197,7 +197,7 @@ SFTP command builders with a deliberately long potential control-socket path.
 Neither command may generate that path. OpenSSH `-G` must confirm the effective
 strict host-key policy and disabled connection sharing. This check makes no
 network connection and writes `ssh-command-check.json`.
-Only readiness probes can repeat. An admitted task is never retried. The wrong
+Only readiness probes can repeat. The suite never retries an admitted run. The wrong
 key check does not pass A04's unreachable-workload case.
 
 The separate target runs ordinary sshd on port 2222, with public-key access only
@@ -233,7 +233,7 @@ evidence paths. Inspect both Rustward state and the test target where relevant.
 | A03 | Run the playbook against the isolated SSH target using synthetic credentials | The expected target change is verified. Host-key verification remains enabled, no interactive input is needed, and the synthetic secret marker is absent from retained service data and output |
 | A04 | Cause a playbook task to fail. Separately make the target unreachable | Each run records Failure with exit evidence and useful output. Success is not reported. Local cleanup is confirmed before its execution slot is released |
 | A05 | Cancel a queued run. Separately cancel and time out active remote work at a known synchronization point | The queued run never starts. Active runs retain Cancellation or Timeout as applicable. All local children end before slot release. Uncertain external work blocks further dispatch pending review |
-| A06 | Kill the Rustward service after remote work starts, with another run queued. Restart it | Recovery preserves queued work, does not automatically retry interrupted work, and records Interruption where the normal result cannot be established. Uncertain external work blocks new starts. Acknowledgement requires local completion and review of current evidence |
+| A06 | Kill the Rustward service after remote work starts, with another run queued. Restart it | Recovery preserves queued runs, does not automatically retry interrupted runs, and records Interruption where the normal result cannot be established. Uncertain external work blocks new starts. Acknowledgement requires local completion and review of current evidence |
 | A07 | Start remote asynchronous work and interrupt its local controller while the remote action remains observable | Evidence distinguishes local cleanup from remote completion. Dispatch remains blocked while external work is uncertain. Review records what happened remotely or explicitly accepts remaining risk. It does not turn the interrupted result into Success |
 | A08 | Admit work with runtime A, then select runtime B before dispatch. Repeat while A is active | Queued and active runs retain A and its fixed code and dependencies. New admissions can select B. Removing a selected runtime causes explicit failure, with no substitution of B |
 | A09 | Generate output beyond the configured per-run limit | Retained output stays within the limit, truncation is recorded, output continues to drain, and the playbook does not block on full output pipes |
@@ -261,7 +261,7 @@ integration tests against the same execution path.
   `ssh-fixture/evidence/A05.json` and the two `stopping-*-fixture/` stores.
 - **A06 and A07:** Kill the child controller after durable Running and a
   matching remote marker. Check one start, retained invocation/cgroup identity,
-  queued work, and unknown historical output counts. For A07 independently
+  queued runs, and unknown historical output counts. For A07 independently
   confirm the same remote async process is still alive after local cleanup.
   Acknowledge one completed run with the unchanged evidence. Confirm its
   result stays Interruption and the queued run stays queued.
@@ -276,7 +276,7 @@ integration tests against the same execution path.
 - **A10:** Exhaust a private 1 MiB log tmpfs during a held SQLite write lock.
   Confirm the local unit stops and the gate closes before unlock, without a
   saved result. After unlock, require Interruption, failed output, review,
-  and queued work without a start. Confirm zero free bytes on the private
+  and queued runs without a start. Confirm zero free bytes on the private
   log filesystem. After stopping all writers, save both streams to
   `exported-logs/` and compare lengths and SHA-256 hashes with
   `evidence/A10-export.json`. A missing stream prevents a pass even when

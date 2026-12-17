@@ -119,7 +119,7 @@ export type Schedule = {
   next_ms: number | null;
 };
 export type Occurrence = { due_ms: number; revision: string; decision: string; run_id: string | null; run_number: string | null };
-export type Gap = { id: number; after_ms: number; through_ms: number; reason: string; missed_count: number | null };
+export type Gap = { id: number; after_ms: number | null; through_ms: number; reason: string; missed_count: number | null };
 export type ScheduleHistory = {
   active: boolean;
   paused: boolean;

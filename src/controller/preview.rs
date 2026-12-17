@@ -111,7 +111,7 @@ impl Supervisor for Fake {
                 .map_err(|_| Error::Unavailable)?,
         );
         stdout
-            .write_all(b"Task started\n<img src=x onerror=alert(1)>\n")
+            .write_all(b"Program started\n<img src=x onerror=alert(1)>\n")
             .map_err(|_| Error::Unavailable)?;
         stderr
             .write_all(b"Synthetic diagnostic\n")
@@ -151,7 +151,7 @@ impl Supervisor for Fake {
         };
         let ended = Instant::now() >= run.end;
         if ended && let Some(mut stdout) = run.stdout.take() {
-            let _ = stdout.write_all(b"Task finished\n");
+            let _ = stdout.write_all(b"Program finished\n");
         }
         Ok(Observation::Known {
             identity: identity(id),

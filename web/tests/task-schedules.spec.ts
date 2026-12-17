@@ -59,3 +59,24 @@ test('schedule controls show failures and keep the current state', async ({ page
   await expect(toggle).toBeEnabled();
   await expect(page.getByText('1 schedule will resume')).toBeVisible();
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`schedule decisions stay clear without run links in ${theme} mode`, async ({ page, consoleUrl }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const decisions = ['admitted', 'paused', 'admission_closed', 'schedule_queued', 'queue_full', 'too_large'];
+    await page.route('**/api', route => {
+      const data: ApiRequest = route.request().postDataJSON();
+      if (data.operation !== 'control' || data.request.command !== 'schedule_history') return route.continue();
+      return route.fulfill({ json: { ok: {
+        active: true, paused: false, global_paused: false, checkpoint_ms: 360000, gaps: [],
+        occurrences: decisions.map((decision, i) => ({
+          decision, due_ms: (i + 1) * 60000, revision: 'a'.repeat(64), run_id: null, run_number: null,
+        })),
+      } } });
+    });
+    await page.goto(consoleUrl + '/#schedule/example');
+    await expect(page.getByText('Admitted', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Skipped\./)).toHaveCount(5);
+    await expect(page.getByText('Skipped. A run for this schedule was already queued.')).toBeVisible();
+  });
+}

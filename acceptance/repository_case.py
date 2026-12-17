@@ -169,10 +169,10 @@ def run(root, tools, account, fixture, user_command):
                 with sqlite3.connect(case / "state/state.db") as db:
                     reasons = db.execute("SELECT launch_failure,repository_failure,repository_commit FROM launches WHERE run_id=?", (first,)).fetchone()
                 journal = checked("journalctl", "-b", "-u", "repository-test@*", "--no-pager", "-n", "30")
-                raise RuntimeError(f"Git task ended before reading B: {reasons}; {journal}")
+                raise RuntimeError(f"The run ended before reading revision B: {reasons}; {journal}")
             return False
         wait_for(observed, "Git task did not read B", timeout=60)
-        require((work / "observed").read_text() == "B", "queued task read old branch")
+        require((work / "observed").read_text() == "B", "The queued run read the previous commit")
         before = int(Path("/sys/class/net/lo/statistics/rx_bytes").read_text())
         for task in ("check-one", "check-two", "check-three"):
             run_id = submit(task)

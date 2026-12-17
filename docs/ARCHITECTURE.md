@@ -3,7 +3,7 @@
 One local Rust service runs generic commands for one trusted administrator.
 Local control and the embedded Svelte console share admission, dispatch,
 cancellation, review and recovery. The service evaluates UTC schedules,
-reloads configuration on request and drains active work on planned shutdown.
+reloads configuration on request and drains active runs on planned shutdown.
 Vite builds the console during the Linux build.
 
 The service expires completed runs, logs and writable directories in bounded
@@ -80,7 +80,7 @@ flowchart TB
     subgraph Service["Rustward service"]
         Control["Local control"]
         UI["Web UI and API"]
-        Cron["UTC scheduler<br/>Skip missed runs"]
+        Cron["UTC scheduler<br/>Skip missed occurrences"]
         Inputs["Input validation and argument mapping<br/>Implemented library"]
         Queue["Manual admission, bounded queue,<br/>and queued cancellation<br/>Implemented library"]
         Dispatch["Launch, stopping, review,<br/>and controller<br/>Implemented"]
@@ -206,7 +206,8 @@ configuration tests build without the Linux service.
 External preparation publishes immutable code and dependencies. The service
 verifies the selected runtime and pinned host dependencies before launch.
 Tasks normally use their admitted executable and working directory. Each run gets
-separate writable data outside the prepared runtime. The execution account
+a writable run directory (`runtime::WorkDirectory`) outside the prepared runtime.
+The execution account
 holds no privileges that bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
 
 The service, private roots, and authenticated systemd user manager use the

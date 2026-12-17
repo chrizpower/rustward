@@ -147,7 +147,7 @@ pub fn run(root: &Path, remote: bool) -> Result<()> {
                 .map_err(|e| format!("empty queue: {e:?}"))?,
             Start::Blocked(Block::Empty)
         ),
-        "unexpected queued work",
+        "unexpected queued run",
     )?;
     drop(controller);
     drop(store);

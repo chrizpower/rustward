@@ -8,19 +8,19 @@ use std::time::Instant;
 
 impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
     pub(super) fn advance(&mut self, run: &mut Run, now: Instant) -> Result<bool, Error> {
-        if run.failed_job {
+        if run.worker_failed {
             return Err(Error::Resources);
         }
         if run
-            .job
+            .preparation_thread
             .as_ref()
             .is_some_and(std::thread::JoinHandle::is_finished)
         {
-            let mut prepared = match run.job.take().unwrap().join() {
+            let mut prepared = match run.preparation_thread.take().unwrap().join() {
                 Ok(result) => result,
                 Err(_) => {
                     self.registry.safety.fail();
-                    run.failed_job = true;
+                    run.worker_failed = true;
                     return Err(Error::Resources);
                 }
             };
@@ -74,7 +74,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                 run.final_report = Some(Ok(capture::Report::default()));
             }
         }
-        if run.job.is_some() {
+        if run.preparation_thread.is_some() {
             return Ok(false);
         }
         self.poll_run(run, now)
@@ -199,7 +199,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
                     .spawn(move || preparation.recover(&id, limit))
                     .map_err(|_| {
                         self.registry.safety.fail();
-                        run.failed_job = true;
+                        run.worker_failed = true;
                         Error::Resources
                     })?,
             );
@@ -211,7 +211,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         {
             run.final_report = Some(run.recovery.take().unwrap().join().map_err(|_| {
                 self.registry.safety.fail();
-                run.failed_job = true;
+                run.worker_failed = true;
                 Error::Resources
             })?);
         }

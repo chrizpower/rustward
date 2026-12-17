@@ -51,11 +51,11 @@
           <dt>Repository reason</dt><dd>{diagnostic.reason}</dd>
           {#if diagnostic.storage}<dt>Storage</dt><dd>{diagnostic.storage}</dd>{/if}
           {#if diagnostic.errno}<dt>System error</dt><dd>{diagnostic.errno}</dd>{/if}
-          {#if diagnostic.cleanup}<dt>Repository cleanup</dt><dd>{diagnostic.cleanup}</dd>{/if}
+          {#if diagnostic.cleanup}<dt>Checkout cleanup</dt><dd>{diagnostic.cleanup}</dd>{/if}
           {#if diagnostic.cleanup && diagnostic.reclaimed_bytes != null}
             <dt>Space reclaimed</dt><dd>{bytes(diagnostic.reclaimed_bytes)}</dd>
           {/if}
-          {#if diagnostic.retried != null}<dt>Repository retry</dt><dd>{yesNo(diagnostic.retried)}</dd>{/if}
+          {#if diagnostic.retried != null}<dt>Preparation retry</dt><dd>{yesNo(diagnostic.retried)}</dd>{/if}
         {/if}
         {#if record.capture_setup_failure}<dt>Capture setup failure</dt><dd>{record.capture_setup_failure}</dd>{/if}
         {#if record.stop_reason}<dt>Stop reason</dt><dd>{record.stop_reason}</dd>{/if}
@@ -63,7 +63,7 @@
           {#if 'Code' in exit}<dt>Exit code</dt><dd>{exit.Code}</dd>
           {:else}<dt>Signal</dt><dd>{exit.Signal}</dd>{/if}
         {/if}
-        <dt>Cleanup confirmed</dt><dd>{yesNo(record.cleanup_confirmed)}</dd>
+        <dt>Local cleanup confirmed</dt><dd>{yesNo(record.cleanup_confirmed)}</dd>
         <dt>Review required</dt><dd>{yesNo(record.review_required)}</dd>
         <dt>Output failed</dt><dd>{yesNo(record.output_failed)}</dd>
         <dt>{run.state.phase === 'Completed' ? 'Log space retained' : 'Log space reserved'}</dt><dd>{bytes(record.log_bytes)}</dd>

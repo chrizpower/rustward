@@ -30,7 +30,6 @@ def pin(value, directory=None):
 def probe(account, runtime, evidence, mode="success"):
     directory = CREDENTIALS if mode == "success" else CREDENTIALS / ("stopping" if mode in ("queued", "cancel", "timeout") else "remaining")
     connection = json.loads((directory / "connection.json").read_text())
-    # Both probes are read-only. An admitted task is never retried.
     def command(known):
         return user_command(account, [runtime / "bin/ssh", *options(known),
                             "-i", CREDENTIALS / "client_key", "-p", "2222",

@@ -39,7 +39,7 @@ test('checkout failure shows the next check before output and keeps codes in Det
   await expect(panel).not.toContainText('observed no');
   await expect(page.getByText('ENOSPC')).toBeHidden();
   await page.getByText('Details', { exact: true }).press('Enter');
-  for (const text of ['checkout_write', 'no_space', 'ENOSPC', 'no_eligible', 'Repository retry', 'Space reclaimed']) {
+  for (const text of ['checkout_write', 'no_space', 'ENOSPC', 'no_eligible', 'Preparation retry', 'Space reclaimed']) {
     await expect(page.getByText(text, { exact: true })).toBeVisible();
   }
   await page.setViewportSize({ width: 320, height: 800 });
@@ -51,6 +51,8 @@ const cases: [string, Partial<Launch> | null, RunInfo['state']['result']][] = [
   ['specific error is unavailable', { repository_failure: 'storage', start_state: 'rejected' }, 'Failure'],
   ['retry also failed', { repository_diagnostic: { stage: 'checkout_write', reason: 'no_space',
     cleanup: 'reclaimed', retried: true } }, 'Failure'],
+  ['writable run directory, the log directory', { launch_failure: 'work_directory' }, 'Failure'],
+  ['storage and permissions for the writable run directory', { launch_failure: 'work_storage' }, 'Failure'],
   ['runtime changed', { launch_failure: 'runtime_changed', start_state: 'rejected' }, 'Failure'],
   ['Output capture setup failed', { capture_setup_failure: 'exists', start_state: 'rejected' }, 'Failure'],
   ['Launch rejected', { start_state: 'rejected' }, 'Failure'],
@@ -79,6 +81,11 @@ for (const [message, record, result] of cases) {
   test(`run reports ${message}`, async ({ page, consoleUrl }) => {
     const panel = await runFixture(page, consoleUrl, record, result);
     await expect(panel).toContainText(message);
+    if (record?.launch_failure?.startsWith('work_')) {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(panel).toContainText(message);
+    }
     if (record?.output_evidence !== silent) await expect(panel).not.toContainText('observed no');
     await expect(page.getByRole('button', { name: /^Standard error/ })).toHaveAttribute('aria-expanded', 'false');
   });

@@ -39,8 +39,8 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
     for (id, label) in [
         ("ordinary", "Example task"),
         ("hold", "Long task"),
-        ("flood", "Truncated task"),
-        ("review", "Interrupted task"),
+        ("flood", "Output truncation example"),
+        ("review", "Run interruption example"),
     ] {
         fs::write(
             path.join(format!("tasks/{id}.toml")),

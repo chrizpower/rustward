@@ -244,7 +244,7 @@ pub fn run(root: &Path, kind: &str) -> Result<()> {
                 .map_err(|e| format!("waiting state: {e:?}"))?
                 .is_some_and(|state| state.phase == RunPhase::Queued)
                 && !context.work(&waiting).exists(),
-            "blocked queued work was lost or started",
+            "a blocked queued run was lost or started",
         )?;
         if let Some(cancelled) = &queued_cancel {
             require(

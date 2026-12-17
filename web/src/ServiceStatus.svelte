@@ -90,4 +90,4 @@
 <span class="visually-hidden" role="status">{scheduleMessage}</span>
 <span class="control-effect" id="scheduling-effect" hidden={!scheduleAction}>{scheduling
   ? 'Resume skips missed times and keeps individual pauses.'
-  : 'Pause stops scheduled requests. Manual and queued runs can still start.'}</span>
+  : 'Pause stops scheduled requests. Manual requests remain available. Queued runs can still start.'}</span>

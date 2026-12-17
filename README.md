@@ -17,8 +17,7 @@ external effects are uncertain, Rustward blocks new starts until you
 
 ## Try the console
 
-The preview simulates task execution. The screenshots use a sample backup
-to illustrate a run. To try the built-in examples, install the
+The preview simulates runs. The screenshots show a sample backup. Install the
 [development tools](#development) and run this command from the checkout.
 
 ```sh
@@ -84,8 +83,8 @@ Select a task name to inspect its settings, timing, arguments and input
 schema. Select an input reference in **Arguments** to see its definition.
 Use **Cancel run** to request cancellation of a queued or active run.
 
-Each literal or input produces one argument without shell expansion. Use the
-program’s option separator when needed. Inputs take strings, signed 64-bit
+Each literal argument or input reference produces one argument without shell
+expansion. Use an option separator if needed. Inputs take strings, signed 64-bit
 integers or booleans. A referenced input must be required or have a default.
 Omit a value to use its default. Rustward validates even unused inputs.
 
@@ -100,8 +99,8 @@ UTC on weekdays.
 Expand a task’s schedule summary to pause or resume individual schedules.
 The console shows local times. Hover over a timestamp for UTC.
 
-- **Scheduling** → **Pause** stops new scheduled requests. You can still submit
-  manual runs. Resuming skips missed occurrences.
+- **Scheduling** → **Pause** skips due occurrences. Manual requests remain
+  eligible. Resume does not replay skipped occurrences.
 - **Dispatch** → **Pause** keeps queued runs waiting. Active runs continue.
 
 ### Migrate a version 1 configuration

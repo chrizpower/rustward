@@ -97,7 +97,7 @@ Both executable and working_directory keep their admitted absolute paths. The
 executable must be a listed executable file inside the selected runtime. The
 working directory must be that runtime root or a listed folder. No path is
 remapped, and no argument is changed. Selecting another runtime path requires a
-new task definition. Already admitted work keeps its original snapshot and path.
+new task definition. Each admitted run keeps its original snapshot and path.
 
 `WorkRoot::open(path)` takes a separate private directory owned by the service
 user with mode 0700. Ancestors must belong to the service user or root. Writable

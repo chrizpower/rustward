@@ -31,7 +31,7 @@ pub enum Start {
 }
 struct Run {
     id: RunId,
-    job: Option<JoinHandle<Prepared>>,
+    preparation_thread: Option<JoinHandle<Prepared>>,
     recovery: Option<JoinHandle<Result<capture::Report, capture::CaptureError>>>,
     capture: Option<Capture>,
     work: Option<WorkDirectory>,
@@ -41,13 +41,13 @@ struct Run {
     failure_saved: bool,
     uncertainty_saved: bool,
     last: Option<Observation>,
-    failed_job: bool,
+    worker_failed: bool,
 }
 impl Run {
     fn new(id: RunId) -> Self {
         Self {
             id,
-            job: None,
+            preparation_thread: None,
             recovery: None,
             capture: None,
             work: None,
@@ -57,7 +57,7 @@ impl Run {
             failure_saved: false,
             uncertainty_saved: false,
             last: None,
-            failed_job: false,
+            worker_failed: false,
         }
     }
 }
@@ -197,7 +197,7 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             .name("rustward-prepare".into())
             .spawn(move || preparation.prepare(permit, limit, &registry))
         {
-            Ok(job) => run.job = Some(job),
+            Ok(thread) => run.preparation_thread = Some(thread),
             Err(_) => {
                 self.registry.safety.fail();
                 let saved = self.session.retain_unstarted(id.as_str());
