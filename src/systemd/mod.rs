@@ -59,6 +59,12 @@ pub enum GroupState {
     Unknown,
 }
 
+impl GroupState {
+    fn has_no_processes(self) -> bool {
+        matches!(self, Self::Empty | Self::Absent)
+    }
+}
+
 pub trait Cgroups {
     fn state(&mut self, path: &str) -> GroupState;
 }
@@ -322,6 +328,81 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             },
         )
     }
+
+    fn observe_unit(
+        &mut self,
+        run_id: &RunId,
+        expected: Option<&ExecutionIdentity>,
+    ) -> Result<(Observation, GroupState), Error> {
+        const UNCERTAIN: (Observation, GroupState) = (Observation::Uncertain, GroupState::Unknown);
+        let name = unit_name(run_id);
+        let mut retained = expected.cloned();
+        for _ in 0..3 {
+            let before = match self.manager.snapshot(&name) {
+                Ok(snapshot) => snapshot,
+                Err(ManagerError::Missing) => {
+                    return Ok((Observation::Missing, GroupState::Unknown));
+                }
+                Err(_) => return Err(Error::Unavailable),
+            };
+            let Some(identity) = self.identity(run_id, &before, retained.as_ref())? else {
+                return Ok(UNCERTAIN);
+            };
+            retained = Some(identity.clone());
+            let group = self.cgroups.state(&identity.control_group);
+            let after = match self.manager.snapshot(&name) {
+                Ok(snapshot) => snapshot,
+                Err(_) => return Ok(UNCERTAIN),
+            };
+            if self.identity(run_id, &after, Some(&identity))?.is_none() {
+                return Ok(UNCERTAIN);
+            }
+            if before != after {
+                continue;
+            }
+            let state = match before.active_state.as_str() {
+                "activating" => ExecutionState::Starting,
+                "active" if before.sub_state == "running" && before.main_pid > 0 => {
+                    ExecutionState::Running
+                }
+                "active" if before.sub_state == "exited" && before.exit_timestamp > 0 => {
+                    ExecutionState::Exited
+                }
+                "inactive" | "failed" => ExecutionState::Ended,
+                "deactivating" => ExecutionState::Stopping,
+                _ => return Ok(UNCERTAIN),
+            };
+            let exit = if before.exit_timestamp == 0 {
+                None
+            } else {
+                match before.exit_code {
+                    1 => Some(ProcessExit::Code(before.exit_status)),
+                    2 | 3 => Some(ProcessExit::Signal(before.exit_status)),
+                    _ => None,
+                }
+            };
+            let cleanup = if state == ExecutionState::Ended
+                && before.job == 0
+                && before.main_pid == 0
+                && group.has_no_processes()
+                && credential_cleanup(run_id, &before)
+            {
+                Cleanup::Confirmed
+            } else {
+                Cleanup::Pending
+            };
+            return Ok((
+                Observation::Known {
+                    identity,
+                    state,
+                    exit,
+                    cleanup,
+                },
+                group,
+            ));
+        }
+        Ok(UNCERTAIN)
+    }
 }
 
 impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
@@ -374,68 +455,8 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
         run_id: &RunId,
         expected: Option<&ExecutionIdentity>,
     ) -> Result<Observation, Error> {
-        let name = unit_name(run_id);
-        let mut retained = expected.cloned();
-        for _ in 0..3 {
-            let before = match self.manager.snapshot(&name) {
-                Ok(snapshot) => snapshot,
-                Err(ManagerError::Missing) => return Ok(Observation::Missing),
-                Err(_) => return Err(Error::Unavailable),
-            };
-            let Some(identity) = self.identity(run_id, &before, retained.as_ref())? else {
-                return Ok(Observation::Uncertain);
-            };
-            retained = Some(identity.clone());
-            let group = self.cgroups.state(&identity.control_group);
-            let after = match self.manager.snapshot(&name) {
-                Ok(snapshot) => snapshot,
-                Err(_) => return Ok(Observation::Uncertain),
-            };
-            if self.identity(run_id, &after, Some(&identity))?.is_none() {
-                return Ok(Observation::Uncertain);
-            }
-            if before != after {
-                continue;
-            }
-            let state = match before.active_state.as_str() {
-                "activating" => ExecutionState::Starting,
-                "active" if before.sub_state == "running" && before.main_pid > 0 => {
-                    ExecutionState::Running
-                }
-                "active" if before.sub_state == "exited" && before.exit_timestamp > 0 => {
-                    ExecutionState::Exited
-                }
-                "inactive" | "failed" => ExecutionState::Ended,
-                "deactivating" => ExecutionState::Stopping,
-                _ => return Ok(Observation::Uncertain),
-            };
-            let exit = if before.exit_timestamp == 0 {
-                None
-            } else {
-                match before.exit_code {
-                    1 => Some(ProcessExit::Code(before.exit_status)),
-                    2 | 3 => Some(ProcessExit::Signal(before.exit_status)),
-                    _ => None,
-                }
-            };
-            let cleanup = if state == ExecutionState::Ended
-                && before.job == 0
-                && before.main_pid == 0
-                && matches!(group, GroupState::Empty | GroupState::Absent)
-                && credential_cleanup(run_id, &before)
-            {
-                Cleanup::Confirmed
-            } else {
-                Cleanup::Pending
-            };
-            return Ok(Observation::Known {
-                identity,
-                state,
-                exit,
-                cleanup,
-            });
-        }
-        Ok(Observation::Uncertain)
+        self.observe_unit(run_id, expected)
+            .map(|(observation, _)| observation)
     }
 
     fn stop(
@@ -444,11 +465,18 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
         expected: &ExecutionIdentity,
         mode: StopMode,
     ) -> Result<StopOutcome, Error> {
-        match self.observe(run_id, Some(expected))? {
-            Observation::Missing => return Ok(StopOutcome::Missing),
-            Observation::Uncertain => return Ok(StopOutcome::Uncertain),
-            _ => {}
-        }
+        let mode = match self.observe_unit(run_id, Some(expected))? {
+            (Observation::Missing, _) => return Ok(StopOutcome::Missing),
+            (Observation::Uncertain, _) => return Ok(StopOutcome::Uncertain),
+            (
+                Observation::Known {
+                    state: ExecutionState::Exited,
+                    ..
+                },
+                group,
+            ) if group.has_no_processes() => StopMode::Graceful,
+            (Observation::Known { .. }, _) => mode,
+        };
         Ok(match self.manager.stop(&unit_name(run_id), mode) {
             Ok(()) => StopOutcome::Accepted,
             Err(ManagerError::Missing) => StopOutcome::Missing,

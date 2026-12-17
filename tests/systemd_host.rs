@@ -53,9 +53,20 @@ fn observes_short_runs_after_systemd_removes_their_cgroups() {
     let directory = tempfile::tempdir().unwrap();
     let output = tempfile::tempfile().unwrap();
     let mut cleanup = TestUnits(vec![]);
-    for (executable, code, state) in [
-        ("/usr/bin/true", 0, ExecutionState::Exited),
-        ("/usr/bin/false", 1, ExecutionState::Ended),
+    for (executable, code, state, mode) in [
+        (
+            "/usr/bin/true",
+            0,
+            ExecutionState::Exited,
+            StopMode::Graceful,
+        ),
+        ("/usr/bin/true", 0, ExecutionState::Exited, StopMode::Force),
+        (
+            "/usr/bin/false",
+            1,
+            ExecutionState::Ended,
+            StopMode::Graceful,
+        ),
     ] {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes).unwrap();
@@ -96,7 +107,7 @@ fn observes_short_runs_after_systemd_removes_their_cgroups() {
         };
         if state == ExecutionState::Exited {
             assert_eq!(
-                supervisor.stop(&run_id, &identity, StopMode::Graceful),
+                supervisor.stop(&run_id, &identity, mode),
                 Ok(StopOutcome::Accepted)
             );
         }

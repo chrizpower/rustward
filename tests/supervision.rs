@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use rustward::{supervision::*, systemd::*};
-use std::{collections::VecDeque, fs::File, os::fd::AsFd, time::Duration};
+use std::{cell::Cell, collections::VecDeque, fs::File, os::fd::AsFd, rc::Rc, time::Duration};
 use zbus::zvariant::Value;
 
 struct FakeManager {
@@ -9,6 +9,7 @@ struct FakeManager {
     replies: VecDeque<Result<Snapshot, ManagerError>>,
     response: Result<(), ManagerError>,
     calls: Vec<String>,
+    last_stop: Rc<Cell<Option<StopMode>>>,
 }
 impl Manager for FakeManager {
     fn reference(&mut self, _: &str) -> Result<(), ManagerError> {
@@ -48,7 +49,7 @@ impl Manager for FakeManager {
         self.replies.pop_front().unwrap()
     }
     fn stop(&mut self, _: &str, mode: StopMode) -> Result<(), ManagerError> {
-        self.calls.push(format!("stop:{mode:?}"));
+        self.last_stop.set(Some(mode));
         self.response
     }
     fn release(&mut self, _: &str) -> Result<(), ManagerError> {
@@ -97,6 +98,7 @@ fn manager(
         replies: replies.into(),
         response,
         calls: vec![],
+        last_stop: Rc::default(),
     }
 }
 fn adapter(snapshot: Snapshot, group: GroupState) -> Systemd<FakeManager, Groups> {
@@ -492,58 +494,6 @@ fn cleanup_uses_the_cgroup_read_from_the_matching_pair() {
 }
 
 #[test]
-fn stop_and_release_require_matching_identity_and_cleanup_evidence() {
-    for mode in [StopMode::Graceful, StopMode::Force] {
-        for (response, expected) in [
-            (Ok(()), StopOutcome::Accepted),
-            (Err(ManagerError::Missing), StopOutcome::Missing),
-            (Err(ManagerError::Unavailable), StopOutcome::Uncertain),
-        ] {
-            let raw = snapshot();
-            let mut adapter = Systemd::new(
-                manager(vec![Ok(raw.clone()), Ok(raw)], response),
-                Groups(GroupState::Empty),
-            )
-            .unwrap();
-            assert_eq!(adapter.stop(&id(), &identity(), mode), Ok(expected));
-        }
-    }
-    let mut missing = Systemd::new(
-        manager(vec![Err(ManagerError::Missing)], Ok(())),
-        Groups(GroupState::Empty),
-    )
-    .unwrap();
-    assert_eq!(
-        missing.stop(&id(), &identity(), StopMode::Graceful),
-        Ok(StopOutcome::Missing)
-    );
-    let mut raw = snapshot();
-    raw.invocation = vec![0; 16];
-    assert_eq!(
-        adapter(raw, GroupState::Empty).stop(&id(), &identity(), StopMode::Force),
-        Ok(StopOutcome::Uncertain)
-    );
-    assert_eq!(
-        adapter(snapshot(), GroupState::Empty).release(&id(), &identity()),
-        Err(Error::CleanupPending)
-    );
-    for response in [Ok(()), Err(ManagerError::Unavailable)] {
-        let mut raw = snapshot();
-        raw.active_state = "inactive".into();
-        raw.main_pid = 0;
-        let mut adapter = Systemd::new(
-            manager(vec![Ok(raw.clone()), Ok(raw)], response),
-            Groups(GroupState::Empty),
-        )
-        .unwrap();
-        assert_eq!(
-            adapter.release(&id(), &identity()),
-            response.map_err(|_| Error::Unavailable)
-        );
-    }
-}
-
-#[test]
 fn references_recovered_units_without_a_start_and_rejects_changed_identity() {
     let mut native = adapter(snapshot(), GroupState::Populated);
     assert_eq!(native.reference(&id(), Some(&identity())), Ok(()));
@@ -579,3 +529,6 @@ fn references_recovered_units_without_a_start_and_rejects_changed_identity() {
         Err(Error::Unavailable)
     );
 }
+
+#[path = "supervision/stop.rs"]
+mod stop;
