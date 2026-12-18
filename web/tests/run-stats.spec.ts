@@ -64,7 +64,7 @@ test('completed run shows timing, exit and output size with IDs behind a disclos
   await page.getByText('Details').press('Enter');
   for (const text of [id, 'main', commit, version]) await expect(page.getByText(text, { exact: true })).toBeVisible();
   const completed = page.locator('time[datetime="1970-01-01T00:01:24.500Z"]');
-  await expect(completed).toHaveText('Dec 31, 1969, 19:01:24.500 GMT-5');
+  await expect(completed).toHaveText('Dec 31, 1969, 19:01 GMT-5');
   await completed.hover();
   await expect(completed).toHaveAttribute('title', '1970-01-01 00:01:24.500 UTC');
   await page.setViewportSize({ width: 320, height: 800 });
@@ -93,10 +93,11 @@ test('schedule timestamps distinguish repeated local hours and keep the UTC cron
       last_ms: Date.parse('2025-11-02T05:30:00Z'), next_ms: Date.parse('2025-11-02T06:30:00Z'),
     }] } });
   });
+  await page.clock.setFixedTime(new Date('2025-07-01T12:00:00Z'));
   await page.goto(consoleUrl + '/#schedules');
   await expect(page.getByText('30 * * * * UTC')).toBeVisible();
   const times = page.locator('table time');
-  await expect(times).toHaveText(['Nov 2, 2025, 01:30:00 GMT-4', 'Nov 2, 2025, 01:30:00 GMT-5']);
+  await expect(times).toHaveText(['Nov 2, 01:30 GMT-4', 'Nov 2, 01:30 GMT-5']);
   await expect(times.first()).toHaveAttribute('title', '2025-11-02 05:30:00 UTC');
   await expect(times.last()).toHaveAttribute('title', '2025-11-02 06:30:00 UTC');
 });

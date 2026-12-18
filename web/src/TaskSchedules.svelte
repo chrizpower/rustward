@@ -45,7 +45,7 @@
     {#if paused}
       <small>{stats.enabled ? `${count} will resume` : 'Stays paused after global resume'}</small>
     {:else if paused === false && stats.enabled}
-      <small>Next due <Timestamp compact ms={stats.next_ms} /></small>
+      <small>Next due <Timestamp ms={stats.next_ms} /></small>
     {/if}
   {/if}
 </div>
