@@ -1,3 +1,6 @@
+mod options;
+mod pages;
+
 use super::*;
 use crate::{admission::Store, config, controller::tests::Fixture, dispatch::Limits};
 use std::{
@@ -24,38 +27,6 @@ fn post(host: &str, origin: &str, body: &str, csrf: bool) -> String {
         "POST /api HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\n{header}Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
-}
-
-#[test]
-fn serve_options_select_one_web_transport() {
-    let parse = |flags: &[&str]| {
-        crate::service::Options::parse(
-            [
-                "rustward.toml",
-                "service",
-                "/runtimes",
-                "/hosts",
-                "/work",
-                "runtime",
-                "1",
-            ]
-            .into_iter()
-            .chain(flags.iter().copied())
-            .map(Into::into),
-        )
-    };
-    let tcp = ["--web-tcp", "[::]:8080", "http://rustward.test", "/token"];
-    let unix = ["--web", "/web.sock", "https://rustward.test", "33"];
-    assert!(
-        matches!(parse(&tcp).unwrap().web, Some(Options::Tcp { address, .. }) if address.port() == 8080)
-    );
-    assert!(matches!(
-        parse(&unix).unwrap().web,
-        Some(Options::Unix { .. })
-    ));
-    assert!(parse(&["--web-tcp", "[::]:0", "http://rustward.test", "/token"]).is_none());
-    assert!(parse(&tcp[..3]).is_none());
-    assert!(parse(&[tcp, unix].concat()).is_none());
 }
 
 #[test]

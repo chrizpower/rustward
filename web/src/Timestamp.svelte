@@ -2,7 +2,7 @@
   const options: Intl.DateTimeFormatOptions = {
     month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
-    hourCycle: 'h23', timeZoneName: 'shortOffset',
+    hourCycle: 'h23',
   };
   const currentYear = new Intl.DateTimeFormat(undefined, options);
   const otherYear = new Intl.DateTimeFormat(undefined, { ...options, year: 'numeric' });

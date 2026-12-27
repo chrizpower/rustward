@@ -18,6 +18,7 @@ export type Inputs = Record<string, FormValue>;
 
 type TaskSummary = { id: string; label: string };
 export type TaskCard = TaskSummary & {
+  last_run?: RunRow | null;
   has_inputs: boolean;
   schedules: { count: number; enabled: number; next_ms: number | null };
 };
@@ -113,6 +114,8 @@ type Output = RunInfo & {
 };
 
 export type Schedule = {
+  skipped?: boolean;
+  gap?: boolean;
   id: string;
   task_id: string;
   cron: string;
@@ -159,6 +162,17 @@ export type ServiceStatus = {
   dispatch_block: string | null;
 };
 
+export type ListRows = { tasks: TaskCard; schedules: Schedule; runs: RunRow; queue: RunRow };
+export type PageRequest = {
+  limit: number; offset: number; q?: string; task?: string; state?: string; result?: string;
+  trigger?: string; from_ms?: number; until_ms?: number; sort: string; desc: boolean;
+};
+
+export function searchPage<K extends keyof ListRows>(kind: K, page: PageRequest, signal: AbortSignal) {
+  const target = kind === 'queue' ? { operation: 'runs', queued: true } : { operation: kind };
+  return request<{ items: ListRows[K][]; total: number }>({ ...target, page }, signal);
+}
+
 type Operations = {
   tasks: [{ after?: string }, TaskCard[]];
   task: [{ task_id: string }, Task];
@@ -185,7 +199,8 @@ type Commands = {
   schedule_history: [{ schedule_id: string; after_due_ms?: number; after_gap_id?: number }, ScheduleHistory];
 };
 export type ApiRequest = {
-  [K in keyof Operations]: { operation: K } & Operations[K][0];
+  [K in keyof Operations]: { operation: K } & Operations[K][0] &
+    (K extends 'runs' | 'schedules' | 'tasks' ? { page?: PageRequest } : object);
 }[keyof Operations] | {
   operation: 'control';
   request: { [K in keyof Commands]: { command: K } & Commands[K][0] }[keyof Commands];

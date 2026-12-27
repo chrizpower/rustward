@@ -84,35 +84,6 @@ test('run history and the queue update in place', async ({ context, page, consol
   await expect(row).toContainText('Completed · Cancellation');
 });
 
-test('list refresh keeps loaded pages and retries after a failed request', async ({ page, consoleUrl }) => {
-  const tasks = Array.from({ length: 24 }, (_, index) => ({
-    id: `task-${index + 10}`,
-    label: `Task ${index + 10}`,
-    has_inputs: true,
-  }));
-  let fail = false;
-  await page.route('**/api', route => {
-    const data = apiRequest(route.request());
-    if (data.operation !== 'tasks') return route.continue();
-    if (fail) return route.fulfill({ json: { error: 'TasksUnavailable' } });
-    const after = data.after ?? '';
-    return route.fulfill({ json: { ok: tasks.filter(task => task.id > after).slice(0, 20).map(task => ({ ...task, schedules: { count: 0 } })) } });
-  });
-  await page.goto(consoleUrl);
-  await page.getByRole('button', { name: 'Show more' }).click();
-  const last = page.getByRole('link', { name: 'Task 33', exact: true });
-  await last.focus();
-  fail = true;
-  await expect(page.getByText('Could not refresh. TasksUnavailable')).toBeVisible();
-  await expect(last).toBeFocused();
-
-  tasks.unshift({ id: 'task-00', label: 'New task', has_inputs: false });
-  fail = false;
-  await expect(page.getByRole('link', { name: 'New task', exact: true })).toBeVisible();
-  await expect(last).toBeFocused();
-  await expect(page.getByText('Could not refresh. TasksUnavailable')).toHaveCount(0);
-});
-
 test('form validation and request protection reject invalid submissions', async ({ page, consoleUrl }) => {
   await task(page, consoleUrl, 'Example task');
   await page.getByLabel('name', {exact: true}).clear();

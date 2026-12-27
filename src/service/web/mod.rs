@@ -1,5 +1,7 @@
 mod http;
+mod page;
 mod proxy_token;
+mod runs;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -42,6 +44,23 @@ pub(super) enum Options {
     },
 }
 
+impl Options {
+    fn site(&self) -> Result<http::Site, String> {
+        match self {
+            Self::Tcp { origin, .. } if origin.starts_with("http://") => {
+                http::Site::new(origin, "http")
+            }
+            Self::Unix { origin, .. } | Self::Tcp { origin, .. } => {
+                http::Site::new(origin, "https")
+            }
+        }
+    }
+
+    pub(super) fn console_origin(&self) -> Result<String, String> {
+        Ok(self.site()?.origin)
+    }
+}
+
 pub(super) enum Listener {
     Proxy(UnixListener, u32),
     Tcp(TcpListener),
@@ -51,6 +70,7 @@ pub(super) enum Listener {
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     Tasks {
+        page: Option<page::Page>,
         after: Option<String>,
     },
     Task {
@@ -68,6 +88,7 @@ enum Operation {
         inputs: BTreeMap<String, FormValue>,
     },
     Runs {
+        page: Option<page::Page>,
         before: Option<i64>,
         #[serde(default)]
         queued: bool,
@@ -75,6 +96,7 @@ enum Operation {
         unfinished: bool,
     },
     Schedules {
+        page: Option<page::Page>,
         task_id: Option<String>,
         after: Option<String>,
     },
@@ -176,33 +198,24 @@ impl Web {
         output_root: WorkRoot,
         metrics: Option<crate::telemetry::Telemetry>,
     ) -> Result<Self, String> {
-        let (socket, origin, proxy_uid) = match options {
+        let mut site = options.site()?;
+        site.metrics = metrics;
+        let (socket, proxy_uid) = match options {
             Options::Unix {
-                socket,
-                origin,
-                proxy_uid,
-            } => (socket, origin, proxy_uid),
+                socket, proxy_uid, ..
+            } => (socket, proxy_uid),
             Options::Tcp {
                 address,
-                origin,
                 token_file,
+                ..
             } => {
-                let scheme = if origin.starts_with("http://") {
-                    "http"
-                } else {
-                    "https"
-                };
-                let mut site = http::Site::new(&origin, scheme)?;
                 site.proxy_token = Some(proxy_token::ProxyToken::read(&token_file)?);
-                site.metrics = metrics;
                 let listener =
                     TcpListener::bind(address).map_err(|err| format!("Web TCP bind: {err}"))?;
                 return Self::start(Listener::Tcp(listener), site, output_root, None);
             }
         };
         use std::os::unix::fs::PermissionsExt;
-        let mut site = http::Site::new(&origin, "https")?;
-        site.metrics = metrics;
         if proxy_uid == rustix::process::geteuid().as_raw() {
             return Err("The web proxy must use a separate UID".into());
         }
@@ -286,11 +299,12 @@ impl Web {
         field_errors: &mut BTreeMap<String, &'static str>,
     ) -> Result<Value, Error> {
         match operation {
-            Operation::Tasks { after } => view::tasks(
+            Operation::Tasks { after, page } => page::tasks(
                 &mut service.store,
                 &service.config,
                 &service.matchers,
                 after.as_deref().unwrap_or(""),
+                page,
             ),
             Operation::Task { task_id } => service
                 .config
@@ -333,38 +347,30 @@ impl Web {
                 Ok(response)
             }
             Operation::Runs {
+                page,
                 before,
                 queued,
                 unfinished,
-            } => view::runs(
+            } => runs::list(
                 &mut service.store,
                 &service.config,
                 before,
                 queued,
                 unfinished,
+                page,
             ),
-            Operation::Schedules { after, task_id } => {
-                let now = crate::admission::utc_ms()?;
-                let mut page = Vec::new();
-                for (schedule, (matcher, _)) in service
-                    .config
-                    .schedules()
-                    .iter()
-                    .zip(&service.matchers)
-                    .filter(|(s, _)| task_id.as_deref().is_none_or(|id| s.task() == id))
-                    .filter(|(s, _)| s.id() > after.as_deref().unwrap_or(""))
-                    .take(20)
-                {
-                    let (individual, global, checkpoint, last) =
-                        view::schedule(&mut service.store, schedule.id())?;
-                    let next = view::next_due(matcher, now, checkpoint)?;
-                    page.push(
-                        json!({"id":schedule.id(),"task_id":schedule.task(),"cron":schedule.cron(),
-                        "paused":individual || global,"individually_paused":individual,"next_ms":next,"last_ms":last}),
-                    );
-                }
-                Ok(json!(page))
-            }
+            Operation::Schedules {
+                after,
+                task_id,
+                page,
+            } => page::schedules(
+                &mut service.store,
+                &service.config,
+                &service.matchers,
+                after.as_deref().unwrap_or(""),
+                task_id.as_deref(),
+                page,
+            ),
             Operation::Output {
                 run_id,
                 stdout_tail,

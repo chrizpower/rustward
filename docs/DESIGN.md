@@ -28,11 +28,25 @@ requirements. Examples illustrate possible wording or layouts.
   UTC cron expression, and individual pause or resume control.
 - **Put the next decision first.** In run history, show the task, run number,
   state, and time. Identify runs that need review. Show each timestamp in
-  local time with its UTC offset. Show UTC on hover.
+  local time without the UTC offset. Show the exact UTC time on hover.
   Show the task snapshot, submitted inputs and run output in run details. Show duration first and queue time separately. Keep the full run ID,
   branch, commit, and Python environment version in a collapsed **Details**
   panel. Give Queue its own link in the main
   navigation so the administrator can see which runs are waiting for dispatch.
+- **Search the full list.** On Runs, Queue, Tasks and Schedules, apply filters
+  and sorting before pagination. Show the matching count and offer 25, 50 or
+  100 rows per page. Keep filters, sort order, page and task view in the URL.
+  Restore the list position when the administrator returns from details.
+  Keep column headings visible while scrolling.
+- **Find a run from an alert.** In Runs, enter a run number or full run ID
+  and press Enter to open it. Exact lookup ignores the other filters.
+  Queue limits lookup to queued runs. **Failed** groups failure, timeout
+  and interruption for filtering. Keep the actual result on each row.
+  Date filters use the latest event and include both local dates.
+- **Show recent activity.** The detailed and compact Tasks views link to
+  task history and the latest retained run by admission order. Use individual
+  settings for the schedule pause filter. Show skipped occurrences and
+  gaps for the last seven days. Use the email alert criteria for gaps.
 - **Show task definitions by purpose.** Group execution settings, timing,
   arguments and inputs. Show arguments in order and let the
   administrator open the declared input for a reference. Mark timing values

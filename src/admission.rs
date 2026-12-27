@@ -482,7 +482,7 @@ impl Store {
             && let Some(telemetry) = self.safety.telemetry()
         {
             telemetry.queue_change(false);
-            telemetry.completed(run_id, "", "cancellation", None, false);
+            telemetry.completed(run_id, "", "cancellation", None);
         }
         decision
     }

@@ -10,59 +10,9 @@ use serde_json::{Value, json};
 
 use crate::{
     admission::{Error, Store, storage},
-    config::Config,
     runtime::WorkRoot,
     supervision::RunId,
 };
-
-pub(super) fn runs(
-    store: &mut Store,
-    config: &Config,
-    before: Option<i64>,
-    queued: bool,
-    unfinished: bool,
-) -> Result<Value, Error> {
-    let observed_ms = crate::admission::utc_ms()?;
-    store.perform(|db| {
-        let mut query = db
-            .prepare(
-                "SELECT sequence,runs.run_id,task_id,phase,result,schedule_id,due_ms,runtime_id,
-                    dispatched_at,completed_at,coalesce(review_required,0),admitted_at,json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),repository_commit
-             FROM runs LEFT JOIN occurrences USING(run_id) LEFT JOIN launches USING(run_id)
-             WHERE sequence<?1 AND (?2=0 OR phase='queued') AND (?3=0 OR phase!='completed')
-             ORDER BY sequence DESC LIMIT 20",
-            )
-            .map_err(storage)?;
-        let rows = query
-            .query_map(params![before.unwrap_or(i64::MAX), queued, unfinished], |row| {
-                let task_id: String = row.get(2)?;
-                let sequence: i64 = row.get(0)?;
-                Ok(json!({
-                    "sequence": sequence,
-                    "observed_ms": observed_ms,
-                    "run_number": sequence.to_string(),
-                    "run_id": row.get::<_, String>(1)?,
-                    "task_definition_available": config.task_ids().any(|id| id == task_id),
-                    "task_id": task_id,
-                    "phase": row.get::<_, String>(3)?,
-                    "result": row.get::<_, Option<String>>(4)?,
-                    "schedule_id": row.get::<_, Option<String>>(5)?,
-                    "due_ms": row.get::<_, Option<i64>>(6)?,
-                    "runtime_id": row.get::<_, String>(7)?,
-                    "dispatched_ms": row.get::<_, Option<i64>>(8)?,
-                    "completed_ms": row.get::<_, Option<i64>>(9)?,
-                    "review_required": row.get::<_, bool>(10)?,
-                    "admitted_ms": row.get::<_, Option<i64>>(11)?,
-                    "repository_branch": row.get::<_, Option<String>>(12)?,
-                    "repository_commit": row.get::<_, Option<String>>(13)?,
-                }))
-            })
-            .map_err(storage)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage)?;
-        Ok(json!(rows))
-    })
-}
 
 pub(super) fn add_run_number(store: &mut Store, item: &mut Value) -> Result<(), Error> {
     let id = item["run_id"].as_str().ok_or(Error::Storage)?;
@@ -145,57 +95,6 @@ pub(super) fn next_due(
         .map(|date| date.timestamp_millis()))
 }
 
-pub(super) fn tasks(
-    store: &mut Store,
-    config: &Config,
-    matchers: &[(croner::Cron, Vec<u8>)],
-    after: &str,
-) -> Result<Value, Error> {
-    let now = crate::admission::utc_ms()?;
-    let mut cards = config.task_cards(after);
-    store.perform(|db| {
-        let mut state = db
-            .prepare("SELECT paused,checkpoint_ms FROM schedule_state WHERE schedule_id=?1")
-            .map_err(storage)?;
-        for card in &mut cards {
-            let mut count = 0;
-            let mut enabled = 0;
-            let mut next = None;
-            for (schedule, (matcher, _)) in config.schedules().iter().zip(matchers) {
-                if card["id"] != schedule.task() {
-                    continue;
-                }
-                count += 1;
-                let (paused, checkpoint): (bool, i64) = state
-                    .query_row([schedule.id()], |row| Ok((row.get(0)?, row.get(1)?)))
-                    .map_err(storage)?;
-                if !paused {
-                    enabled += 1;
-                    if let Some(due) = next_due(matcher, now, checkpoint)? {
-                        next = Some(next.map_or(due, |current: i64| current.min(due)));
-                    }
-                }
-            }
-            card["schedules"] = json!({"count":count,"enabled":enabled,"next_ms":next});
-        }
-        Ok(Value::Array(cards))
-    })
-}
-
-pub(super) fn schedule(
-    store: &mut Store,
-    id: &str,
-) -> Result<(bool, bool, i64, Option<i64>), Error> {
-    store.perform(|db| {
-        db.query_row(
-            "SELECT state.paused, control.paused, state.checkpoint_ms,
-             (SELECT max(due_ms) FROM occurrences WHERE schedule_id=?1)
-             FROM schedule_state state CROSS JOIN schedule_control control WHERE state.schedule_id=?1",
-            [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        ).map_err(storage)
-    })
-}
-
 pub(super) fn output(
     root: &WorkRoot,
     id: &RunId,
@@ -256,6 +155,7 @@ pub(super) fn output(
 
 #[cfg(test)]
 mod tests {
+    use super::super::page::tasks;
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -291,7 +191,7 @@ mod tests {
         store
             .activate_schedules(&config, &matchers, checkpoint)
             .unwrap();
-        let page = tasks(&mut store, &config, &matchers, "").unwrap();
+        let page = tasks(&mut store, &config, &matchers, "", None).unwrap();
         assert_eq!(
             page[0]["schedules"],
             json!({"count":0,"enabled":0,"next_ms":null})
@@ -301,7 +201,7 @@ mod tests {
             json!({"count":21,"enabled":21,"next_ms":checkpoint+60_000})
         );
         store.pause_schedule(Some("s20"), true).unwrap();
-        let page = tasks(&mut store, &config, &matchers, "manual").unwrap();
+        let page = tasks(&mut store, &config, &matchers, "manual", None).unwrap();
         assert_eq!(
             page[0]["schedules"],
             json!({"count":21,"enabled":20,"next_ms":checkpoint+120_000})

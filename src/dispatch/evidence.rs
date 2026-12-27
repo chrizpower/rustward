@@ -242,10 +242,10 @@ impl Session {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             let record = read(&transaction, run_id)?.ok_or(Error::InvalidTransition)?;
             if record.output_failed != failed_output || !record.cleanup_confirmed || retained_bytes > record.log_bytes { return Err(Error::InvalidTransition); }
-            let (task, result, dispatched): (String, String, Option<i64>) = transaction.query_row(
-                "SELECT task_id,result,dispatched_at FROM runs
+            let (task, result, dispatched, run_number): (String, String, Option<i64>, i64) = transaction.query_row(
+                "SELECT task_id,result,dispatched_at,sequence FROM runs
                  WHERE run_id=?1 AND phase='cleaning_up' AND result IS NOT NULL",
-                [run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                [run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             ).optional().map_err(storage)?.ok_or(Error::InvalidTransition)?;
             let completed = utc_ms()?;
             let changed = transaction.execute("UPDATE runs SET phase='completed',completed_at=?2 WHERE run_id=?1 AND phase='cleaning_up' AND result IS NOT NULL", params![run_id,completed]).map_err(storage)?;
@@ -259,7 +259,13 @@ impl Session {
                     .and_then(|elapsed| u64::try_from(elapsed).ok());
                 let truncated = evidence.is_some_and(|output|
                     output.stdout.truncated == Some(true) || output.stderr.truncated == Some(true));
-                telemetry.completed_with_repository(run_id, &task, &result, duration, truncated,record.repository_diagnostic);
+                telemetry.completed(run_id, &task, &result, Some(&crate::telemetry::Completion {
+                    run_number,
+                    completed_at_ms: completed,
+                    duration_ms: duration,
+                    truncated,
+                    diagnostic: record.repository_diagnostic,
+                }));
             }
             Ok(())
         });

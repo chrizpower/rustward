@@ -254,6 +254,14 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+pub(crate) struct TaskCard<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    has_inputs: bool,
+}
+
 impl Config {
     pub(crate) fn repository_policy(&self, task_id: &str) -> Option<&str> {
         let repo = self
@@ -311,19 +319,12 @@ impl Config {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn task_cards(&self, after: &str) -> Vec<serde_json::Value> {
-        self.tasks
-            .iter()
-            .filter(|task| task.id.as_str() > after)
-            .take(20)
-            .map(|task| {
-                serde_json::json!({
-                    "id": task.id,
-                    "label": task.label,
-                    "has_inputs": !task.inputs.is_empty(),
-                })
-            })
-            .collect()
+    pub(crate) fn task_cards(&self) -> impl Iterator<Item = TaskCard<'_>> {
+        self.tasks.iter().map(|task| TaskCard {
+            id: &task.id,
+            label: &task.label,
+            has_inputs: !task.inputs.is_empty(),
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -435,11 +436,11 @@ mod tests {
         let mut config = load("examples/rustward.toml").unwrap();
         config.tasks[0].arguments.clear();
         config.tasks[0].inputs = vec![toml::from_str("id='count'\ntype='integer'").unwrap()];
-        assert_eq!(config.task_cards("")[0]["has_inputs"], true);
+        assert!(config.task_cards().next().unwrap().has_inputs);
         config.tasks[0].inputs[0].default = Some(Value::Integer(2));
-        assert_eq!(config.task_cards("")[0]["has_inputs"], true);
+        assert!(config.task_cards().next().unwrap().has_inputs);
         config.tasks[0].inputs.clear();
-        assert_eq!(config.task_cards("")[0]["has_inputs"], false);
+        assert!(!config.task_cards().next().unwrap().has_inputs);
     }
 
     #[cfg(target_os = "linux")]

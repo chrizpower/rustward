@@ -1,7 +1,9 @@
 <script lang="ts">
   import Timestamp from './Timestamp.svelte';
   import { onMount, tick } from 'svelte';
-  import { api, control, type ServiceStatus as Status } from './api';
+  import SearchList from './SearchList.svelte';
+  import SortHeading from './SortHeading.svelte';
+  import { control, type ServiceStatus as Status } from './api';
   import PagedList from './PagedList.svelte';
   import ReviewPanel from './ReviewPanel.svelte';
   import RunTable from './RunTable.svelte';
@@ -42,7 +44,7 @@
     version++;
     error = '';
     try {
-      [section, id = ''] = (location.hash.slice(1) || 'tasks').split('/').map(decodeURIComponent);
+      [section, id = ''] = (location.hash.slice(1).split('?')[0] || 'tasks').split('/').map(decodeURIComponent);
       if (section === 'task-definition') {
         section = 'task';
         history.replaceState(history.state, '', href(section, id));
@@ -133,12 +135,11 @@
         {#if serviceStatus?.paused}
           <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. {#if queued}Active runs continue.{/if}</p>
         {/if}
-        {#if !queued}<h2>Run history</h2>{/if}
-        <PagedList {actions} load={(before: number | undefined, signal) => api('runs', { queued, before }, signal)} cursor={run => run.sequence} empty={queued ? "No queued runs." : "No runs yet."}>
-          {#snippet list(runs)}
-            <RunTable {runs} {queued} name={queued ? 'Queued runs' : 'Run history'} />
+        <SearchList kind={queued ? 'queue' : 'runs'}>
+          {#snippet list(runs, compact, sort)}
+            <RunTable {runs} {queued} {sort} name={queued ? 'Queued runs' : 'Run history'} />
           {/snippet}
-        </PagedList>
+        </SearchList>
       {:else if section === 'run'}
         <RunDetails {id} {actions} />
       {:else if section === 'schedules'}
@@ -146,15 +147,15 @@
         {#if serviceStatus?.scheduling_paused}
           <p class="notice">Scheduling paused. Resume scheduling in the header to allow new scheduled requests.</p>
         {/if}
-        <PagedList {actions} load={(after: string | undefined, signal) => api('schedules', { after }, signal)} cursor={schedule => schedule.id}>
-          {#snippet list(schedules)}
+        <SearchList kind="schedules">
+          {#snippet list(schedules, compact, sort)}
             <!-- Keyboard users need to focus the scroll region at narrow widths. -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
             <div class="table-frame" role="region" aria-label="Schedule list" tabindex="0">
               <table aria-label="Schedules">
                 <thead>
-                  <tr><th scope="col">Schedule</th><th scope="col">Task</th><th scope="col">State</th>
-                    <th scope="col">Last occurrence</th><th scope="col">Next due</th></tr>
+                  <tr><SortHeading {sort} field="id" title="Schedule" /><SortHeading {sort} field="task" title="Task" /><th scope="col">State</th>
+                    <SortHeading {sort} field="last" title="Last occurrence" /><SortHeading {sort} field="next" title="Next due" /></tr>
                 </thead>
                 <tbody>
                   {#each schedules as schedule (schedule.id)}
@@ -166,6 +167,8 @@
                         <span class="status" class:attention={schedule.paused}>
                           {schedule.individually_paused ? 'Paused' : schedule.paused ? 'Paused globally' : 'Enabled'}
                         </span>
+                        {#if schedule.skipped}<span class="table-secondary">Skipped in last 7 days</span>{/if}
+                        {#if schedule.gap}<span class="table-secondary">Gap in last 7 days</span>{/if}
                       </td>
                       <td><Timestamp ms={schedule.last_ms} /></td>
                       <td><Timestamp ms={schedule.next_ms} /></td>
@@ -175,7 +178,7 @@
               </table>
             </div>
           {/snippet}
-        </PagedList>
+        </SearchList>
       {:else if section === 'schedule'}
         <ScheduleDetails {id} {actions} updated={message => finish(at, message)} />
       {:else if section === 'reviews'}

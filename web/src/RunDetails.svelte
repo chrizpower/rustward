@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, control, type RunInfo, type StreamName } from './api';
+  import { api, ApiError, control, type RunInfo, type StreamName } from './api';
   import { OutputBuffer } from './output.svelte';
   import ActionButton from './ActionButton.svelte';
   import StandardOutput from './StandardOutput.svelte';
@@ -20,6 +20,7 @@
   let info = $state.raw<RunInfo>();
   let runStatus = $state('Loading run');
   let pollError = false;
+  let unavailable = $state(false);
   let canCancel = $state(false);
 
   onMount(() => {
@@ -67,6 +68,11 @@
         timer = setTimeout(poll, more ? 0 : completed ? 3000 : 700);
       } catch (error) {
         if (!active) return;
+        if (error instanceof ApiError && error.serviceError && error.message === 'InvalidInputs') {
+          if (pollError) actions.clearError();
+          unavailable = true;
+          return;
+        }
         pollError = true;
         actions.showError(error);
         timer = setTimeout(poll, 1500);
@@ -77,31 +83,37 @@
   });
 </script>
 
-<div class="actions run-heading">
-  <h1>{#if info}Run <code>#{info.run_number}</code>{:else}Run details{/if}</h1>
-  {#if info}<code class="run-id">{info.task_id}</code>{/if}
-  <span class="status" class:attention={needsReview} class:failure={failed} role="status">{runStatus}</span>
-  {#if canCancel}
-    <ActionButton {actions} destructive action={async () => {
-      const reply = await control('cancel', { run_id: id });
-      cancelFeedback = cancellationMessage(reply.status);
-    }}>Cancel run</ActionButton>
+{#if unavailable}
+  <h1>Run unavailable</h1>
+  <p role="status">The run ID is unknown or the run is no longer in retained history.</p>
+  <a href={href('runs')}>Search run history</a>
+{:else}
+  <div class="actions run-heading">
+    <h1>{#if info}Run <code>#{info.run_number}</code>{:else}Run details{/if}</h1>
+    {#if info}<code class="run-id">{info.task_id}</code>{/if}
+    <span class="status" class:attention={needsReview} class:failure={failed} role="status">{runStatus}</span>
+    {#if canCancel}
+      <ActionButton {actions} destructive action={async () => {
+        const reply = await control('cancel', { run_id: id });
+        cancelFeedback = cancellationMessage(reply.status);
+      }}>Cancel run</ActionButton>
+    {/if}
+  </div>
+  {#if info}<RunStats {id} run={info} />{/if}
+  {#if failed && info}<RunFailure run={info} {streams} />{/if}
+  {#if needsReview}<a href={href('reviews')}>Review external work</a>{/if}
+  <p class:visually-hidden={!cancelFeedback} role="status">{cancelFeedback}</p>
+  <div class="output">
+    <StandardOutput output={streams.stdout} number={info?.run_number} />
+    <StandardError {failed} output={streams.stderr} number={info?.run_number} />
+  </div>
+  {#if inputs !== null}
+    <TaskSnapshot {id} />
+    <details class="panel">
+      <summary>Submitted inputs</summary>
+      <pre>{inputs}</pre>
+    </details>
   {/if}
-</div>
-{#if info}<RunStats {id} run={info} />{/if}
-{#if failed && info}<RunFailure run={info} {streams} />{/if}
-{#if needsReview}<a href={href('reviews')}>Review external work</a>{/if}
-<p class:visually-hidden={!cancelFeedback} role="status">{cancelFeedback}</p>
-<div class="output">
-  <StandardOutput output={streams.stdout} number={info?.run_number} />
-  <StandardError {failed} output={streams.stderr} number={info?.run_number} />
-</div>
-{#if inputs !== null}
-  <TaskSnapshot {id} />
-  <details class="panel">
-    <summary>Submitted inputs</summary>
-    <pre>{inputs}</pre>
-  </details>
 {/if}
 
 <style>

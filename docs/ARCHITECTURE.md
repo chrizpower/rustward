@@ -18,7 +18,9 @@ measurements. [Gravity](GRAVITY.md) owns the accepted constraints.
 ## Console data
 
 The [console design rules](DESIGN.md) govern interaction and presentation.
-Lists, schedule details and output refresh without clearing form inputs.
+The service filters and sorts runs, tasks and schedules before it returns
+a page and the number of matches. Lists, schedule details and output
+refresh without clearing form inputs.
 The run number is the admission sequence. Commands and links use the run ID.
 Run duration and queue time use UTC timestamps and the service clock for
 active runs. Missing or reversed timestamps give no duration.
@@ -40,10 +42,9 @@ The console distinguishes truncated output from output removed to free space.
 
 ## Email alerts
 
-To enable email, add this table to `rustward.toml` and restart the service.
-Use a trusted relay that accepts plain SMTP without authentication or TLS.
-Specify a host name or IP address, an optional port (default 25), and one
-ASCII address each for sender and recipient. Omit the table to disable email.
+Add this table to `rustward.toml` and restart. Omit it to disable email.
+Use a trusted plain SMTP relay without authentication or TLS. Supply a host
+name or IP address, optional port (default 25) and two ASCII addresses.
 
 ```toml
 [email]
@@ -53,20 +54,20 @@ from = "rustward@example.org"
 to = "admin@example.org"
 ```
 
-After a run completes with failure, timeout, or interruption, Rustward sends
-the task ID, run ID, and result. Repository failures include the recorded
-stage, reason, error code and cleanup evidence in the email and journal.
-Rustward omits inputs, output and raw errors. Each schedule
-activation or evaluation sends one summary if any schedule missed occurrences
-or the count is unknown. The summary lists up to 20 schedules. First installation
-and gaps with zero missed occurrences produce no email.
+Failure, timeout and interruption alerts give the task ID, run number, run ID,
+result, UTC completion time and available run duration. With web access, links
+open run details and the task’s run history at the configured origin.
+Repository failures include stage, reason, error code and cleanup evidence
+in email and the journal. Rustward omits inputs, output and raw errors.
 
-Delivery works independently of metrics and the web console. After the database
-commit, the service queues mail for a separate worker. The queue holds 64
-messages in memory. The worker makes one delivery attempt per message.
-Rustward logs `email_failed` for queue or delivery errors. The run result
-stands. Shutdown waits up to two seconds for pending mail. A full queue,
-a crash, or a shutdown timeout can cause lost alerts.
+Each activation or evaluation sends one summary of up to 20 schedules with
+missed occurrences or unknown counts. First installation and zero counts
+produce no email.
+
+Email works without metrics or web access. After commit, a worker processes
+up to 64 queued messages in memory with one attempt each. Shutdown waits
+up to two seconds. A full queue, crash or shutdown timeout can lose alerts.
+Queue and delivery errors produce `email_failed` and leave run results intact.
 
 ## System diagram
 

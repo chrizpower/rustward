@@ -26,6 +26,10 @@ export function href(section: string, id?: string) {
   return '#' + section + (id === undefined ? '' : '/' + encodeURIComponent(id));
 }
 
+export function taskHistoryHref(taskId: string) {
+  return '#runs?task=' + encodeURIComponent(taskId);
+}
+
 export function readSession<T>(key: string): T | null {
   return JSON.parse(sessionStorage.getItem(key) ?? 'null');
 }

@@ -1,15 +1,19 @@
 <script lang="ts">
+  import SortHeading from './SortHeading.svelte';
+  import type { TableSort } from './search';
   import Timestamp from './Timestamp.svelte';
   import type { Snippet } from 'svelte';
   import type { RunRow } from './api';
   import { duration, href, label } from './view';
 
-  let { runs, name, queued = false, runAction }: {
+  let { runs, name, queued = false, sort, runAction }: {
     runs: RunRow[];
     name: string;
     queued?: boolean;
+    sort?: TableSort;
     runAction?: Snippet<[RunRow]>;
   } = $props();
+  const byCompletion = $derived(sort?.key === 'completed');
 </script>
 
 <!-- Children can overflow at narrow widths. Keyboard users need to focus the scroll region. -->
@@ -17,8 +21,9 @@
 <div class="table-frame" role="region" aria-label={name} tabindex="0">
   <table aria-label={name}>
     <thead>
-      <tr><th scope="col">Run</th><th scope="col">Task</th><th scope="col">Phase and result</th>
-        <th scope="col">{queued ? 'Queue time' : 'Duration'}</th><th scope="col">Trigger</th><th scope="col">Latest event</th>
+      <tr><SortHeading {sort} field="number" title="Run" /><SortHeading {sort} field="task" title="Task" /><th scope="col">Phase and result</th>
+        <SortHeading {sort} field="duration" title={queued ? 'Queue time' : 'Duration'} /><th scope="col">Trigger</th>
+        <SortHeading {sort} field={byCompletion ? 'completed' : 'latest'} title={byCompletion ? 'Completed' : 'Latest event'} />
         {#if runAction}<th scope="col">Actions</th>{/if}</tr>
     </thead>
     <tbody>
@@ -51,8 +56,12 @@
           <td><code>{duration(queued ? run.admitted_ms : run.dispatched_ms, end)}</code></td>
           <td>{#if run.schedule_id}<a href={href('schedule', run.schedule_id)}>{run.schedule_id}</a>{:else}Manual{/if}</td>
           <td>
-            <Timestamp ms={event} />
-            {#if event !== null}
+            {#if byCompletion && run.completed_ms === null}
+              <span class="muted">—</span>
+            {:else}
+              <Timestamp ms={event} />
+            {/if}
+            {#if !byCompletion && event !== null}
               <span class="table-secondary">{run.completed_ms !== null ? 'Completed' :
                 run.dispatched_ms !== null ? 'Dispatched' : run.admitted_ms !== null ? 'Admitted' : 'Due'}</span>
             {/if}

@@ -16,8 +16,8 @@ blocks dispatch until you review the evidence and
 
 ## Try the console
 
-The preview simulates runs. The screenshots show a sample backup. Install the
-[development tools](#development) and run this command from the checkout.
+The preview simulates runs. Install the [development tools](#development)
+and run this command from the checkout.
 
 ```sh
 just web-preview
@@ -29,9 +29,9 @@ Desktop before running the command, then open `http://127.0.0.1:4173`. Use
 
 1. In **Tasks**, select **Run task** beside **Simple task**. For a task with
    inputs, select **Configure and run**.
-2. Select a run to see queue time, duration and live output. During cleanup,
-   check **Waiting for** and **Cleanup time**. Scroll up to pause automatic scrolling.
-   Select **Jump to latest** to resume.
+2. In **Runs**, select **Failed** or enter a run number or ID and press Enter.
+   Select a run for timing and live output. Scroll up to pause automatic
+   scrolling. Select **Jump to latest** to resume.
 3. Search standard output with **Find in output**. **Copy** and **Download**
    include the entire retained stream, even during a search.
 4. Press Ctrl+C in the terminal to stop the preview.

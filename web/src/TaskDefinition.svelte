@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, ApiError, type Admission, type Input, type TaskDefinition } from './api';
   import TaskForm from './TaskForm.svelte';
-  import { href, label, type Actions } from './view';
+  import { href, label, taskHistoryHref, type Actions } from './view';
 
   let { id, actions, openRun }: { id: string; actions: Actions; openRun: (run: Admission) => void } = $props();
   let task = $state<TaskDefinition>();
@@ -61,6 +61,7 @@
       <h1>{task.label}</h1>
       <code>{task.id}</code>
     </div>
+    <a href={taskHistoryHref(task.id)}>Run history</a>
   </div>
 
   <div class="task-run-form">

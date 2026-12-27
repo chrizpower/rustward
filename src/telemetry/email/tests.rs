@@ -1,11 +1,53 @@
 use super::*;
 use std::net::TcpListener;
 
+fn completion() -> Completion {
+    Completion {
+        run_number: 42,
+        completed_at_ms: 60_000,
+        duration_ms: None,
+        truncated: false,
+        diagnostic: None,
+    }
+}
+
+#[test]
+fn run_links_use_the_console_origin_and_exact_task_id() {
+    let (sender, queue) = mpsc::sync_channel(1);
+    let mut telemetry = Telemetry::start(|_| Ok(())).unwrap();
+    telemetry.email = Some(Worker {
+        sender,
+        origin: Some("https://console.example:8443".into()),
+    });
+    let info = Completion {
+        completed_at_ms: 4_000_000,
+        duration_ms: Some(3_723_045),
+        ..completion()
+    };
+    let run = "ab".repeat(32);
+    telemetry.completed(&run, "daily/db-1/backup", "failure", Some(&info));
+    let Request::Send { body, .. } = queue.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(body.contains("Run duration: 1:02:03.045"));
+    assert!(body.contains(&format!(
+        "Run details: https://console.example:8443/#run/{run}\n"
+    )));
+    assert!(
+        body.contains(
+            "Task history: https://console.example:8443/#runs?task=daily%2Fdb-1%2Fbackup\n"
+        )
+    );
+}
+
 #[test]
 fn reports_only_run_problems_and_batches_schedule_gaps() {
     let (sender, queue) = mpsc::sync_channel(4);
     let mut telemetry = Telemetry::start(|_| Ok(())).unwrap();
-    telemetry.email = Some(Worker(sender));
+    telemetry.email = Some(Worker {
+        sender,
+        origin: None,
+    });
     for result in [
         "success",
         "cancellation",
@@ -13,14 +55,17 @@ fn reports_only_run_problems_and_batches_schedule_gaps() {
         "timeout",
         "interruption",
     ] {
-        telemetry.completed("run-1", "backup", result, None, false);
+        telemetry.completed("run-1", "backup", result, Some(&completion()));
     }
     for result in ["failure", "timeout", "interruption"] {
         let Request::Send { subject, body } = queue.try_recv().unwrap() else {
             panic!()
         };
         assert_eq!(subject, format!("Rustward {result} - backup"));
-        assert!(body.contains("Run: run-1"));
+        assert!(body.contains("Run #42\nRun ID: run-1"));
+        assert!(body.contains("Completed: 1970-01-01 00:01:00 UTC"));
+        assert!(!body.contains("Run duration"));
+        assert!(!body.contains("/#"));
     }
     telemetry.gaps(&[
         ("new", "first_installation", None),
@@ -54,9 +99,9 @@ fn relay_rejection_is_logged_separately() {
         Ok(())
     })
     .unwrap()
-    .with_email(Some(settings))
+    .with_email(Some(settings), None)
     .unwrap();
-    telemetry.completed("run-1", "backup", "failure", None, false);
+    telemetry.completed("run-1", "backup", "failure", Some(&completion()));
     listener.set_nonblocking(true).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut stream = loop {
@@ -98,7 +143,10 @@ fn repository_failure_reaches_the_journal_email_and_bounded_counters() {
         Ok(())
     })
     .unwrap();
-    telemetry.email = Some(Worker(sender));
+    telemetry.email = Some(Worker {
+        sender,
+        origin: None,
+    });
     let mut diagnostic = Diagnostic::new(Stage::CheckoutWrite, Reason::NoSpace);
     diagnostic.retried = true;
     diagnostic.storage = Some(Storage::Checkout);
@@ -108,13 +156,14 @@ fn repository_failure_reaches_the_journal_email_and_bounded_counters() {
     telemetry.repository_cleanup(Cleanup::Insufficient, 123);
     telemetry.repository_cleanup(Cleanup::Failed, 0);
     for run in ["private-run-a", "private-run-b"] {
-        telemetry.completed_with_repository(
+        telemetry.completed(
             run,
             "private-task",
             "failure",
-            None,
-            false,
-            Some(diagnostic),
+            Some(&Completion {
+                diagnostic: Some(diagnostic),
+                ..completion()
+            }),
         );
         let Request::Send { body, .. } = queue.try_recv().unwrap() else {
             panic!()

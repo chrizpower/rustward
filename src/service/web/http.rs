@@ -32,7 +32,7 @@ const TASK_DEFINITION_RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(3);
 
 pub(super) struct Site {
-    origin: String,
+    pub(super) origin: String,
     host: String,
     pub(super) proxy_token: Option<ProxyToken>,
     pub(super) metrics: Option<crate::telemetry::Telemetry>,

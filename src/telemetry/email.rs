@@ -1,4 +1,4 @@
-use super::{Event, Telemetry};
+use super::{Completion, Event, Telemetry};
 use crate::config::Email;
 use lettre::{Message, SmtpTransport, Transport};
 use std::{
@@ -9,7 +9,10 @@ use std::{
 };
 
 #[derive(Clone)]
-pub(super) struct Worker(SyncSender<Request>);
+pub(super) struct Worker {
+    sender: SyncSender<Request>,
+    origin: Option<std::sync::Arc<str>>,
+}
 
 enum Request {
     Send { subject: String, body: String },
@@ -17,7 +20,11 @@ enum Request {
 }
 
 impl Telemetry {
-    pub(crate) fn with_email(mut self, settings: Option<Email>) -> io::Result<Self> {
+    pub(crate) fn with_email(
+        mut self,
+        settings: Option<Email>,
+        origin: Option<String>,
+    ) -> io::Result<Self> {
         let Some(settings) = settings else {
             return Ok(self);
         };
@@ -49,7 +56,10 @@ impl Telemetry {
                     }
                 }
             })?;
-        self.email = Some(Worker(sender));
+        self.email = Some(Worker {
+            sender,
+            origin: origin.map(Into::into),
+        });
         Ok(self)
     }
 }
@@ -60,7 +70,11 @@ fn failure(logs: &Telemetry, reason: &'static str) {
 
 impl Worker {
     fn send(&self, logs: &Telemetry, subject: String, body: String) {
-        if self.0.try_send(Request::Send { subject, body }).is_err() {
+        if self
+            .sender
+            .try_send(Request::Send { subject, body })
+            .is_err()
+        {
             failure(logs, "queue_unavailable");
         }
     }
@@ -71,10 +85,36 @@ impl Worker {
         run: &str,
         task: &str,
         result: &str,
-        diagnostic: Option<super::Diagnostic>,
+        completion: &Completion,
     ) {
-        let mut body = format!("Task: {task}\nRun: {run}\nResult: {result}\n");
-        if let Some(failure) = diagnostic {
+        let mut body = format!(
+            "Task: {task}\nRun #{}\nRun ID: {run}\nResult: {result}\n",
+            completion.run_number
+        );
+        if let Some(time) = chrono::DateTime::from_timestamp_millis(completion.completed_at_ms) {
+            writeln!(body, "Completed: {}", time.format("%Y-%m-%d %H:%M:%S UTC")).unwrap();
+        }
+        if let Some(ms) = completion.duration_ms {
+            writeln!(
+                body,
+                "Run duration: {}:{:02}:{:02}.{:03}",
+                ms / 3_600_000,
+                ms / 60_000 % 60,
+                ms / 1000 % 60,
+                ms % 1000
+            )
+            .unwrap();
+        }
+        if let Some(origin) = &self.origin {
+            writeln!(body, "Run details: {origin}/#run/{run}").unwrap();
+            writeln!(
+                body,
+                "Task history: {origin}/#runs?task={}",
+                task.replace('/', "%2F")
+            )
+            .unwrap();
+        }
+        if let Some(failure) = completion.diagnostic {
             writeln!(body, "Repository stage: {}", failure.stage.name()).unwrap();
             writeln!(body, "Repository reason: {}", failure.reason.name()).unwrap();
             if let Some(storage) = failure.storage {
@@ -115,7 +155,7 @@ impl Worker {
 
     pub(super) fn flush(&self, logs: &Telemetry) {
         let (send, receive) = mpsc::sync_channel(1);
-        if self.0.try_send(Request::Flush(send)).is_err()
+        if self.sender.try_send(Request::Flush(send)).is_err()
             || receive.recv_timeout(Duration::from_secs(2)).is_err()
         {
             failure(logs, "flush_incomplete");

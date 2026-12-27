@@ -221,7 +221,14 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         retained_log_bytes: settings.limits.retained_log_bytes,
     };
     let telemetry = telemetry
-        .with_email(settings.email.clone())
+        .with_email(
+            settings.email.clone(),
+            options
+                .web
+                .as_ref()
+                .map(web::Options::console_origin)
+                .transpose()?,
+        )
         .map_err(|error| format!("Email worker: {error}"))?;
     let safety = Safety::observed(telemetry.clone());
     let mut controller =

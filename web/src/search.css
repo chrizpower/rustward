@@ -1,0 +1,43 @@
+.browser { min-width: 0; }
+.browser fieldset { min-width: 0; border: 0; padding: 0; margin: 0; font-size: .9375rem; }
+.browser fieldset p { margin: 0 0 .75rem; color: var(--muted); font-size: .875rem; }
+.browser :is(.tools, .options, .pager, .dates, .tabs) {
+  display: flex; flex-wrap: wrap; gap: .5rem; align-items: center;
+}
+.browser :is(.tools, .options, .dates) { margin-bottom: .875rem; }
+.browser :is(.tools, .options, .pager) select { width: auto; min-width: 0; }
+.browser :is(.tools, .options, .pager) :is(select, button, input) {
+  height: 2.5rem; border-color: var(--control-edge);
+}
+.browser .tools form { position: relative; flex: 1 1 18rem; max-width: none; min-width: 0; }
+.browser .tools form button { position: absolute; inset: 0 auto 0 0; display: grid; place-items: center; border: 0; background: none; }
+.browser .tools input { padding-inline-start: 2.625rem; }
+.browser .tools input::placeholder { color: var(--muted); opacity: 1; }
+.browser .tools .clear { border: 0; background: none; color: var(--blue); }
+.browser :is(.switch, .sort) { display: flex; }
+.browser :is(.switch, .sort) button:last-child { margin-inline-start: -1px; }
+.browser .switch [aria-pressed=true] { background: var(--blue); color: var(--button-ink); }
+.browser .sort { margin-inline-start: auto; }
+.browser .sort button { font-size: 1.125rem; line-height: 1; }
+.browser .tabs { gap: .15rem; }
+.browser .tabs button { background: none; border: 0; color: var(--muted); padding-inline: .8rem; }
+.browser .tabs [aria-pressed=true] {
+  background: var(--subtle); color: var(--ink); box-shadow: inset 0 -3px var(--blue);
+}
+.browser :is(.remove, .refresh) { margin-bottom: .75rem; overflow-wrap: anywhere; background: var(--subtle); }
+.browser .results > .table-frame { max-height: 65vh; scroll-padding-top: 4rem; }
+.browser .results thead th { position: sticky; top: 0; z-index: 1; box-shadow: 0 1px var(--line); }
+.browser .results table { min-width: 52rem; }
+.browser .results tbody tr:hover { background: var(--subtle); }
+.browser .pager { margin-top: .75rem; font-size: .875rem; gap: .75rem; }
+.browser .pager span { margin-inline-end: auto; font-variant-numeric: tabular-nums; }
+.browser .pager label { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
+.browser .pager input { width: 5rem; }
+.browser .pager :is(button, select, input) { height: 2.25rem; padding-block: .25rem; }
+@media (max-width: 47.5rem) {
+  .browser .tools form { flex-basis: 100%; }
+  .browser .tools select { flex: 1; }
+  .browser .tabs button { padding-inline: .45rem; font-size: .875rem; }
+  .browser .sort { margin-inline-start: 0; }
+  .browser .options { justify-content: space-between; }
+}

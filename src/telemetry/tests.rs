@@ -249,15 +249,25 @@ fn histogram_block_and_storage_samples_have_fixed_labels() {
         "synthetic-run",
         "synthetic-task",
         "success",
-        Some(850),
-        true,
+        Some(&Completion {
+            run_number: 1,
+            completed_at_ms: 850,
+            duration_ms: Some(850),
+            truncated: true,
+            diagnostic: None,
+        }),
     );
     telemetry.completed(
         "slow-run",
         "synthetic-task",
         "timeout",
-        Some(3_600_001),
-        false,
+        Some(&Completion {
+            run_number: 2,
+            completed_at_ms: 3_600_001,
+            duration_ms: Some(3_600_001),
+            truncated: false,
+            diagnostic: None,
+        }),
     );
     telemetry.add(Counter::LogFailure, 1);
     let scrape = telemetry.scrape();

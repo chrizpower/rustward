@@ -29,6 +29,14 @@ pub(crate) struct Telemetry {
     email: Option<email::Worker>,
 }
 
+pub(crate) struct Completion {
+    pub run_number: i64,
+    pub completed_at_ms: i64,
+    pub duration_ms: Option<u64>,
+    pub truncated: bool,
+    pub diagnostic: Option<Diagnostic>,
+}
+
 struct Inner {
     metrics: metrics::Metrics,
     dropped: Arc<AtomicU64>,
@@ -228,17 +236,6 @@ impl Telemetry {
         self.inner.metrics.state(active, state);
     }
 
-    pub(crate) fn completed(
-        &self,
-        run: &str,
-        task: &str,
-        result: &str,
-        duration_ms: Option<u64>,
-        truncated: bool,
-    ) {
-        self.completed_with_repository(run, task, result, duration_ms, truncated, None);
-    }
-
     pub(crate) fn repository_cleanup(&self, result: Cleanup, reclaimed_bytes: u64) {
         self.add(
             match result {
@@ -252,14 +249,12 @@ impl Telemetry {
         self.add(Counter::ReclaimedBytes, reclaimed_bytes);
     }
 
-    pub(crate) fn completed_with_repository(
+    pub(crate) fn completed(
         &self,
         run: &str,
         task: &str,
         result: &str,
-        duration_ms: Option<u64>,
-        truncated: bool,
-        diagnostic: Option<Diagnostic>,
+        completion: Option<&Completion>,
     ) {
         let (counter, reason) = match result {
             "success" => (Counter::Success, "success"),
@@ -270,21 +265,22 @@ impl Telemetry {
             _ => return,
         };
         self.add(counter, 1);
-        if let Some(duration) = duration_ms {
+        if let Some(duration) = completion.and_then(|info| info.duration_ms) {
             self.inner.metrics.duration(duration);
         }
-        if truncated {
+        if completion.is_some_and(|info| info.truncated) {
             self.add(Counter::Truncated, 1);
         }
         if matches!(reason, "failure" | "timeout" | "interruption")
+            && let Some(info) = completion
             && let Some(worker) = &self.email
         {
-            worker.run(self, run, task, reason, diagnostic);
+            worker.run(self, run, task, reason, info);
         }
         let mut event = Event::new("run_completed", "execution")
             .run(run)
             .reason(reason);
-        if let Some(failure) = diagnostic {
+        if let Some(failure) = completion.and_then(|info| info.diagnostic) {
             event.repository_failure = Some(failure);
             if reason == "failure" {
                 self.inner.metrics.repository_failure(failure);
