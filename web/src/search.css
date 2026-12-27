@@ -5,7 +5,18 @@
   display: flex; flex-wrap: wrap; gap: .5rem; align-items: center;
 }
 .browser :is(.tools, .options, .dates) { margin-bottom: .875rem; }
-.browser :is(.tools, .options, .pager) select { width: auto; min-width: 0; }
+.browser :is(.tools, .options, .pager) select { width: auto; }
+@media (forced-colors: none) {
+  .browser :is(.tools, .options, .pager) select {
+    appearance: none;
+    padding-inline-end: 2.125rem;
+    background-image: linear-gradient(45deg, transparent 30%, currentColor 43% 57%, transparent 70%),
+      linear-gradient(-45deg, transparent 30%, currentColor 43% 57%, transparent 70%);
+    background-position: right 1rem center, right .6875rem center;
+    background-size: .3125rem .3125rem;
+    background-repeat: no-repeat;
+  }
+}
 .browser :is(.tools, .options, .pager) :is(select, button, input) {
   height: 2.5rem; border-color: var(--control-edge);
 }
@@ -36,7 +47,7 @@
 .browser .pager :is(button, select, input) { height: 2.25rem; padding-block: .25rem; }
 @media (max-width: 47.5rem) {
   .browser .tools form { flex-basis: 100%; }
-  .browser .tools select { flex: 1; }
+  .browser .tools select { flex: 1 0 auto; }
   .browser .tabs button { padding-inline: .45rem; font-size: .875rem; }
   .browser .sort { margin-inline-start: 0; }
   .browser .options { justify-content: space-between; }
