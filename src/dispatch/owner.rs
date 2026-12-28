@@ -3,9 +3,24 @@ use crate::config::SupervisorKind;
 use rustix::fs::{FlockOperation, flock};
 use std::{fs::File, os::unix::fs::OpenOptionsExt};
 
-pub(super) struct DispatchLock {
+pub(crate) struct DispatchLock {
     file: File,
     pid: u32,
+}
+
+impl DispatchLock {
+    pub(crate) fn acquire(file: File) -> rustix::io::Result<Self> {
+        flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+        Ok(Self {
+            file,
+            pid: std::process::id(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn duplicate_file(&self) -> File {
+        self.file.try_clone().unwrap()
+    }
 }
 
 impl Drop for DispatchLock {
@@ -59,11 +74,7 @@ impl Session {
                 safety.state_failed();
                 Error::Storage
             })?;
-        let locked =
-            flock(&owner, FlockOperation::NonBlockingLockExclusive).map(|()| DispatchLock {
-                file: owner,
-                pid: std::process::id(),
-            });
+        let locked = DispatchLock::acquire(owner);
         check_path(path, supervisor)?;
         let owner = locked.map_err(|error| match error {
             rustix::io::Errno::WOULDBLOCK => Error::OwnerBusy,
@@ -249,7 +260,7 @@ fn a_duplicate_descriptor_cannot_keep_dispatch_locked_after_session_drop() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("state.db");
     let session = Session::open(&path, Limits::default()).unwrap();
-    let inherited = session.owner.file.try_clone().unwrap();
+    let inherited = session.owner.duplicate_file();
     drop(session);
     let next = Session::open(&path, Limits::default()).unwrap();
     drop(inherited);

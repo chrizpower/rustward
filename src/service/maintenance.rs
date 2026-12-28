@@ -2,12 +2,12 @@ mod files;
 
 use std::{
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
-use rustix::fs::{FlockOperation, OFlags, flock};
+use rustix::fs::OFlags;
 
 use super::{check_database, state_error};
 use crate::{
@@ -16,6 +16,7 @@ use crate::{
         maintenance::{Decision, runtime_references, snapshot},
     },
     config,
+    dispatch::owner::DispatchLock,
     runtime::WorkRoot,
     supervision::RunId,
 };
@@ -120,22 +121,20 @@ fn absolute(path: &OsString) -> Result<PathBuf, String> {
     std::path::absolute(path).map_err(message)
 }
 
-fn lock_database(path: &Path) -> Result<File, String> {
+fn lock_database(path: &Path) -> Result<DispatchLock, String> {
     check_database(path)?;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
         .open(path)
         .map_err(message)?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive)
-        .map_err(|error| format!("State database lock: {error}"))?;
-    Ok(file)
+    DispatchLock::acquire(file).map_err(|error| format!("State database lock: {error}"))
 }
 
-fn open_existing(path: &Path) -> Result<(File, Store), String> {
-    let file = lock_database(path)?;
+fn open_existing(path: &Path) -> Result<(DispatchLock, Store), String> {
+    let lock = lock_database(path)?;
     let store = Store::open(path).map_err(state_error)?;
-    Ok((file, store))
+    Ok((lock, store))
 }
 
 fn backup(config: &Path, target: &Path) -> Result<(), String> {

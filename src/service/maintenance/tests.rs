@@ -511,6 +511,7 @@ fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
     )
     .unwrap();
     let lock = lock_database(&path).unwrap();
+    let inherited = lock.duplicate_file();
     assert!(
         execute(&[
             "repository-references".into(),
@@ -525,6 +526,7 @@ fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
         path.clone().into_os_string(),
     ])
     .unwrap();
+    drop(inherited);
     let holds = crate::admission::maintenance::repository_references(&path).unwrap();
     assert_eq!(holds.policies, ["source"]);
     assert_eq!(holds.manifests, ["tree"]);
