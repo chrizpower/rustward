@@ -10,7 +10,10 @@ use rustix::{
 use std::{
     fs::{self, File},
     io::{self, Error, ErrorKind, Read, Write},
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::fs::MetadataExt,
+    },
     sync::Arc,
 };
 
@@ -277,7 +280,6 @@ impl Group {
                 libc::_exit(1);
             }
         }
-        drop(reader);
         let result = (|| {
             target.write_all(raw.to_string().as_bytes())?;
             if self.empty()? {
@@ -285,7 +287,7 @@ impl Group {
             }
             self.stop(StopMode::Force)
         })();
-        drop(writer);
+        release_probe(reader, writer);
         let status =
             rustix::io::retry_on_intr(|| waitpid(Pid::from_raw(raw), WaitOptions::empty()))?;
         result?;
@@ -294,6 +296,11 @@ impl Group {
         }
         Ok(())
     }
+}
+
+fn release_probe(_reader: OwnedFd, writer: OwnedFd) {
+    // A concurrent fork can keep a writer open. Keep the reader until the write ends to avoid SIGPIPE.
+    let _ = File::from(writer).write_all(&[1]);
 }
 
 fn terminate(pid: Pid, path: &str) -> io::Result<()> {
@@ -399,6 +406,18 @@ mod tests {
             discover("0::/alias/service\n").raw_os_error(),
             Some(libc::ENOTDIR | libc::ELOOP)
         ));
+    }
+
+    #[test]
+    fn probe_can_exit_while_another_child_holds_a_writer() {
+        let (reader, writer) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK).unwrap();
+        let mut child = File::from(reader.try_clone().unwrap());
+        let inherited = writer.try_clone().unwrap();
+        release_probe(reader, writer);
+        let mut byte = [0];
+        child.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [1]);
+        drop(inherited);
     }
 
     #[test]
