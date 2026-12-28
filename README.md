@@ -267,23 +267,22 @@ It does not install packages or test browser and host runners.
 
 ### Linux releases
 
-The [Linux build workflow](.github/workflows/linux-builds.yml) runs project
-and browser checks and builds for both architectures on Debian 13. For a
-version increase on `main`, it verifies checksums and source revisions,
-tags the commit and publishes a GitHub prerelease. Retry publication from
-the original push. Pull requests and manual runs can check and build.
+The [Linux build workflow](.github/workflows/linux-builds.yml) tests and builds
+on AMD64 and ARM64 for each branch push, pull request and manual run.
+Use isolated, disposable runners with the `self-hosted`, `linux`, and
+`x64` or `arm64` labels.
+Provide Docker with BuildKit, the development tools above, Chromium system
+libraries and GitHub CLI for publication.
 
-Tags include the version and full commit ID, such as
-`v0.2.0-dev.g<full-commit-sha>`. Local builds use `-dev.local`.
+A version increase on `main` publishes a prerelease after the workflow
+verifies both Debian 13 archives. Retry publication from the original push.
+Tags use `v0.2.0-dev.g<full-commit-sha>`. Local builds use `-dev.local`.
 
-Increase the package version once per batch sent to `main`. Use
-`just bump minor` for a new action or capability such as output search.
-Use `just bump patch` for fixes, presentation changes and maintenance.
-Commit both Cargo files. Changes limited to Markdown at the root or under
-`docs/` need no bump and do not publish a prerelease.
-
-The pre-push hook and CI check the pushed range. CI checks the proposed
-merge for pull requests.
+For each batch to `main`, run `just bump minor` for new capabilities or
+`just bump patch` for fixes and maintenance. Commit both Cargo files.
+Changes limited to Markdown at the root or under `docs/` need no bump
+and publish no prerelease. CI checks versions across pushes to `main`
+and proposed merges into `main`.
 
 ### Platform checks
 

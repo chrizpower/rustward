@@ -2,23 +2,23 @@ name: Linux builds
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: linux-builds-${{ github.sha }}
+  group: linux-builds-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  checks:
-    name: Project and browser checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
+  version:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')
+    name: Check package version
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 5
     outputs:
       publish: ${{ steps.version.outputs.publish }}
     steps:
@@ -28,12 +28,28 @@ jobs:
           persist-credentials: false
       - name: Check package version
         id: version
-        if: github.event_name != 'workflow_dispatch'
         env:
           BASE_REVISION: ${{ github.event.before || github.event.pull_request.base.sha }}
         run: |
           publish="$(python3 -I -B scripts/version.py check "$BASE_REVISION" "$GITHUB_SHA")"
           printf 'publish=%s\n' "$publish" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Project and browser checks (${{ matrix.architecture }})
+    runs-on: [self-hosted, linux, "${{ matrix.runner }}"]
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: x64
+          - architecture: arm64
+            runner: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -47,30 +63,29 @@ jobs:
           git archive HEAD -- .gitattributes Cargo.toml Cargo.lock Justfile build.rs \
             acceptance examples scripts src tests web |
             tar -xf - -C "$context"
-          docker build --progress=plain --target project-checks \
+          docker build --progress=plain --platform "linux/$RUSTWARD_PLATFORM" --target project-checks \
             -f "$context/acceptance/Dockerfile" "$context"
+        env:
+          RUSTWARD_PLATFORM: ${{ matrix.architecture }}
       - name: Run browser tests
         env:
           RUSTWARD_WEB_CONTAINER: none
           RUSTWARD_SOURCE_REVISION: ${{ github.sha }}
-        run: |
-          npm --prefix web ci --include=dev
-          npm --prefix web exec -- playwright install --with-deps chromium
-          python3 -B tests/web/run.py
+        run: python3 -B tests/web/run.py
 
   package:
     needs: checks
     name: Package Linux ${{ matrix.architecture }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: [self-hosted, linux, "${{ matrix.runner }}"]
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - architecture: x86_64
-            runner: ubuntu-24.04
+            runner: x64
           - architecture: aarch64
-            runner: ubuntu-24.04-arm
+            runner: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,10 +105,10 @@ jobs:
           compression-level: 0
 
   tag:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.publish == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true'
     name: Publish Linux prerelease
-    needs: [checks, package]
-    runs-on: ubuntu-24.04
+    needs: [version, package]
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 5
     permissions:
       contents: write
