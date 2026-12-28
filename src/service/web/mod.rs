@@ -156,6 +156,8 @@ enum Response {
 type Call = (Operation, oneshot::Sender<Response>);
 
 pub(super) struct Web {
+    #[cfg(test)]
+    tcp_address: Option<SocketAddr>,
     calls: mpsc::Receiver<Call>,
     output_root: WorkRoot,
     stop: Arc<AtomicBool>,
@@ -263,11 +265,18 @@ impl Web {
         output_root: WorkRoot,
         socket: Option<SocketPath>,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        let tcp_address = match &listener {
+            Listener::Tcp(socket) => Some(socket.local_addr().map_err(|err| err.to_string())?),
+            Listener::Proxy(..) => None,
+        };
         let (sender, calls) = mpsc::sync_channel(16);
         let stop = Arc::new(AtomicBool::new(false));
         let thread =
             http::start(listener, site, sender, stop.clone()).map_err(|err| err.to_string())?;
         Ok(Self {
+            #[cfg(test)]
+            tcp_address,
             calls,
             output_root,
             stop,

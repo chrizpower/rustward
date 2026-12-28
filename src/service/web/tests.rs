@@ -38,10 +38,8 @@ fn tcp_web_requires_one_proxy_token_on_every_route() {
     let output = WorkRoot::open(root.path()).unwrap();
     let token_file = root.path().join("proxy-token");
     let token = "a1".repeat(32);
-    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = probe.local_addr().unwrap();
     let options = |origin: &str| Options::Tcp {
-        address,
+        address: ([127, 0, 0, 1], 0).into(),
         origin: origin.into(),
         token_file: token_file.clone(),
     };
@@ -58,14 +56,19 @@ fn tcp_web_requires_one_proxy_token_on_every_route() {
     assert!(Web::bind(options(origin), output.clone(), None).is_err());
     std::fs::write(&token_file, format!("{token}\n")).unwrap();
     assert!(Web::bind(options("https://rustward.test/path"), output.clone(), None).is_err());
-    assert!(Web::bind(options(origin), output.clone(), None).is_err());
-    drop(probe);
-    let _web = Web::bind(
+    let web = Web::bind(
         options(origin),
-        output,
+        output.clone(),
         Some(crate::telemetry::Telemetry::stderr().unwrap()),
     )
     .unwrap();
+    let address = web.tcp_address.unwrap();
+    let occupied = Options::Tcp {
+        address,
+        origin: origin.into(),
+        token_file,
+    };
+    assert!(Web::bind(occupied, output, None).is_err());
     let host = "rustward.test:8443";
     let header = format!("X-Rustward-Proxy-Token: {token}\r\n");
     let wrong = format!("X-Rustward-Proxy-Token: {}\r\n", "b2".repeat(32));
