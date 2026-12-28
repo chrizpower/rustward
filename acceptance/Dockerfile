@@ -27,6 +27,13 @@ RUN rustup component add rustfmt clippy llvm-tools-preview && \
     cargo install --locked --version 0.9.1 cargo-llvm-cov
 RUN namei -l /source /usr/bin/env && just check-project
 
+FROM project-checks AS browser-checks
+USER root
+RUN web/node_modules/.bin/playwright install-deps chromium && rm -rf /var/lib/apt/lists/*
+USER checks
+ARG RUSTWARD_SOURCE_REVISION
+RUN RUSTWARD_WEB_CONTAINER=none just web-test
+
 FROM source AS release-build
 ARG RUSTWARD_SOURCE_REVISION
 RUN cargo build --locked --release --bin rustward --bin rustward-exec

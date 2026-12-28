@@ -271,8 +271,8 @@ The [Linux build workflow](.github/workflows/linux-builds.yml) tests and builds
 on AMD64 and ARM64 for each branch push, pull request and manual run.
 Use isolated, disposable runners with the `self-hosted`, `linux`, and
 `x64` or `arm64` labels.
-Provide Docker with BuildKit, the development tools above, Chromium system
-libraries and GitHub CLI for publication.
+Install Git, Python 3.11+, Docker with BuildKit and the GitHub CLI.
+Docker runs the project and browser checks.
 
 A version increase on `main` publishes a prerelease after the workflow
 verifies both Debian 13 archives. Retry publication from the original push.

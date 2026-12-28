@@ -37,7 +37,7 @@ jobs:
   checks:
     name: Project and browser checks (${{ matrix.architecture }})
     runs-on: [self-hosted, linux, "${{ matrix.runner }}"]
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -50,28 +50,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - name: Check file sizes, terminology and local Markdown links
         run: python3 -I -B scripts/check_repository.py
-      - name: Run project checks
+      - name: Run project and browser checks
         run: |
           context="$(mktemp -d "$RUNNER_TEMP/rustward-checks.XXXXXX")"
           git archive HEAD -- .gitattributes Cargo.toml Cargo.lock Justfile build.rs \
             acceptance examples scripts src tests web |
             tar -xf - -C "$context"
-          docker build --progress=plain --platform "linux/$RUSTWARD_PLATFORM" --target project-checks \
-            -f "$context/acceptance/Dockerfile" "$context"
+          docker build --progress=plain --platform "linux/$RUSTWARD_PLATFORM" --target browser-checks \
+            --build-arg RUSTWARD_SOURCE_REVISION="$GITHUB_SHA" -f "$context/acceptance/Dockerfile" "$context"
         env:
           RUSTWARD_PLATFORM: ${{ matrix.architecture }}
-      - name: Run browser tests
-        env:
-          RUSTWARD_WEB_CONTAINER: none
-          RUSTWARD_SOURCE_REVISION: ${{ github.sha }}
-        run: python3 -B tests/web/run.py
 
   package:
     needs: checks
