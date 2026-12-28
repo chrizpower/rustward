@@ -457,7 +457,7 @@ fn switch_recovers_an_uncommitted_dispatch_before_checking_ownership() {
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap_err();
     assert_eq!(
-        error.sqlite_error().unwrap().extended_code,
+        error.sqlite_error().unwrap().extended_code.get(),
         rusqlite::ffi::SQLITE_READONLY_ROLLBACK
     );
     drop(read_only);
