@@ -199,15 +199,14 @@ mod tests {
     #[test]
     fn credential_helper_must_finish_successfully_before_exec() {
         let directory = tempfile::tempdir().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let bin = runtime.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let helper = bin.join("systemd-creds");
         for (name, program, succeeds) in [
             ("first", "/bin/false", false),
             ("second", "/bin/true", true),
         ] {
-            std::fs::copy(program, &helper).unwrap();
+            let runtime = tempfile::tempdir().unwrap();
+            let bin = runtime.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            std::os::unix::fs::symlink(program, bin.join("systemd-creds")).unwrap();
             let args = [
                 "--credential-file",
                 name,
