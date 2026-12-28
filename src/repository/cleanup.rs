@@ -49,11 +49,25 @@ fn remove(directory: &File, catalog: &Catalog, name: &str) -> io::Result<bool> {
         OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY,
         Mode::empty(),
     )?);
+    with_checkout_lock(fd, |locked| remove_locked(directory, catalog, name, locked))
+}
+
+fn with_checkout_lock(
+    fd: File,
+    remove: impl FnOnce(&File) -> io::Result<bool>,
+) -> io::Result<bool> {
     match fd.try_lock() {
         Err(TryLockError::WouldBlock) => return Ok(false),
         Err(TryLockError::Error(error)) => return Err(error),
         Ok(()) => (),
     }
+    let result = remove(&fd);
+    // A concurrent fork can keep the file description open after a failed removal.
+    fd.unlock()?;
+    result
+}
+
+fn remove_locked(directory: &File, catalog: &Catalog, name: &str, fd: &File) -> io::Result<bool> {
     let Ok(verified) = catalog.verify(name) else {
         return Ok(false);
     };
@@ -71,7 +85,7 @@ fn remove(directory: &File, catalog: &Catalog, name: &str) -> io::Result<bool> {
     }
     let mut selection = String::new();
     File::from(openat(
-        &fd,
+        fd,
         "selection",
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
@@ -344,6 +358,22 @@ mod tests {
         ] {
             assert!(path.join(name).exists());
         }
+    }
+
+    #[test]
+    fn failed_removal_releases_the_lock_even_with_a_duplicate_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let fd = File::open(root.path()).unwrap();
+        let inherited = fd.try_clone().unwrap();
+        let retry = File::open(root.path()).unwrap();
+        let error = with_checkout_lock(fd, |_| {
+            assert!(matches!(retry.try_lock(), Err(TryLockError::WouldBlock)));
+            Err(io::ErrorKind::AlreadyExists.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        retry.try_lock().unwrap();
+        drop(inherited);
     }
 
     #[test]
