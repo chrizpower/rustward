@@ -323,15 +323,16 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let value = output();
-        if value["streams"]["stdout"]["next"]
-            .as_u64()
-            .is_some_and(|n| n > 0)
-        {
-            assert_eq!(value["streams"]["stderr"]["next"], 15);
+        let stdout = &value["streams"]["stdout"]["next"];
+        let stderr = &value["streams"]["stderr"]["next"];
+        if *stdout == b"synthetic output".len() && *stderr == b"synthetic error".len() {
             assert!(value["dispatched_ms"].is_number());
             break;
         }
-        assert!(Instant::now() < deadline);
+        assert!(
+            Instant::now() < deadline,
+            "stdout={stdout}, stderr={stderr}"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     control(json!({"command":"cancel","run_id":id}));

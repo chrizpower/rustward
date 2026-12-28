@@ -25,14 +25,15 @@ ENV HOME=/home/checks
 RUN rustup component add rustfmt clippy llvm-tools-preview && \
     cargo install --locked --version 1.59.0 just && \
     cargo install --locked --version 0.9.1 cargo-llvm-cov
-RUN namei -l /source /usr/bin/env && just check-project
+ENV CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+RUN namei -l /source /usr/bin/env && just check-project && cargo clean
 
 FROM project-checks AS browser-checks
 USER root
 RUN web/node_modules/.bin/playwright install-deps chromium && rm -rf /var/lib/apt/lists/*
 USER checks
 ARG RUSTWARD_SOURCE_REVISION
-RUN RUSTWARD_WEB_CONTAINER=none just web-test
+RUN RUSTWARD_WEB_CONTAINER=none just web-test && cargo clean
 
 FROM source AS release-build
 ARG RUSTWARD_SOURCE_REVISION
