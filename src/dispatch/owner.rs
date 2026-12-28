@@ -270,3 +270,46 @@ fn a_duplicate_descriptor_cannot_keep_dispatch_locked_after_session_drop() {
     ));
     drop(next);
 }
+
+#[test]
+fn a_child_cannot_unlock_the_parent_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("state.db");
+    let session = Session::open(&path, Limits::default()).unwrap();
+    let inherited = DispatchLock {
+        file: session.owner.duplicate_file(),
+        pid: std::process::id() + 1,
+    };
+    drop(inherited);
+    assert!(matches!(
+        Session::open(&path, Limits::default()),
+        Err(Error::OwnerBusy)
+    ));
+    drop(session);
+    Session::open(&path, Limits::default()).unwrap();
+}
+
+#[test]
+fn failed_activation_rolls_back_the_supervisor_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("state.db");
+    let mut store = Store::open(&path).unwrap();
+    activate(&mut store, SupervisorKind::Systemd).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER skip_open BEFORE UPDATE ON issuer BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .unwrap();
+    assert_eq!(
+        activate(&mut store, SupervisorKind::Native),
+        Err(Error::Storage)
+    );
+    let supervisor: String = db
+        .query_row(
+            "SELECT supervisor FROM dispatch_control WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(supervisor, "systemd");
+}

@@ -30,6 +30,8 @@ mod preflight;
 mod prepared_runtime;
 #[path = "dispatch/recovery.rs"]
 mod recovery;
+#[path = "dispatch/reservation.rs"]
+mod reservation;
 #[path = "dispatch/review.rs"]
 mod review;
 #[path = "dispatch/review_failure.rs"]
@@ -142,6 +144,7 @@ struct Fake {
     fail_reply_write: bool,
     busy_after_start: bool,
     held_writer: Option<Connection>,
+    reservation: Option<reservation::Native>,
 }
 impl Fake {
     fn new(path: &std::path::Path) -> Self {
@@ -152,10 +155,31 @@ impl Fake {
             fail_reply_write: false,
             busy_after_start: false,
             held_writer: None,
+            reservation: None,
         }
     }
 }
 impl Supervisor for Fake {
+    fn kind(&self) -> config::SupervisorKind {
+        if self.reservation.is_some() {
+            config::SupervisorKind::Native
+        } else {
+            config::SupervisorKind::Systemd
+        }
+    }
+    fn reserve(&mut self, _: &RunId) -> Result<Option<ExecutionIdentity>, SupervisorError> {
+        let Some(native) = &self.reservation else {
+            return Ok(None);
+        };
+        native.safety.fail();
+        Ok(native.identity.clone())
+    }
+    fn discard_reservation(&mut self, id: &RunId) -> Result<(), SupervisorError> {
+        let native = self.reservation.as_mut().unwrap();
+        assert!(native.discarded.replace(id.as_str().to_owned()).is_none());
+        Ok(())
+    }
+
     fn start(&mut self, launch: &Launch, _: Output<'_>) -> Result<StartOutcome, SupervisorError> {
         let connection = Connection::open(&self.path).unwrap();
         // A second write transaction must be possible during the external call.

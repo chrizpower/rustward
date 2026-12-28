@@ -167,3 +167,18 @@ fn monitor_preserves_program_status_and_reaps_adopted_processes() {
         assert_eq!((status.code(), status.signal()), (code, signal), "{mode}");
     }
 }
+
+#[test]
+fn reaper_rejects_launch_outside_the_new_pid_namespace() {
+    let work = tempfile::tempdir().unwrap();
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut command = Command::new("/usr/bin/touch");
+    let marker = work.path().join("started");
+    command.arg(&marker);
+    assert_eq!(
+        reap(command, work.path(), writer).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert!(!marker.exists());
+    assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+}
