@@ -37,8 +37,12 @@ fn wait_any() -> io::Result<(u32, ExitStatus)> {
     }
 }
 
-fn reap(mut command: Command, work: &Path, mut report: std::io::PipeWriter) -> io::Result<()> {
+fn reap(command: Command, work: &Path, report: std::io::PipeWriter) -> io::Result<()> {
     namespace::init(work)?;
+    supervise_program(command, report)
+}
+
+fn supervise_program(mut command: Command, mut report: std::io::PipeWriter) -> io::Result<()> {
     let mut child = command.spawn()?;
     drop(command);
     unsafe {
@@ -104,6 +108,10 @@ pub(crate) fn run(
     unsafe {
         libc::close(0);
     }
+    finish_monitor(reader)
+}
+
+fn finish_monitor(reader: std::io::PipeReader) -> io::Result<std::convert::Infallible> {
     namespace::drop_caps()?;
     let exit = receive(reader)?;
     if let Some(signal) = exit.signal() {
@@ -194,6 +202,16 @@ fn probe_user(
     Ok(())
 }
 
+fn check_writes(paths: [&Path; 3]) -> io::Result<()> {
+    for path in paths {
+        let file = path.join(".rustward-check");
+        File::create_new(&file)?;
+        std::fs::remove_file(&file)?;
+    }
+    File::options().write(true).open("/dev/null")?;
+    Ok(())
+}
+
 pub(crate) fn check(work: &Path) -> io::Result<()> {
     namespace::enter(work, None)?;
     // Only a child of the single-threaded probe can mount proc for its PID namespace.
@@ -201,13 +219,7 @@ pub(crate) fn check(work: &Path) -> io::Result<()> {
         -1 => Err(io::Error::last_os_error()),
         0 => {
             namespace::init(work)?;
-            for path in [work, Path::new("/tmp"), Path::new("/dev/shm")] {
-                let file = path.join(".rustward-check");
-                File::create_new(&file)?;
-                std::fs::remove_file(&file)?;
-            }
-            File::options().write(true).open("/dev/null")?;
-            Ok(())
+            check_writes([work, Path::new("/tmp"), Path::new("/dev/shm")])
         }
         _ if wait_any()?.1.success() => Ok(()),
         _ => Err(io::Error::other("Cannot prepare writable paths")),

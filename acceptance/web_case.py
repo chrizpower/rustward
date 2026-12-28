@@ -196,6 +196,7 @@ http {{
                 require(request("/metrics")[0] == 401, "browser credentials reached metrics")
                 for path in ("/healthz", "/readyz"):
                     require(request(path)[0] == 401, "browser credentials reached monitoring health")
+                require(control("service_status")["paused"], "service did not start paused")
                 require(request("/healthz", monitor=True)[0] == 200, "paused service did not report healthy")
                 code, body = request("/readyz", monitor=True)
                 require(code == 503 and json.loads(body) == {"ok": False, "state": "paused"},

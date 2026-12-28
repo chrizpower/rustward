@@ -100,3 +100,70 @@ fn pid_one_reaps_orphans_and_preserves_program_status() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn write_probe_leaves_no_files_and_preserves_existing_data() {
+    let root = tempfile::tempdir().unwrap();
+    let dirs = ["work", "tmp", "shm"].map(|name| root.path().join(name));
+    let paths = dirs.each_ref().map(|path| path.as_path());
+    for path in paths {
+        std::fs::create_dir(path).unwrap();
+    }
+    check_writes(paths).unwrap();
+    for path in paths {
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+    }
+    let existing = paths[1].join(".rustward-check");
+    std::fs::write(&existing, b"original").unwrap();
+    assert_eq!(
+        check_writes(paths).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(existing).unwrap(), b"original");
+}
+
+#[test]
+fn monitor_preserves_program_status_and_reaps_adopted_processes() {
+    const CHILD: &str = "RUSTWARD_MONITOR_TEST";
+    if let Ok(mode) = std::env::var(CHILD) {
+        catch_term().unwrap();
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+            0
+        );
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = Command::new("/bin/sh");
+        match mode.as_str() {
+            "exit" => command.args(["-c", "(sleep 0.1; exit 23) & sleep 0.05; exit 37"]),
+            "signal" => command.args(["-c", "kill -TERM $$"]),
+            "missing" => {
+                let result = supervise_program(Command::new("/missing-rustward-program"), writer);
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+                assert_eq!(
+                    finish_monitor(reader).unwrap_err().kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+                return;
+            }
+            _ => unreachable!(),
+        };
+        supervise_program(command, writer).unwrap();
+        assert_eq!(wait_any().unwrap_err().raw_os_error(), Some(libc::ECHILD));
+        finish_monitor(reader).unwrap();
+    }
+    for (mode, code, signal) in [
+        ("exit", Some(37), None),
+        ("signal", None, Some(libc::SIGTERM)),
+        ("missing", Some(0), None),
+    ] {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "isolation::tests::monitor_preserves_program_status_and_reaps_adopted_processes",
+            ])
+            .env(CHILD, mode)
+            .status()
+            .unwrap();
+        assert_eq!((status.code(), status.signal()), (code, signal), "{mode}");
+    }
+}

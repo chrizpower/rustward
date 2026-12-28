@@ -47,17 +47,21 @@ fn identity() -> io::Result<(File, u32)> {
         let m = open(ancestor, true)?.metadata()?;
         require(m.uid() == 0 && m.mode() & 0o022 == 0)?;
     }
-    let file = open(id, false)?;
-    let m = file.metadata()?;
-    require(m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0 && m.len() <= 11)?;
-    let mut data = String::new();
-    file.take(12).read_to_string(&mut data)?;
-    let id = data.trim_end().parse::<u32>().map_err(Error::other)?;
     let service = rustix::process::geteuid().as_raw();
-    require(id != 0 && id != service && id != u32::MAX && service != 0)?;
+    let id = read_workload_id(open(id, false)?, 0, service)?;
     let ns = open(Path::new("/run/rustward/workload"), false)?;
     verify_namespace(&ns, service)?;
     Ok((ns, id))
+}
+
+fn read_workload_id(file: File, owner: u32, service: u32) -> io::Result<u32> {
+    let m = file.metadata()?;
+    require(m.is_file() && m.uid() == owner && m.mode() & 0o022 == 0 && m.len() <= 11)?;
+    let mut data = String::new();
+    file.take(12).read_to_string(&mut data)?;
+    let id = data.trim_end().parse::<u32>().map_err(Error::other)?;
+    require(id != 0 && id != service && id != u32::MAX && service != 0)?;
+    Ok(id)
 }
 
 fn verify_namespace(ns: &File, service: u32) -> io::Result<()> {
@@ -79,6 +83,10 @@ fn verify_namespace(ns: &File, service: u32) -> io::Result<()> {
 
 pub(crate) fn preflight() -> io::Result<()> {
     identity()?;
+    require_landlock()
+}
+
+fn require_landlock() -> io::Result<()> {
     let abi = unsafe {
         libc::syscall(
             libc::SYS_landlock_create_ruleset,
@@ -196,6 +204,9 @@ pub(crate) fn revoke(work: &Path) -> io::Result<()> {
     }
 }
 
+type Mount<'a> =
+    dyn FnMut(&CStr, &Path, Option<&CStr>, libc::c_ulong, Option<&CStr>) -> io::Result<()> + 'a;
+
 fn mount(
     source: &CStr,
     target: &Path,
@@ -215,7 +226,7 @@ fn mount(
     })
 }
 
-fn overlay(target: &Path) -> io::Result<()> {
+fn overlay(mount: &mut Mount<'_>, target: &Path) -> io::Result<()> {
     mount(
         c"tmpfs",
         target,
@@ -246,9 +257,9 @@ fn source(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn deliver(path: &Path, source: File) -> io::Result<()> {
+fn deliver(mount: &mut Mount<'_>, path: &Path, source: File) -> io::Result<()> {
     let dir = parent(path)?;
-    overlay(parent(dir)?)?;
+    overlay(mount, parent(dir)?)?;
     fs::create_dir(dir)?;
     copy_credential(path, source)
 }
@@ -294,6 +305,22 @@ pub(super) fn enter(work: &Path, credential: Option<&Path>) -> io::Result<()> {
             libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWIPC,
         ))?;
     }
+    let bind = private_mounts(
+        &mut mount,
+        work,
+        &dir,
+        Path::new("/etc/rustward/credentials"),
+    )?;
+    set_ids(id)?;
+    mount_run(&mut mount, work, bind, credential.zip(file))
+}
+
+fn private_mounts(
+    mount: &mut Mount<'_>,
+    work: &Path,
+    dir: &File,
+    sources: &Path,
+) -> io::Result<File> {
     mount(
         c"none",
         Path::new("/"),
@@ -301,8 +328,7 @@ pub(super) fn enter(work: &Path, credential: Option<&Path>) -> io::Result<()> {
         libc::MS_REC | libc::MS_PRIVATE,
         None,
     )?;
-    let bind = bind_source(work, &dir)?;
-    let sources = Path::new("/etc/rustward/credentials");
+    let bind = bind_source(work, dir)?;
     if sources.try_exists()? {
         require(fs::symlink_metadata(sources)?.is_dir())?;
         mount(
@@ -313,8 +339,7 @@ pub(super) fn enter(work: &Path, credential: Option<&Path>) -> io::Result<()> {
             Some(c"mode=0000"),
         )?;
     }
-    set_ids(id)?;
-    mount_run(work, bind, credential.zip(file))
+    Ok(bind)
 }
 
 // A bind source descriptor must refer to the new mount namespace.
@@ -326,15 +351,20 @@ fn bind_source(work: &Path, dir: &File) -> io::Result<File> {
     Ok(bind)
 }
 
-fn mount_run(work: &Path, bind: File, credential: Option<(&Path, File)>) -> io::Result<()> {
+fn mount_run(
+    mount: &mut Mount<'_>,
+    work: &Path,
+    bind: File,
+    credential: Option<(&Path, File)>,
+) -> io::Result<()> {
     for path in [Path::new("/tmp"), Path::new("/dev/shm"), parent(work)?] {
-        overlay(path)?;
+        overlay(mount, path)?;
     }
     fs::create_dir(work)?;
     let source = CString::new(format!("/proc/self/fd/{}", bind.as_raw_fd()))?;
     mount(&source, work, None, libc::MS_BIND | libc::MS_REC, None)?;
     if let Some((path, fd)) = credential {
-        deliver(path, fd)?
+        deliver(mount, path, fd)?
     }
     if Path::new("/dev/mqueue").try_exists()? {
         mount(
@@ -403,6 +433,9 @@ fn restrict(work: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod checks;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
@@ -461,7 +494,7 @@ mod tests {
             let bind = open(work, true).unwrap();
             let source = File::open(work.join("sample")).unwrap();
             let path = Path::new("/dev/shm/run/credential");
-            mount_run(work, bind, Some((path, source))).unwrap();
+            mount_run(&mut mount, work, bind, Some((path, source))).unwrap();
             check(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) }).unwrap();
             init(work).unwrap();
             assert_eq!(fs::read_dir("/tmp").unwrap().count(), 1);
