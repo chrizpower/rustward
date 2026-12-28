@@ -29,12 +29,21 @@ fn setup_failures_have_no_supervisor_call() {
 
 #[test]
 fn rejection_completes_but_lost_reply_and_conflict_require_review() {
-    for outcome in [
-        StartOutcome::Rejected,
-        StartOutcome::Uncertain,
-        StartOutcome::Conflict,
+    for (outcome, reason) in [
+        (StartOutcome::Rejected, "rejected"),
+        (StartOutcome::Uncertain, "uncertain"),
+        (StartOutcome::Conflict, "conflict"),
     ] {
         let mut f = Fixture::new();
+        let (sender, events) = std::sync::mpsc::channel();
+        let telemetry = crate::telemetry::Telemetry::start(move |data| {
+            sender
+                .send(serde_json::from_slice::<serde_json::Value>(data).unwrap())
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+        f.safety = Safety::observed(telemetry.clone());
         let (_, id) = f.admit();
         f.fake.0.lock().unwrap().reject = Some(outcome);
         let mut c = f.controller(Limits::default());
@@ -46,6 +55,13 @@ fn rejection_completes_but_lost_reply_and_conflict_require_review() {
         }
         completed(&mut c, &id);
         assert_eq!(f.fake.0.lock().unwrap().launches.len(), 1);
+        telemetry.flush();
+        let reply = events
+            .try_iter()
+            .find(|event| event["event"] == "launch_reply")
+            .unwrap();
+        assert_eq!(reply["run_id"], id);
+        assert_eq!(reply["reason"], reason);
         let rejected = outcome == StartOutcome::Rejected;
         assert_eq!(c.record(&id).unwrap().unwrap().review_required, !rejected);
         assert_eq!(

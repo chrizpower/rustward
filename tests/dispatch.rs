@@ -534,3 +534,49 @@ fn legacy_supervisor_cannot_silently_accept_controlled_execution() {
     );
     assert_eq!(fake.calls, 0);
 }
+
+#[test]
+fn a_supervisor_without_pipe_support_must_not_start_without_the_credential() {
+    use std::{io::Write, os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    let mut fixture = Fixture::new();
+    fixture.admit();
+    let mut session = fixture.session(Limits::default());
+    let permit = claim(&mut session);
+    let mut fake = Fake::new(&fixture.path);
+    let (pending, mut writer) = rustward::credentials::pipe::channel().unwrap();
+    writer.write_all(b"synthetic").unwrap();
+    drop(writer);
+    let input = pending.finish(ExitStatus::from_raw(0)).unwrap();
+    let (out, err) = UnixStream::pair().unwrap();
+    let output = Output {
+        stdout: out.as_fd(),
+        stderr: err.as_fd(),
+    };
+    assert_eq!(
+        fake.start_pipe(permit.launch(), None, output, input),
+        Ok(StartOutcome::Rejected)
+    );
+    assert_eq!(fake.calls, 0);
+}
+
+#[test]
+fn another_session_cannot_use_a_permit_after_the_original_session_closes() {
+    let mut fixture = Fixture::new();
+    fixture.admit();
+    let mut original = fixture.session(Limits::default());
+    let permit = claim(&mut original);
+    drop(original);
+    let other = Fixture::new();
+    let mut session = other.session(Limits::default());
+    let mut fake = Fake::new(&other.path);
+    assert_eq!(
+        start(&mut session, permit, &mut fake),
+        Err(Error::InvalidTransition)
+    );
+    assert_eq!(fake.calls, 0);
+    blocked(
+        &mut fixture.session(Limits::default()),
+        Block::ReviewRequired,
+    );
+}

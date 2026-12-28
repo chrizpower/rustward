@@ -251,7 +251,7 @@ fn competing_owner_cannot_migrate_a_locked_database_or_hide_a_mismatch() {
         };
         assert_eq!(open(Native).err(), Some(expected));
         assert_eq!(fs::read(&path).unwrap(), original);
-        drop(owner);
+        owner.unlock().unwrap();
         drop(open(Systemd).unwrap());
         let db = case.database();
         assert_eq!(
@@ -339,4 +339,130 @@ fn failed_web_bind_preserves_resumed_dispatch_for_retry() {
         wait(&mut retried, &queued, "Completed");
         assert_eq!(second.starts().len(), 1);
     }
+}
+
+#[test]
+fn a_database_symlink_cannot_redirect_dispatch_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    let path = directory.path().join("state.db");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    let safety = Safety::default();
+    assert_eq!(
+        Session::open_with_safety(&path, Limits::default(), safety.clone()).err(),
+        Some(admission::Error::Storage)
+    );
+    assert!(safety.failed());
+    assert!(!target.exists());
+}
+
+#[test]
+fn unavailable_catalogs_and_output_root_prevent_recovery_before_dispatch() {
+    for (directory, reason) in [
+        ("runtimes", "runtime catalog:"),
+        ("hosts", "host catalog:"),
+        ("logs", "output root:"),
+    ] {
+        let case = Case::new(Systemd);
+        let id = interrupt_preparation(&case, Systemd, "ordinary");
+        let root = case.root.join(directory);
+        let saved = case.root.join("saved");
+        fs::rename(&root, &saved).unwrap();
+        let fake = Fake::default();
+        let error = case.service(Systemd, &fake).err().unwrap();
+        assert!(error.starts_with(reason), "{error}");
+        assert!(fake.starts().is_empty());
+        fs::rename(saved, root).unwrap();
+        let mut service = case.service(Systemd, &fake).unwrap();
+        assert_eq!(
+            wait(&mut service, &id, "Completed")["result"],
+            "Interruption"
+        );
+        assert!(fake.starts().is_empty());
+    }
+}
+
+#[test]
+fn output_storage_failure_before_start_keeps_ownership_until_permit_drop() {
+    use crate::capture::{Failure, FailureKind, Stream};
+    use crate::dispatch::StopDecision;
+    let mut fixture = Fixture::new();
+    let (_, id) = fixture.admit();
+    let telemetry = Telemetry::start(|_| Ok(())).unwrap();
+    let safety = Safety::observed(telemetry.clone());
+    let mut session =
+        Session::open_with_safety(&fixture.path, Limits::default(), safety.clone()).unwrap();
+    session.set_paused(false).unwrap();
+    let Claim::Ready(permit) = session.claim_next().unwrap() else {
+        panic!()
+    };
+    let failure = Failure {
+        stream: Stream::Stdout,
+        kind: FailureKind::Sync,
+    };
+    assert_eq!(
+        session.output_failure(&id, failure),
+        Ok(StopDecision::Recorded)
+    );
+    assert!(safety.failed());
+    assert!(
+        telemetry
+            .scrape()
+            .contains("rustward_storage_failures_total{component=\"task_log\"} 1")
+    );
+    assert!(matches!(
+        session.claim_next(),
+        Err(admission::Error::Closed)
+    ));
+    drop(session);
+    assert_eq!(
+        Session::open(&fixture.path, Limits::default()).err(),
+        Some(admission::Error::OwnerBusy)
+    );
+    drop(permit);
+    let mut recovered = Session::open(&fixture.path, Limits::default()).unwrap();
+    let record = recovered.record(&id).unwrap().unwrap();
+    assert!(record.review_required && record.output_failed && record.cleanup_confirmed);
+    assert_eq!(record.stop_reason.as_deref(), Some("storage"));
+}
+
+#[test]
+fn failed_exit_write_requires_review_after_recovery() {
+    let case = Case::new(Systemd);
+    let fake = Fake::default();
+    let mut service = case.service(Systemd, &fake).unwrap();
+    let (_, running) = manual(&mut service, "ordinary");
+    let (_, queued) = manual(&mut service, "ordinary");
+    ok(service.request(Request::Resume));
+    wait(&mut service, &running, "Running");
+    let db = case.database();
+    db.execute_batch(
+        "CREATE TRIGGER reject_exit BEFORE UPDATE OF result ON runs
+         WHEN NEW.result='success' BEGIN SELECT RAISE(ABORT,'synthetic storage failure'); END;",
+    )
+    .unwrap();
+    fake.finish(&running);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !service.failed {
+        let _ = service.step();
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(service.safety.failed());
+    assert_eq!(fake.starts().len(), 1);
+    drop(service);
+    db.execute_batch("DROP TRIGGER reject_exit").unwrap();
+    let mut recovered = case.service(Systemd, &fake).unwrap();
+    ok(recovered.request(Request::Resume));
+    assert_eq!(
+        wait(&mut recovered, &running, "Completed")["result"],
+        "Interruption"
+    );
+    recovered.step().unwrap();
+    assert_eq!(recovered.block, Some(Block::ReviewRequired));
+    assert_eq!(
+        ok(recovered.request(Request::Status { run_id: queued }))["phase"],
+        "Queued"
+    );
+    assert_eq!(fake.starts().len(), 1);
 }

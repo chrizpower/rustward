@@ -1,7 +1,6 @@
 //! Durable dispatch and launch recovery. See docs/ARCHITECTURE.md.
 use std::{
     collections::BTreeMap,
-    fs::File,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -65,7 +64,7 @@ pub struct Permit {
     pub(crate) pipe: Option<Box<crate::supervision::CredentialFile>>,
     pub(crate) input: Option<crate::credentials::pipe::Input>,
     pub(crate) deadline: Option<Instant>,
-    owner: Arc<File>,
+    owner: Arc<owner::DispatchLock>,
     launch: Box<Launch>,
     runtime_id: Box<str>,
     pub(crate) repository: Option<Box<RepositoryRun>>,
@@ -103,7 +102,7 @@ impl Permit {
 pub struct Session {
     supervisor: crate::config::SupervisorKind,
     store: Store,
-    owner: Arc<File>,
+    owner: Arc<owner::DispatchLock>,
     limits: Limits,
     safety: crate::safety::Safety,
     active: BTreeMap<String, stopping::ActiveRun>,

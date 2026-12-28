@@ -1,7 +1,22 @@
 use super::*;
 use crate::config::SupervisorKind;
 use rustix::fs::{FlockOperation, flock};
-use std::os::unix::fs::OpenOptionsExt;
+use std::{fs::File, os::unix::fs::OpenOptionsExt};
+
+pub(super) struct DispatchLock {
+    file: File,
+    pid: u32,
+}
+
+impl Drop for DispatchLock {
+    fn drop(&mut self) {
+        // A child can retain the open file description between fork and exec.
+        if self.pid == std::process::id() {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
 impl Session {
     /// Acquire sole dispatch ownership and recover unfinished launch intents.
     /// Keep the database inode in place while any session or permit exists.
@@ -44,9 +59,13 @@ impl Session {
                 safety.state_failed();
                 Error::Storage
             })?;
-        let locked = flock(&owner, FlockOperation::NonBlockingLockExclusive);
+        let locked =
+            flock(&owner, FlockOperation::NonBlockingLockExclusive).map(|()| DispatchLock {
+                file: owner,
+                pid: std::process::id(),
+            });
         check_path(path, supervisor)?;
-        locked.map_err(|error| match error {
+        let owner = locked.map_err(|error| match error {
             rustix::io::Errno::WOULDBLOCK => Error::OwnerBusy,
             _ => {
                 safety.fail();
@@ -223,4 +242,20 @@ fn check(db: &rusqlite::Connection, selected: SupervisorKind) -> Result<(), Erro
         return Err(Error::RecoveryRequires(parse(&name)?));
     }
     Ok(())
+}
+
+#[test]
+fn a_duplicate_descriptor_cannot_keep_dispatch_locked_after_session_drop() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("state.db");
+    let session = Session::open(&path, Limits::default()).unwrap();
+    let inherited = session.owner.file.try_clone().unwrap();
+    drop(session);
+    let next = Session::open(&path, Limits::default()).unwrap();
+    drop(inherited);
+    assert!(matches!(
+        Session::open(&path, Limits::default()),
+        Err(Error::OwnerBusy)
+    ));
+    drop(next);
 }
