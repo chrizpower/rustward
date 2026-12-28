@@ -5,6 +5,9 @@ version = 2
 # tasks = "tasks"
 # schedules = "schedules"
 
+# [execution]
+# supervisor = "systemd"
+
 [storage]
 state_database = "/synthetic/state/rustward.db"
 log_directory = "/synthetic/logs"

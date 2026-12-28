@@ -402,7 +402,9 @@ fn service_applies_retention_and_closes_after_a_storage_failure() {
     let config = fixture.path("rustward.toml");
     let settings = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{settings}\n[retention]\ndays=0\n")).unwrap();
-    let control = ControllerFixture::new();
+    let mut control = ControllerFixture::new();
+    let telemetry = crate::telemetry::Telemetry::start(|_| Ok(())).unwrap();
+    control.safety = Safety::observed(telemetry.clone());
     let mut store = Store::open_with_safety(&control.path, control.safety.clone()).unwrap();
     let (_, expired) = fixture.queue(&mut store);
     store.cancel_queued(&expired).unwrap();
@@ -416,6 +418,11 @@ fn service_applies_retention_and_closes_after_a_storage_failure() {
     .unwrap();
     service.step().unwrap();
     assert!(service.store.run_state(&expired).unwrap().is_none());
+    assert!(
+        telemetry
+            .scrape()
+            .contains("rustward_expired_runs_total 1\n")
+    );
 
     let (_, failed) = fixture.queue(&mut service.store);
     service.store.cancel_queued(&failed).unwrap();
@@ -449,6 +456,11 @@ fn backup_does_not_upgrade_the_source_database() {
         ALTER TABLE launches DROP COLUMN repository_failure;
         ALTER TABLE launches DROP COLUMN repository_diagnostic;
         ALTER TABLE launches DROP COLUMN python_environment_version;
+        DROP TRIGGER launch_start_possible;
+        ALTER TABLE launches DROP COLUMN start_possible;
+        DROP TRIGGER launch_supervisor_immutable;
+        ALTER TABLE launches DROP COLUMN supervisor;
+        ALTER TABLE dispatch_control DROP COLUMN supervisor;
         PRAGMA user_version=8;",
         )
         .unwrap();

@@ -13,6 +13,13 @@ fn intent_and_accepted_launches_recover_without_new_permits() {
             start(&mut session, permit, &mut fake).unwrap();
         } else {
             drop(permit);
+            rusqlite::Connection::open(&fixture.path)
+                .unwrap()
+                .execute(
+                    "UPDATE launches SET start_possible=1 WHERE run_id=?1",
+                    [&run],
+                )
+                .unwrap();
         }
         drop(session);
         let mut session = fixture.session(Limits::default());
@@ -486,20 +493,28 @@ fn busy_reply_write_closes_dispatch_until_explicit_recovery() {
 fn claim_uses_only_the_admitted_credential_name() {
     let task = include_str!("../../examples/tasks/synthetic-report.toml");
     for name in ["../sample", "/etc/sample", "a/b", "", &"a".repeat(65)] {
-        assert!(common::validate(&format!("credential_file='{name}'\n{task}")).is_err());
+        assert!(
+            common::validate(&format!(
+                "{task}\n[credential]\nname='{name}'\ndelivery='file'"
+            ))
+            .is_err()
+        );
     }
-    let config = common::validate(&format!("credential_file='sample'\n{task}")).unwrap();
+    let config = common::validate(&format!(
+        "{task}\n[credential]\nname='sample'\ndelivery='file'"
+    ))
+    .unwrap();
     let mut fixture = Fixture::new();
     let key = fixture.store.issue_key().unwrap();
     let mut inputs = BTreeMap::from([("name".into(), "sample".into())]);
-    inputs.insert("credential_file".into(), "other".into());
+    inputs.insert("credential".into(), "other".into());
     assert_eq!(
         fixture
             .store
             .admit(&key, &config, "synthetic-report", &inputs, "runtime-1"),
         Err(Error::InvalidInputs)
     );
-    inputs.remove("credential_file");
+    inputs.remove("credential");
     fixture
         .store
         .admit(&key, &config, "synthetic-report", &inputs, "runtime-1")

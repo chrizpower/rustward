@@ -9,7 +9,7 @@ use std::{
 
 use crate::telemetry::Event;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use rustix::fs::{FlockOperation, flock};
+
 use serde::Deserialize;
 
 use crate::{
@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod evidence;
+pub(crate) mod owner;
 mod preflight;
 mod retention;
 mod runtime;
@@ -60,8 +61,12 @@ pub enum Claim {
 
 /// One-use launch permission. Dropping it never returns the run to the queue.
 pub struct Permit {
+    pub(crate) supervisor: crate::config::SupervisorKind,
+    pub(crate) pipe: Option<Box<crate::supervision::CredentialFile>>,
+    pub(crate) input: Option<crate::credentials::pipe::Input>,
+    pub(crate) deadline: Option<Instant>,
     owner: Arc<File>,
-    launch: Launch,
+    launch: Box<Launch>,
     runtime_id: Box<str>,
     pub(crate) repository: Option<Box<RepositoryRun>>,
     pub(crate) python_environment: Option<Box<PythonEnvironmentRun>>,
@@ -96,6 +101,7 @@ impl Permit {
 }
 
 pub struct Session {
+    supervisor: crate::config::SupervisorKind,
     store: Store,
     owner: Arc<File>,
     limits: Limits,
@@ -108,7 +114,8 @@ pub struct Session {
 struct TaskSnapshot {
     #[serde(default)]
     id: String,
-    credential_file: Option<String>,
+    #[serde(flatten)]
+    credential: crate::admission::credential::Snapshot,
     executable: String,
     python_environment: Option<String>,
     working_directory: Option<String>,
@@ -123,103 +130,6 @@ fn legacy_grace_period() -> u32 {
 }
 
 impl Session {
-    /// Acquire sole dispatch ownership and recover unfinished launch intents.
-    /// Keep the database inode in place while any session or permit exists.
-    pub fn open(path: impl AsRef<Path>, limits: Limits) -> Result<Self, Error> {
-        Self::open_with_safety(path, limits, crate::safety::Safety::default())
-    }
-
-    pub fn open_with_safety(
-        path: impl AsRef<Path>,
-        limits: Limits,
-        safety: crate::safety::Safety,
-    ) -> Result<Self, Error> {
-        if limits.retained_log_bytes > i64::MAX as u64 || limits.log_bytes_per_run > i64::MAX as u64
-        {
-            return Err(Error::InvalidLimits);
-        }
-        let path = path.as_ref();
-        let mut store = Store::open_with_safety(path, safety.clone())?;
-        let owner = File::open(path).map_err(|_| {
-            safety.fail();
-            Error::Storage
-        })?;
-        flock(&owner, FlockOperation::NonBlockingLockExclusive).map_err(|e| {
-            if e == rustix::io::Errno::WOULDBLOCK {
-                Error::OwnerBusy
-            } else {
-                safety.fail();
-                Error::Storage
-            }
-        })?;
-        store.perform(|connection| {
-            let transaction = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            let held: bool = transaction
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM restore_control WHERE phase!='released')",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(storage)?;
-            if held {
-                return Err(Error::Closed);
-            }
-            transaction
-                .execute_batch(
-                    "UPDATE launches SET review_required=1 WHERE run_id IN
-                (SELECT run_id FROM runs WHERE dispatched=1 AND phase!='completed');
-                UPDATE runs SET phase='cleaning_up', result=COALESCE(result,'interruption')
-                WHERE dispatched=1 AND phase!='completed';",
-                )
-                .map_err(storage)?;
-            let invalid: bool = transaction
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runs LEFT JOIN launches USING(run_id)
-                WHERE dispatched=1 AND phase!='completed' AND
-                (phase!='cleaning_up' OR result IS NULL OR COALESCE(review_required,0)!=1))",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(storage)?;
-            if invalid {
-                return Err(Error::Storage);
-            }
-            transaction.commit().map_err(storage)
-        })?;
-        let mut active = BTreeMap::new();
-        store.perform(|connection| {
-            let mut statement = connection.prepare("SELECT run_id,task_snapshot FROM runs WHERE dispatched=1 AND phase!='completed'").map_err(storage)?;
-            let rows = statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).map_err(storage)?;
-            for row in rows {
-                let (id, snapshot_bytes) = row.map_err(storage)?;
-                let task: TaskSnapshot = serde_json::from_slice(&snapshot_bytes).map_err(|_| Error::Storage)?;
-                active.insert(id, stopping::ActiveRun::recovered(Duration::from_secs(task.cleanup_grace_seconds.into())));
-            }
-            Ok(())
-        })?;
-        let mut session = Self {
-            store,
-            owner: Arc::new(owner),
-            limits,
-            checkouts: Arc::new(crate::repository::Protection::new(
-                path.to_owned(),
-                safety.clone(),
-            )),
-            safety,
-            active,
-        };
-        for id in session.active.keys().cloned().collect::<Vec<_>>() {
-            let record = session.record(&id)?.ok_or(Error::Storage)?;
-            session.retain_record(&id, &record);
-            if let Some(telemetry) = session.safety.telemetry() {
-                telemetry.log(Event::new("run_recovered", "execution").run(&id));
-            }
-        }
-        Ok(session)
-    }
-
     pub(crate) fn control_records(
         &mut self,
     ) -> Result<Vec<(crate::supervision::RunId, Record, Duration, bool)>, Error> {
@@ -320,9 +230,17 @@ impl Session {
             let deadline = active.deadline;
             timing = Some((run_id.clone(), active));
             let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
-            let credential_file = task.credential_file.as_deref()
-                .map(|name| crate::supervision::CredentialFile::new(&task.id, name))
-                .transpose().map_err(|_| Error::Storage)?;
+            let (credential_file, pipe) = match task.credential.resolve()? {
+                None => (None, None),
+                Some(credential) => {
+                    let source = crate::supervision::CredentialFile::new(&task.id, &credential.name)
+                        .map_err(|_| Error::Storage)?;
+                    match credential.delivery {
+                        crate::config::Delivery::File => (Some(source), None),
+                        crate::config::Delivery::Stdin => (None, Some(source)),
+                    }
+                }
+            };
             let python_environment = task.python_environment.map(|name| {
                 let selection = select_python(&name);
                 Box::new(PythonEnvironmentRun { name, selection })
@@ -333,7 +251,7 @@ impl Session {
                 working_directory: task.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(task.cleanup_grace_seconds.into()) };
             let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
-            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version) VALUES (?1,'intent',?2,?3)", params![run_id, limits.log_bytes_per_run as i64,python_version]).map_err(storage)?;
+            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version,supervisor,start_possible) VALUES (?1,'intent',?2,?3,?4,0)", params![run_id, limits.log_bytes_per_run as i64,python_version,self.supervisor.name()]).map_err(storage)?;
             let repository = match (task.repository, policy) {
                 (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
                     Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None, protection:self.checkouts.clone() }))
@@ -342,7 +260,7 @@ impl Session {
                 _ => return Err(Error::Storage),
             };
             transaction.commit().map_err(storage)?;
-            Ok(Claim::Ready(Permit {owner,launch,runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
+            Ok(Claim::Ready(Permit {pipe:pipe.map(Box::new),input:None,deadline,supervisor:self.supervisor,owner,launch:Box::new(launch),runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
         });
         if matches!(&claimed, Ok(Claim::Ready(_))) {
             let (id, active) = timing.unwrap();
@@ -366,7 +284,7 @@ impl Session {
         if self.safety.failed() {
             return Err(Error::Closed);
         }
-        if !Arc::ptr_eq(&permit.owner, &self.owner) {
+        if supervisor.kind() != self.supervisor || !Arc::ptr_eq(&permit.owner, &self.owner) {
             return Err(Error::InvalidTransition);
         }
         let run_id = permit.launch.run_id.as_str();
@@ -407,13 +325,65 @@ impl Session {
             }
             Ok(())
         })?;
+        if permit.pipe.is_none() || permit.input.is_some() {
+            let reserved = supervisor
+                .reserve(&permit.launch.run_id)
+                .map_err(|_| Error::Storage)?;
+            if reserved.is_none() && self.supervisor == crate::config::SupervisorKind::Native {
+                return Err(Error::Storage);
+            }
+            if let Some(identity) = reserved {
+                if !identity.valid() {
+                    return Err(Error::Storage);
+                }
+                self.store.perform(|db| {
+                    let changed=db.execute("UPDATE launches SET invocation=?2,control_group=?3,start_possible=1 WHERE run_id=?1 AND start_possible=0 AND invocation IS NULL AND start_state='intent'", params![run_id,identity.invocation.as_slice(),identity.control_group]).map_err(storage)?;
+                    if changed!=1 {return Err(Error::Storage);}
+                    Ok(())
+                })?;
+                self.active
+                    .get_mut(run_id)
+                    .ok_or(Error::InvalidTransition)?
+                    .identity = Some(identity);
+            } else {
+                self.store.perform(|db| {
+                    let changed=db.execute("UPDATE launches SET start_possible=1 WHERE run_id=?1 AND start_possible=0 AND start_state='intent'", [run_id]).map_err(storage)?;
+                    if changed!=1 {return Err(Error::Storage);}
+                    Ok(())
+                })?;
+            }
+        }
+        let fault = self.safety.failed();
+        if fault || permit.deadline.is_some_and(|limit| Instant::now() >= limit) {
+            self.decide_stop(
+                run_id,
+                if fault {
+                    StopReason::Storage
+                } else {
+                    StopReason::Timeout
+                },
+            )?;
+            if self
+                .active
+                .get(run_id)
+                .is_some_and(|run| run.identity.is_some())
+            {
+                supervisor
+                    .discard_reservation(&permit.launch.run_id)
+                    .map_err(|_| Error::Storage)?;
+            }
+            return Err(Error::Closed);
+        }
         self.active
             .get_mut(run_id)
             .ok_or(Error::InvalidTransition)?
             .start_called = true;
-        let outcome = supervisor
-            .start(&permit.launch, output)
-            .unwrap_or(StartOutcome::Uncertain);
+        let outcome = match (permit.pipe, permit.input) {
+            (None, None) => supervisor.start(&permit.launch, output),
+            (Some(_), Some(input)) => supervisor.start_pipe(&permit.launch, None, output, input),
+            _ => Ok(StartOutcome::Rejected),
+        }
+        .unwrap_or(StartOutcome::Uncertain);
         let saved = self.store.perform(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)

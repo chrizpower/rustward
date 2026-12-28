@@ -7,12 +7,12 @@
   const cleanup = $derived(run.state.phase === 'CleaningUp' ? run.cleanup : null);
   const waitingFor: Record<CleanupReason, string> = {
     preparation: 'Run preparation to finish',
-    observation: 'Confirmation of the systemd unit state',
+    observation: 'Confirmation of the execution state',
     unit_exit: 'The main process to exit',
     local_processes: 'Local processes to stop',
-    unit_stop: 'The systemd unit to stop after program exit',
+    unit_stop: 'Local cleanup after program exit',
     local_cleanup: 'Confirmation of local cleanup',
-    unit_release: 'Release of the systemd unit reference',
+    unit_release: 'Release of local resources',
     output_capture: 'Output capture to finish',
     output_recovery: 'Output recovery to finish',
   };
@@ -62,6 +62,7 @@
       {#if run.dispatched_ms != null}<dt>Dispatched</dt><dd><Timestamp ms={run.dispatched_ms} /></dd>{/if}
       {#if run.completed_ms != null}<dt>Completed</dt><dd><Timestamp ms={run.completed_ms} /></dd>{/if}
       {#if record}
+        {#if record.supervisor}<dt>Supervisor</dt><dd>{record.supervisor}</dd>{/if}
         <dt>Launch state</dt><dd>{record.start_state}</dd>
         {#if record.launch_failure}<dt>Launch failure</dt><dd>{record.launch_failure}</dd>{/if}
         {#if record.repository_failure}<dt>Repository failure</dt><dd>{record.repository_failure}</dd>{/if}

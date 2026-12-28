@@ -8,6 +8,8 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub supervisor: crate::config::SupervisorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub python_environment_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,12 +35,12 @@ pub struct Record {
 }
 
 pub(crate) fn read(connection: &Connection, run_id: &str) -> Result<Option<Record>, Error> {
-    connection.query_row("SELECT start_state,invocation,control_group,cleanup_confirmed,review_required,log_bytes,exit_kind,exit_value,stop_reason,output_failed,launch_failure,capture_setup_failure,output_evidence,repository_commit,repository_failure,python_environment_version,repository_diagnostic
+    connection.query_row("SELECT start_state,invocation,control_group,cleanup_confirmed,review_required,log_bytes,exit_kind,exit_value,stop_reason,output_failed,launch_failure,capture_setup_failure,output_evidence,repository_commit,repository_failure,python_environment_version,repository_diagnostic,supervisor
         FROM launches WHERE run_id=?1", [run_id], |r| {
         let invocation: Option<Vec<u8>> = r.get(1)?;
         let group: Option<String> = r.get(2)?;
-        Ok((r.get::<_, String>(0)?,invocation,group,r.get(3)?,r.get(4)?,r.get::<_, i64>(5)?,r.get::<_, Option<String>>(6)?,r.get::<_, Option<i32>>(7)?,r.get::<_, Option<String>>(8)?,r.get::<_, bool>(9)?,r.get::<_, Option<String>>(10)?,r.get::<_, Option<String>>(11)?,r.get::<_, Option<String>>(12)?,r.get(13)?,r.get(14)?,r.get(15)?,r.get::<_,Option<String>>(16)?))
-    }).optional().map_err(storage)?.map(|(start_state, invocation, group, cleanup_confirmed, review_required, log_bytes, exit_kind, exit_value, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, repository_commit, repository_failure, python_environment_version, diagnostic)| {
+        Ok((r.get::<_, String>(0)?,invocation,group,r.get(3)?,r.get(4)?,r.get::<_, i64>(5)?,r.get::<_, Option<String>>(6)?,r.get::<_, Option<i32>>(7)?,r.get::<_, Option<String>>(8)?,r.get::<_, bool>(9)?,r.get::<_, Option<String>>(10)?,r.get::<_, Option<String>>(11)?,r.get::<_, Option<String>>(12)?,r.get(13)?,r.get(14)?,r.get(15)?,r.get::<_,Option<String>>(16)?,r.get::<_,String>(17)?))
+    }).optional().map_err(storage)?.map(|(start_state, invocation, group, cleanup_confirmed, review_required, log_bytes, exit_kind, exit_value, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, repository_commit, repository_failure, python_environment_version, diagnostic, supervisor)| {
         let identity = match (invocation, group) {
             (None, None) => None,
             (Some(bytes), Some(control_group)) => Some(ExecutionIdentity {
@@ -54,7 +56,7 @@ pub(crate) fn read(connection: &Connection, run_id: &str) -> Result<Option<Recor
         };
         let output_evidence=output_evidence.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
         let repository_diagnostic=diagnostic.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
-        Ok(Record { repository_diagnostic, python_environment_version, repository_commit, repository_failure, start_state, identity, exit, cleanup_confirmed, review_required, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, log_bytes: u64::try_from(log_bytes).map_err(|_| Error::Storage)? })
+        Ok(Record { supervisor: super::owner::parse(&supervisor)?, repository_diagnostic, python_environment_version, repository_commit, repository_failure, start_state, identity, exit, cleanup_confirmed, review_required, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, log_bytes: u64::try_from(log_bytes).map_err(|_| Error::Storage)? })
     }).transpose()
 }
 

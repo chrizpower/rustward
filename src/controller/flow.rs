@@ -225,6 +225,12 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             }
             return Ok(false);
         }
+        if !run.access_revoked {
+            self.preparation
+                .revoke(&run.id)
+                .map_err(|_| Error::Resources)?;
+            run.access_revoked = true;
+        }
         if run.recovered && run.recovery.is_none() && run.final_report.is_none() {
             let preparation = self.preparation.clone();
             let id = run.id.clone();

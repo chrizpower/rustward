@@ -42,7 +42,7 @@ pub(super) struct ActiveRun {
     pub(super) deadline: Option<Instant>,
     pub(super) grace_period: Duration,
     stop: StopState,
-    identity: Option<ExecutionIdentity>,
+    pub(super) identity: Option<ExecutionIdentity>,
     pub(super) start_called: bool,
     pub(super) cleaned: bool,
 }
@@ -230,6 +230,9 @@ impl Session {
     /// Poll with a monotonic time. Continue polling after storage failure: stop
     /// calls use retained process identity and do not require database writes.
     pub fn poll(&mut self, supervisor: &mut impl Supervisor, now: Instant) -> Result<(), Error> {
+        if supervisor.kind() != self.supervisor {
+            return Err(Error::InvalidTransition);
+        }
         let ids: Vec<_> = self.active.keys().cloned().collect();
         let mut failed = None;
         for id in ids {

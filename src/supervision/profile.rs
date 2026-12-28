@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     uid: u32,
-    launcher: String,
+    launcher: Option<String>,
     runtime: String,
     environment: BTreeMap<String, String>,
 }
@@ -18,11 +18,23 @@ impl Profile {
         work: &Path,
         launcher: &Path,
     ) -> Result<Self, Error> {
-        if [runtime, work, launcher]
-            .iter()
+        Self::build(uid, runtime, work, Some(launcher))
+    }
+
+    pub(crate) fn build(
+        uid: u32,
+        runtime: &Path,
+        work: &Path,
+        launcher: Option<&Path>,
+    ) -> Result<Self, Error> {
+        if [runtime, work]
+            .into_iter()
+            .chain(launcher)
             .any(|path| path.as_os_str().as_encoded_bytes().len() > 4096)
-            || !crate::runtime::normal_absolute(launcher)
-            || launcher.to_str().is_none_or(|path| path.contains('\0'))
+            || launcher.is_some_and(|launcher| {
+                !crate::runtime::normal_absolute(launcher)
+                    || launcher.to_str().is_none_or(|path| path.contains('\0'))
+            })
         {
             return Err(Error::InvalidRequest);
         }
@@ -50,7 +62,7 @@ impl Profile {
         Ok(Self {
             uid,
             environment,
-            launcher: launcher.to_str().unwrap().into(),
+            launcher: launcher.map(|path| path.to_str().unwrap().into()),
             runtime: runtime.into(),
         })
     }
@@ -78,7 +90,7 @@ impl Profile {
     }
 
     pub fn launcher(&self) -> &str {
-        &self.launcher
+        self.launcher.as_deref().unwrap_or_default()
     }
     pub fn runtime_directory(&self) -> &str {
         &self.runtime

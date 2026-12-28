@@ -10,7 +10,7 @@ from credential_case import reject_remote_credentials
 from fixtures.ssh_policy import CREDENTIALS, ALIAS, USER, options
 from inside import checked, invoke, user_command, wait_manager, stop_fixture_units
 from prepare import prepare
-from ssh_credentials import client_key, export_status, provision_vault
+from ssh_credentials import client_key, export_status, provision_vault, encrypt
 
 ROOT = Path("/opt/rustward-ssh-acceptance")
 TOOLS = Path("/opt/rustward-acceptance-tools")
@@ -77,6 +77,11 @@ def run(revision):
         check_commands(account, runtime, evidence)
         provision_vault(account)
         probe_key = CREDENTIALS / "client_key"
+        for task in [*(ROOT / "configuration/tasks").glob("remote-*.toml"), Path("runtime-selection.toml")]:
+            if task.stem != "remote-playbook":
+                directory = Path("/etc/rustward/credentials") / task.stem
+                directory.mkdir(mode=0o755, parents=True)
+                encrypt(account, directory / "fixture-ssh.cred", "fixture-ssh", probe_key.read_bytes())
         os.chown(probe_key, 0, 0)
         try:
             checked(user_command(account, [TOOLS / "acceptance", "run-ssh", ROOT]), timeout=240)

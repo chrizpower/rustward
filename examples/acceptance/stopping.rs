@@ -1,6 +1,6 @@
 use super::{
     Result,
-    context::{Context, Native},
+    context::{Context, TestController},
     execution, proof, require,
 };
 use rustward::{
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn queued(context: &Context, store: &mut Store, controller: &mut Native) -> Result<String> {
+fn queued(context: &Context, store: &mut Store, controller: &mut TestController) -> Result<String> {
     let id = execution::admit(context, store, "remote-queued")?;
     context.evidence(
         "A05-queued-admission.json",
@@ -86,7 +86,7 @@ pub(super) fn remote_probe(context: &Context, kind: &str) -> Result<Value> {
 
 pub(super) fn wait_remote(
     context: &Context,
-    controller: &mut Native,
+    controller: &mut TestController,
     id: &str,
     kind: &str,
     dispatched: Instant,

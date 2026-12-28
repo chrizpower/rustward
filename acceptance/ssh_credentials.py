@@ -6,6 +6,7 @@ import stat
 import subprocess
 
 from fixtures.ssh_policy import CREDENTIALS, ALIAS
+from fixtures.host_credential import HEADER
 
 
 def create_key(path):
@@ -40,7 +41,9 @@ def encrypt(account, source, name, password):
     subprocess.run(["/usr/bin/systemd-creds", "encrypt", "--with-key=host",
                     f"--uid={account.pw_uid}", f"--name={name}", "-", str(pending)],
                    input=password, check=True, timeout=20)
-    pending.chmod(0o644)
+    pending.write_bytes(HEADER + pending.read_bytes())
+    os.chown(pending, 0, account.pw_gid)
+    pending.chmod(0o640)
     pending.replace(source)
 
 

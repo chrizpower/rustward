@@ -1,6 +1,7 @@
 """Run the shared SSH cases inside the private nspawn network."""
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
 import subprocess
@@ -94,8 +95,11 @@ class GuestRemote(Remote):
 
 def run(evidence, revision):
     evidence.mkdir()
-    subprocess.run(["/usr/sbin/useradd", "--create-home", "--shell", "/bin/sh",
-                    "--password", "", TARGET_USER], check=True)
+    try:
+        pwd.getpwnam(TARGET_USER)
+    except KeyError:
+        subprocess.run(["/usr/sbin/useradd", "--create-home", "--shell", "/bin/sh",
+                        "--password", "", TARGET_USER], check=True)
     TARGET_STATE.mkdir()
     for name in ("hold", "flood"):
         Path(f"/opt/rustward_{name}.py").symlink_to(SOURCE / "fixtures" / f"{name}.py")

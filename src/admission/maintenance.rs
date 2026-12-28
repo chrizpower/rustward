@@ -5,6 +5,9 @@ use std::path::Path;
 use super::{Error, Store, random_bytes, storage, utc_ms};
 use crate::supervision::RunId;
 
+#[cfg(test)]
+mod tests;
+
 const BATCH: i64 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,7 +283,17 @@ impl Store {
                 [run], |row| row.get(0)).optional().map_err(storage)?;
             let now = utc_ms()?;
             match (phase.as_deref(), decision) {
-                (Some("queued"), Decision::Keep) => {}
+                (Some("queued"), Decision::Keep) => {
+                    let snapshot: Vec<u8> = tx.query_row(
+                        "SELECT task_snapshot FROM runs WHERE run_id=?1 AND phase='queued'",
+                        [run], |row| row.get(0),
+                    ).map_err(storage)?;
+                    let saved: super::credential::Snapshot =
+                        serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
+                    if saved.resolve()?.is_some_and(|c| c.delivery == crate::config::Delivery::Stdin) {
+                        return Err(Error::InvalidTransition);
+                    }
+                }
                 (Some("queued"), Decision::Cancel) => {
                     tx.execute("UPDATE runs SET phase='completed',result='cancellation',completed_at=?2
                                 WHERE run_id=?1 AND phase='queued'", params![run, now]).map_err(storage)?;

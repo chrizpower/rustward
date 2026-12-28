@@ -19,7 +19,7 @@
       ansible.builtin.copy:
         dest: "{{ proof_path }}"
         content: "{{ {'text': text, 'count': count, 'enabled': enabled} | to_json }}"
-        mode: '0600'
+        mode: "{{ '0644' if ansible_connection == 'local' else '0600' }}"
     - name: Read the target content
       ansible.builtin.slurp:
         src: "{{ proof_path }}"

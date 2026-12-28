@@ -60,8 +60,8 @@
     if (state.result === 'Interruption') {
       if (record?.stop_reason === 'storage') return ['Storage failure interrupted the run', 'Check storage for state and run output.'];
       if (record?.stop_reason === 'capture') return ['Output capture interrupted the run', 'Check storage for run output and read the service logs.'];
-      if (record?.start_state === 'conflict') return ['Launch conflict', 'Check the existing systemd unit and verify any external work.'];
-      if (record?.start_state === 'uncertain') return ['Launch status unknown', 'Check the systemd unit and verify any external work.'];
+      if (record?.start_state === 'conflict') return ['Launch conflict', 'Check the existing local processes and verify any external work.'];
+      if (record?.start_state === 'uncertain') return ['Launch status unknown', 'Check the local processes and verify any external work.'];
       return ['Run interrupted', 'Check the service logs and review external work before you run the task again.'];
     }
     const diagnostic = record?.repository_diagnostic;
@@ -76,9 +76,9 @@
       }
     }
     if (record?.launch_failure) return ['Launch failed', launchAdvice(record.launch_failure)];
-    if (record?.start_state === 'rejected') return ['Launch rejected', 'Check the service logs and systemd journal.'];
+    if (record?.start_state === 'rejected') return ['Launch rejected', 'Check the service logs and run output.'];
     if (record?.exit) {
-      if ('Signal' in record.exit) return [`Process ended on signal ${record.exit.Signal}`, 'Check the systemd journal for this run.'];
+      if ('Signal' in record.exit) return [`Process ended on signal ${record.exit.Signal}`, 'Check the service logs for this run.'];
       if (record.exit.Code !== 0) return [`Process exited with code ${record.exit.Code}`, 'Check the program documentation for this exit code.'];
     }
     return ['Run failed', 'The run record does not identify the cause. Check the service logs.'];

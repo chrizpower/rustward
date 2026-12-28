@@ -19,8 +19,10 @@ pub struct UserBus {
 }
 impl UserBus {
     pub fn connect() -> Result<Self, ManagerError> {
-        let connection = zbus::blocking::connection::Builder::session()
-            .map_err(classify)?
+        Self::open(zbus::blocking::connection::Builder::session().map_err(classify)?)
+    }
+    fn open(builder: zbus::blocking::connection::Builder<'_>) -> Result<Self, ManagerError> {
+        let connection = builder
             .method_timeout(Duration::from_secs(5))
             .build()
             .map_err(classify)?;

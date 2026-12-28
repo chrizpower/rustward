@@ -11,6 +11,7 @@ import uuid
 
 from container import ROOT, snapshot, validate_bundle
 from ssh_runner import validate as validate_ssh
+import supervisor_evidence
 
 
 def build_tools(context, evidence):
@@ -45,9 +46,9 @@ def build_tools(context, evidence):
     return tools
 
 
-def execute(evidence, runner):
+def execute(evidence, runner, supervisor="systemd"):
     evidence.mkdir(mode=0o700, parents=True)
-    status = {"status": "failed", "phase": "build"}
+    status = {"status": "failed", "phase": "build", "supervisor": supervisor}
     try:
         context = evidence / "source"
         source = snapshot(ROOT, context, extra_files=("rust-toolchain.toml",))
@@ -55,11 +56,16 @@ def execute(evidence, runner):
         tools = build_tools(context, evidence)
         revision_file = evidence / "source-revision"
         revision_file.write_text(source["revision"] + "\n")
+        if supervisor not in ("native", "systemd"):
+            raise ValueError("Unknown acceptance supervisor")
+        selection = evidence / "supervisor"
+        selection.write_text(supervisor + "\n")
         status.update(phase="integration", source_revision=source["revision"])
         with tarfile.open(evidence / "input.tar", "w") as archive:
             archive.add(tools, arcname="tools")
             archive.add(context / "acceptance", arcname="acceptance")
             archive.add(revision_file, arcname="source-revision")
+            archive.add(selection, arcname="supervisor")
         with (evidence / "input.tar").open("rb") as staged, \
                 (evidence / "output.tar").open("wb") as retained, \
                 (evidence / "runner.log").open("wb") as log:
@@ -70,13 +76,21 @@ def execute(evidence, runner):
             archive.extractall(evidence / "container", filter="data")
         result.check_returncode()
         result_file = evidence / "container/result.json"
-        expected = {"status": "passed", "source_revision": source["revision"]}
+        expected = {"status": "passed", "source_revision": source["revision"], "supervisor": supervisor}
         if json.loads(result_file.read_text()) != expected:
             raise ValueError("acceptance failed; see container/result.json and runner.log")
         validate_bundle(evidence / "container/fixture", require_daemon=True, require_scheduler=True,
                         require_web=True, require_pilot=True)
+        if supervisor == "native":
+            proof = json.loads((evidence / "container/fixture/evidence/standalone.json").read_text())
+            if (proof.get("status") != "passed" or proof.get("supervisor") != "native"
+                    or proof.get("revision") != source["revision"] or proof.get("negative_delegation") is not True
+                    or not proof.get("ordinary") or not proof.get("missing_provider")
+                    or proof["ordinary"] == proof["missing_provider"]):
+                raise ValueError("Missing standalone native service evidence")
         ssh = evidence / "container/ssh"
         validate_ssh(ssh / "ssh-fixture", ssh)
+        supervisor_evidence.validate(evidence / "container", supervisor, source["revision"])
         status.update(status="passed", phase="complete")
     except (OSError, ValueError, KeyError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as error:
         status["reason"] = str(error)
@@ -89,13 +103,15 @@ def execute(evidence, runner):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--supervisor", choices=("systemd", "native"),
+                        default=os.environ.get("RUSTWARD_ACCEPTANCE_SUPERVISOR", "systemd"))
     options = parser.parse_args()
     name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
     evidence = options.artifacts or Path.home() / "artifacts/rustward/nspawn" / name
     default = "qemu-runner.py" if os.environ.get("RUSTWARD_QEMU_STATE_DIR") else "nspawn-runner.sh"
     runner = os.environ.get("RUSTWARD_NSPAWN_RUNNER", str(ROOT / "acceptance" / default))
     print(f"Acceptance evidence: {evidence}", flush=True)
-    return execute(evidence.resolve(), runner)
+    return execute(evidence.resolve(), runner, options.supervisor)
 
 
 if __name__ == "__main__":

@@ -54,3 +54,34 @@ test('an old definition link redirects and reports a missing task', async ({ pag
   await expect(page.getByRole('alert')).toHaveText('This task definition is unavailable.');
   await expect(page.getByRole('button', { name: 'Run task', exact: true })).toHaveCount(0);
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const delivery of ['file', 'stdin'] as const) {
+    test(`${delivery} delivery in ${theme} mode`, async ({ page, consoleUrl }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.route('**/api', async route => {
+        if (route.request().postDataJSON().operation !== 'task_definition') return route.continue();
+        const response = await route.fetch();
+        const json = await response.json();
+        json.ok.definition.credential = { name: 'vault', delivery };
+        return route.fulfill({ response, json });
+      });
+      await page.goto(consoleUrl + '/#task/ordinary');
+      const execution = page.getByRole('region', { name: 'Execution' });
+      await expect(execution).toContainText(delivery === 'stdin' ? 'One-time delivery on standard input' : 'Private file');
+      await expect(execution).toContainText('vault');
+      await expect(execution).not.toContainText('None configured');
+    });
+  }
+
+  test(`supervisor details in ${theme} mode`, async ({ page, consoleUrl }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(consoleUrl);
+    await page.getByRole('button', { name: 'Run task simple' }).click();
+    await page.getByRole('link', { name: 'Run #1', exact: true }).click();
+    await expect(page.getByText('Completed · Success')).toBeVisible();
+    await page.getByText('Details', { exact: true }).first().click();
+    await expect(page.getByText('Supervisor', { exact: true })).toBeVisible();
+    await expect(page.getByText('systemd', { exact: true })).toBeVisible();
+  });
+}

@@ -7,9 +7,21 @@ Use nspawn for A01–A10, including SSH. Rootless Podman remains unverified.
 
 ## Run the suite
 
-Use the [README](../../README.md#development) for runner preparation and
-commands. `just acceptance-container` runs A01–A10 in an isolated nspawn
-container. `just acceptance-ssh` runs all cases on an isolated Docker host.
+Use the [README](../../README.md#development) for runner setup. Run A01–A10
+in a fresh nspawn guest for each supervisor.
+
+```sh
+just acceptance-container
+RUSTWARD_ACCEPTANCE_SUPERVISOR=native just acceptance-container
+```
+
+Both use the selected service adapter and shared controller. Auxiliary checks
+still use systemd. The native suite also requires `standalone.json` from
+`serve` and `ctl` in a minimal root with a version 2 host manifest and private
+PID and network namespaces. Check startup refusal without delegation, failure
+without a credential provider and ordinary task success without systemd.
+
+`just acceptance-ssh` runs all cases on an isolated Docker host.
 Docker local mode has no network, and SSH mode uses a private network.
 Use only a disposable host for the privileged Docker controller. It receives
 no host mounts or sockets.
@@ -17,18 +29,14 @@ no host mounts or sockets.
 Install Git in the test image. The nspawn runner checks that `/usr/bin/git`
 runs before it extracts the test tools.
 
-The runners record a source snapshot hash and dependency provenance. Docker
-uses pinned Rust, Node.js, and Debian image references. Builds can select
-different Debian package revisions, so retain the versions from each run.
+Retain source snapshot hashes and dependency versions with each result.
 
 ## Preparation and dependencies
 
-Fixture preparation happens as root before controller execution. It requires a
-new absolute root. Existing roots are never replaced. It copies a Python
-interpreter, its standard library, installed Python packages, and required
-ordinary utilities into a symlink-free runtime. Ansible builtin collection code,
-playbook, inventory, wrapper, and configuration are included. No collection is
-fetched during a run.
+Guest setup creates the workload account and user namespace. A root-only
+proc mount lets the launcher mount a separate proc in each PID namespace.
+Root prepares Python, libraries, utilities, built-in collections, playbooks,
+inventory and wrappers in a new symlink-free runtime. No collections are fetched.
 
 The fixture uses `ldd` only on trusted project binaries and distribution ELF
 files during preparation. It pins the launcher, shell, ELF dependencies, explicit
@@ -136,7 +144,7 @@ A01/A02 require Completed/Success, exit code 0, retained execution identity,
 confirmed cleanup, no review or capture failure, synchronized non-recovered
 output, matching byte accounting, and both stdout/stderr markers. Completion
 must survive database reopen. Start markers prove one workload invocation.
-Process markers include PID and Linux start time to handle PID reuse.
+Process markers include PID namespace, PID and Linux start time.
 
 Recovery checks the unit identity before and after RefUnit and holds the reference
 until cleanup. A missing unit cannot trigger a start.
@@ -168,17 +176,12 @@ cargo test --locked --test runtime_host -- --ignored --exact prepared_runtime_ho
 
 ## Credential and host-key rules
 
-Root setup generates a new Ed25519 client key inside the controller container
-before the local suite starts, so its export marker is available if A01 fails.
-The key stays at `/run/rustward-credentials/client_key`, outside exported
-fixture roots. Only the execution UID can read it (mode 0400). The enclosing
-folder is root-owned. A03 seals a copy of the private key in an Ansible Vault and provisions a
-user-scoped encrypted password for the task. Its playbook writes the decrypted
-key to a private temporary directory for the first SSH connection. The other
-SSH fixtures and the independent host-key probe use the fixed key file.
-Credential bytes
-are not task inputs, command arguments, custom environment, or runtime files.
-This is a test fixture, not a production secret interface.
+Root generates a synthetic Ed25519 client key for independent SSH probes.
+The service UID reads `/run/rustward-credentials/client_key` (0400).
+A03 uses an encrypted Vault password. Its playbook writes the key to private
+tmpfs. A04–A10 use separately provisioned named key files. The guest tests
+host-only encryption with a synthetic header. They do not verify TPM protection.
+Keep credential bytes out of task inputs, arguments, environment and runtimes.
 
 The target generates its own host key under its tmpfs `/run`. Its public host
 key is read through Docker's setup channel and written to a protected known-hosts

@@ -78,6 +78,7 @@ pub trait Cgroups {
 pub struct Systemd<M, C> {
     manager: M,
     cgroups: C,
+    isolated: bool,
     run_resources: RunResources,
 }
 
@@ -94,10 +95,15 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         Ok(Self {
             manager,
             cgroups,
+            isolated: false,
             run_resources: RunResources::default(),
         })
     }
 
+    pub(crate) fn isolated(mut self) -> Self {
+        self.isolated = true;
+        self
+    }
     pub fn with_run_resources(mut self, limits: RunResources) -> Self {
         self.run_resources = limits;
         self
@@ -186,6 +192,7 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         launch: &Launch,
         output: Output<'_>,
         profile: Option<&Profile>,
+        input: Option<crate::credentials::pipe::Input>,
     ) -> Result<StartOutcome, Error> {
         let valid_path = |text: &str| Path::new(text).is_absolute() && !text.contains('\0');
         if !valid_path(&launch.executable)
@@ -205,29 +212,28 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         let absolute_directory;
         let mut argv = Vec::new();
         if let Some(profile) = profile {
+            if profile.launcher().is_empty() {
+                return Err(Error::InvalidRequest);
+            }
             argv.push(profile.launcher());
-            if let Some(credential) = &launch.credential_file {
-                if let Err(message) = credential.check_source() {
+            if self.isolated {
+                argv.push("--isolated");
+            }
+            absolute_directory = user_directory(profile.execution_uid(), &directory);
+            match crate::launcher::arguments(launch, profile, Some(&absolute_directory)) {
+                Ok(args) => argv.extend(args),
+                Err(message) => {
                     let _ = rustix::io::write(output.stderr, message);
                     return Ok(StartOutcome::Rejected);
                 }
-                absolute_directory = user_directory(profile.execution_uid(), &directory);
-                argv.extend([
-                    "--credential-file",
-                    credential.name(),
-                    credential.source(),
-                    &absolute_directory,
-                ]);
             }
-            if let Some(path) = profile.python_environment() {
-                argv.extend(["--python-environment", path]);
+        } else {
+            if launch.credential_file.is_some() {
+                return Err(Error::InvalidRequest);
             }
-            argv.extend([profile.runtime_directory(), profile.work_directory()]);
-        } else if launch.credential_file.is_some() {
-            return Err(Error::InvalidRequest);
+            argv.push(launch.executable.as_str());
+            argv.extend(launch.arguments.iter().map(String::as_str));
         }
-        argv.push(launch.executable.as_str());
-        argv.extend(launch.arguments.iter().map(String::as_str));
         let label = description(&launch.run_id);
         let mut properties = vec![
             ("Description", Value::from(label.as_str())),
@@ -253,7 +259,6 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
                     vec!["no-env-expand"],
                 )]),
             ),
-            ("StandardInput", Value::from("null")),
             (
                 "StandardOutputFileDescriptor",
                 Value::from(Fd::from(output.stdout)),
@@ -263,6 +268,16 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
                 Value::from(Fd::from(output.stderr)),
             ),
         ];
+        let reader = input.map(crate::credentials::pipe::Input::into_reader);
+        if let Some(reader) = &reader {
+            use std::os::fd::AsFd;
+            properties.push((
+                "StandardInputFileDescriptor",
+                Value::from(Fd::from(reader.as_fd())),
+            ));
+        } else {
+            properties.push(("StandardInput", Value::from("null")));
+        }
         if launch.credential_file.is_some() {
             properties.push(("RuntimeDirectory", Value::new(vec![directory])));
             properties.push(("RuntimeDirectoryMode", Value::from(0o700_u32)));
@@ -356,12 +371,16 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             };
             retained = Some(identity.clone());
             let group = self.cgroups.state(&identity.control_group);
-            let started = direct
+            let started = (direct && !self.isolated)
                 || (before.active_state == "active"
                     && before.sub_state == "running"
                     && before.main_pid != 0
                     && group == GroupState::Populated
-                    && program::started(before.main_pid, &identity.control_group, run_id));
+                    && if self.isolated {
+                        crate::isolation::confirmed(before.main_pid, &identity.control_group)
+                    } else {
+                        program::started(before.main_pid, &identity.control_group, run_id)
+                    });
             let (after, still_direct) = match self.manager.snapshot_for_observation(&name) {
                 Ok(snapshot) => snapshot,
                 Err(_) => return Ok(UNCERTAIN),
@@ -452,7 +471,7 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
             .map_err(|_| Error::Unavailable)
     }
     fn start(&mut self, launch: &Launch, output: Output<'_>) -> Result<StartOutcome, Error> {
-        self.start_unit(launch, output, None)
+        self.start_unit(launch, output, None, None)
     }
     fn start_controlled(
         &mut self,
@@ -463,7 +482,20 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
         if self.execution_uid()? != profile.execution_uid() {
             return Err(Error::IdentityMismatch);
         }
-        self.start_unit(launch, output, Some(profile))
+        self.start_unit(launch, output, Some(profile), None)
+    }
+    fn start_pipe(
+        &mut self,
+        launch: &Launch,
+        profile: Option<&Profile>,
+        output: Output<'_>,
+        input: crate::credentials::pipe::Input,
+    ) -> Result<StartOutcome, Error> {
+        let profile = profile.ok_or(Error::InvalidRequest)?;
+        if self.execution_uid()? != profile.execution_uid() || launch.credential_file.is_some() {
+            return Err(Error::InvalidRequest);
+        }
+        self.start_unit(launch, output, Some(profile), Some(input))
     }
 
     fn observe(
@@ -515,3 +547,6 @@ impl<M: Manager, C: Cgroups> Supervisor for Systemd<M, C> {
             .map_err(|_| Error::Unavailable)
     }
 }
+
+#[cfg(test)]
+mod tests;

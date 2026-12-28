@@ -55,7 +55,7 @@ def run(root, tools, account, fixture, user_command):
     def task(mode="read", timeout=60, reference=name):
         (case / "tasks/credential-probe.toml").write_text(
             f"label='Vault probe'\nexecutable='{runtime}/bin/python3'\nworking_directory='{runtime}'\n"
-            f"credential_file='{reference}'\ninputs=[]\ntimeout_seconds={timeout}\ncleanup_grace_seconds=2\n"
+            f"credential.name='{reference}'\ncredential.delivery='file'\ninputs=[]\ntimeout_seconds={timeout}\ncleanup_grace_seconds=2\n"
             f"arguments=[{{literal='-I'}},{{literal='-B'}},{{literal='credential.py'}},"
             f"{{literal='{vault_file}'}},{{literal='{mode}'}}]\n")
 
@@ -203,7 +203,9 @@ def run(root, tools, account, fixture, user_command):
     check_running_events(case / "service.log", failed, pending, cancelled)
     for marker in markers:
         require(scan([case], marker)["status"] == "passed", "Synthetic password found in retained evidence")
-    (root / "evidence/credentials.json").write_text(json.dumps({"status": "passed"}) + "\n")
+    (root / "evidence/credentials.json").write_text(json.dumps({
+        "status": "passed", "provider": fixture["credential_provider"], "physical_tpm": False,
+    }) + "\n")
 
 
 def reject_remote_credentials(root, tools, account, fixture, user_command):

@@ -11,13 +11,15 @@ use std::{
     io::Read,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u32,
-    launcher: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launcher: Option<String>,
     files: BTreeMap<String, FileSpec>,
     #[serde(default)]
     links: BTreeMap<String, String>,
@@ -27,6 +29,7 @@ pub struct Catalog {
     path: PathBuf,
     policy: Protection,
     limits: Limits,
+    systemd_id: Arc<OnceLock<String>>,
 }
 pub struct VerifiedHost {
     id: String,
@@ -52,26 +55,19 @@ impl Manifest {
             return Err(Error::Limit);
         }
         let result: Self = toml::from_str(source).map_err(|_| Error::Invalid)?;
-        if result.version != 1
-            || result.files.is_empty()
-            || result
-                .files
-                .len()
-                .checked_add(result.links.len())
-                .and_then(|n| n.checked_add(1))
-                .is_none_or(|n| n > limits.entries)
-        {
-            return Err(Error::Invalid);
-        }
-        if !path_valid(&result.launcher, limits) {
-            return Err(Error::Invalid);
-        }
-        if !result
+        if result
             .files
-            .get(&result.launcher)
-            .is_some_and(|spec| spec.executable)
+            .len()
+            .checked_add(result.links.len())
+            .and_then(|n| n.checked_add(1))
+            .is_none_or(|n| n > limits.entries)
         {
             return Err(Error::Invalid);
+        }
+        match (result.version, &result.launcher) {
+            (1, Some(path)) if result.files.get(path).is_some_and(|spec| spec.executable) => {}
+            (2, None) => {}
+            _ => return Err(Error::Invalid),
         }
         for (path, spec) in &result.files {
             if !path_valid(path, limits)
@@ -134,7 +130,7 @@ impl Manifest {
         let bytes = serde_json::to_vec(&value).expect("host manifest is serializable");
         hex::encode(
             Sha256::new()
-                .chain_update(b"rustward-host-v1")
+                .chain_update(format!("rustward-host-v{}", self.version))
                 .chain_update(bytes)
                 .finalize(),
         )
@@ -210,6 +206,7 @@ impl Catalog {
             path: path.to_owned(),
             policy,
             limits,
+            systemd_id: Arc::default(),
         })
     }
     pub fn execution_uid(&self) -> u32 {
@@ -222,18 +219,62 @@ impl Catalog {
         &self.path
     }
     pub fn verify(&self, id: &str) -> Result<VerifiedHost, Error> {
+        let manifest = self.verify_selection(id, true)?;
+        let launcher = match &manifest.launcher {
+            Some(path) => manifest.resolve(Path::new(path), self.limits)?,
+            None => self.verify_systemd()?,
+        };
+        Ok(VerifiedHost {
+            id: id.to_owned(),
+            launcher,
+        })
+    }
+
+    pub fn verify_native(&self, id: &str) -> Result<(), Error> {
+        self.verify_selection(id, false).map(drop)
+    }
+
+    fn verify_selection(&self, id: &str, with_launcher: bool) -> Result<Manifest, Error> {
         if !valid_id(id) {
             return Err(Error::Invalid);
         }
-        let root = files::protected_root(&self.path, self.policy)?;
-        let file = files::open(&root, Path::new(&format!("{id}.toml")))?;
+        self.verify_manifest(Path::new(&format!("{id}.toml")), Some(id), with_launcher)
+    }
+
+    fn verify_systemd(&self) -> Result<PathBuf, Error> {
+        let manifest = self.verify_manifest(
+            Path::new("systemd.toml"),
+            self.systemd_id.get().map(String::as_str),
+            true,
+        )?;
+        let path = manifest.launcher.as_deref().ok_or(Error::Invalid)?;
+        let id = manifest.id();
+        if self.systemd_id.get_or_init(|| id.clone()) != &id {
+            return Err(Error::Changed);
+        }
+        manifest.resolve(Path::new(path), self.limits)
+    }
+
+    fn read_manifest(&self, root: &File, name: &Path) -> Result<Manifest, Error> {
+        let file = files::open(root, name)?;
         files::protect(&file, self.policy, false, false)?;
         let mut source = String::new();
         file.take(self.limits.manifest_bytes + 1)
             .read_to_string(&mut source)
             .map_err(|_| Error::Invalid)?;
-        let manifest = Manifest::parse(&source, self.limits)?;
-        if manifest.id() != id {
+        Manifest::parse(&source, self.limits)
+    }
+
+    fn verify_manifest(
+        &self,
+        name: &Path,
+        expected: Option<&str>,
+        with_launcher: bool,
+    ) -> Result<Manifest, Error> {
+        let root = files::protected_root(&self.path, self.policy)?;
+        let manifest = self.read_manifest(&root, name)?;
+        let id = manifest.id();
+        if expected.is_some_and(|expected| expected != id) {
             return Err(Error::Changed);
         }
         verify_links(&manifest, self.policy, self.limits)?;
@@ -241,6 +282,9 @@ impl Catalog {
         let mut remaining = self.limits.content_bytes;
         let mut buffer = vec![0; 64 * 1024];
         for (path, spec) in &manifest.files {
+            if !with_launcher && Some(path) == manifest.launcher.as_ref() {
+                continue;
+            }
             let path = manifest.resolve(Path::new(path), self.limits)?;
             let mut file = files::open(rustix::fs::CWD, &path)?;
             protect_host(&file, &path, self.policy, false, spec.executable)?;
@@ -286,20 +330,10 @@ impl Catalog {
         if !files::same_file(&root, &current_root)? {
             return Err(Error::Changed);
         }
-        let current = files::open(&current_root, Path::new(&format!("{id}.toml")))?;
-        files::protect(&current, self.policy, false, false)?;
-        let mut final_source = String::new();
-        current
-            .take(self.limits.manifest_bytes + 1)
-            .read_to_string(&mut final_source)
-            .map_err(|_| Error::Invalid)?;
-        if Manifest::parse(&final_source, self.limits)?.id() != id {
+        if self.read_manifest(&current_root, name)?.id() != id {
             return Err(Error::Changed);
         }
-        Ok(VerifiedHost {
-            id: id.to_owned(),
-            launcher: manifest.resolve(Path::new(&manifest.launcher), self.limits)?,
-        })
+        Ok(manifest)
     }
 }
 fn protect_host(
@@ -349,3 +383,6 @@ fn verify_links(manifest: &Manifest, policy: Protection, limits: Limits) -> Resu
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

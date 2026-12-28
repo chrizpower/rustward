@@ -1,8 +1,4 @@
-use super::{
-    Result,
-    context::{Context, native_supervisor},
-    execution, proof, require, stopping,
-};
+use super::{Result, context::Context, execution, proof, require, stopping};
 use rusqlite::Connection;
 use rustward::{
     admission::{self, RunPhase, Store},
@@ -41,7 +37,13 @@ pub fn run(root: &Path) -> Result<()> {
         .ok_or("missing before record")?;
     let expected = before.identity.as_ref().ok_or("missing identity")?;
     require(!c.failed(), "storage gate closed before injection")?;
-    let mut observer = native_supervisor()?;
+    let mut observer = context.supervisor()?;
+    let run = RunId::new(&id).map_err(|e| format!("id: {e:?}"))?;
+    if observer.kind() == config::SupervisorKind::Native {
+        observer
+            .reference(&run, Some(expected))
+            .map_err(|e| format!("observe running native group: {e:?}"))?;
+    }
     let blocker = Connection::open(context.database())?;
     blocker.execute_batch("BEGIN IMMEDIATE")?;
     fs::OpenOptions::new()
@@ -51,10 +53,7 @@ pub fn run(root: &Path) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let stopped = matches!(
-            observer.observe(
-                &RunId::new(&id).map_err(|e| format!("id: {e:?}"))?,
-                Some(expected)
-            ),
+            observer.observe(&run, Some(expected)),
             Ok(Observation::Known {
                 cleanup: Cleanup::Confirmed,
                 ..

@@ -29,7 +29,7 @@ export type TaskDefinition = Task & {
     executable: string;
     working_directory: string | null;
     repository: { source: string; branch: string; directory?: string } | null;
-    credential_file: string | null;
+    credential: { name: string; delivery: 'file' | 'stdin' } | null;
     python_environment?: string;
     arguments: ({ literal: string } | { input: string })[];
     timeout: TaskTiming;
@@ -70,6 +70,7 @@ type StreamEvidence = {
   truncated: boolean | null;
 };
 type Launch = {
+  supervisor?: "native" | "systemd";
   start_state: string;
   identity: { invocation: number[]; control_group: string } | null;
   exit: { Code: number } | { Signal: number } | null;

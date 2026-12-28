@@ -87,14 +87,14 @@ flowchart TB
         Inputs["Input validation and argument mapping<br/>Implemented library"]
         Queue["Manual admission, bounded queue,<br/>and queued cancellation<br/>Implemented library"]
         Dispatch["Launch, stopping, review,<br/>and controller<br/>Implemented"]
-        Adapter["Supervision interface and systemd adapter<br/>Implemented library"]
+        Adapter["Selected supervisor"]
         Capture["Bounded per-run output capture<br/>Implemented library"]
     end
 
     DB[("Local SQLite<br/>Requests, runs, and state")]
     Prepare["External runtime preparation"]
     Runtime["Fixed code and dependencies"]
-    Systemd["systemd run supervision"]
+    Systemd["systemd or delegated cgroup v2"]
     Run["Run processes"]
     Output[("Bounded run output")]
 
@@ -136,7 +136,7 @@ requests, run state, execution identity, and review. The service uses a
 separate file store for bounded stdout and stderr.
 
 The task view shows the current validated definition, effective timing,
-credential name, ordered arguments and inputs. Submission and
+credential name and delivery method, ordered arguments and inputs. Submission and
 cancellation follow the [task controls](../README.md#configure-tasks-and-schedules).
 The header controls scheduling and dispatch independently. Schedule summaries
 distinguish global and individual pauses.
@@ -170,14 +170,13 @@ period. Admission fixes both settings. Legacy snapshots without timing fields
 have no timeout and a 30-second grace period.
 See the [dispatch and recovery tests](../tests/dispatch.rs).
 
-Each run has a transient systemd service and cgroup with optional memory, task
-count and CPU limits. Rustward checks the invocation ID and cgroup path in
-fresh snapshots before and after observation. A launcher can still be preparing
-credentials when systemd reports it running. For **Running**, Rustward checks
-the main process’s cgroup and the run’s work directory in its initial
-environment. Only the program receives `RUSTWARD_WORK_DIRECTORY`.
-After exit, the unit slice and name can identify a removed cgroup.
-Inconsistent evidence blocks cleanup.
+Dispatch records the selected supervisor. Only that supervisor can recover
+unfinished runs. Systemd uses transient units. Native reserves a delegated
+cgroup and records its identity before spawn. The child joins before it
+checks its parent. Both paths limit memory, processes and CPU. The monitor
+marks program start after spawn. **Running** requires that mark and matching
+cgroup membership. A short run can finish first. Uncertain cleanup blocks
+release.
 
 Dispatch and the emergency worker use the same stop states. The first stop
 request starts the grace period. If systemd accepts the request, Rustward
@@ -210,27 +209,24 @@ Each run uses the selected program and working directory. It gets
 a writable run directory (`runtime::WorkDirectory`) outside the prepared runtime.
 The execution account cannot bypass runtime protection. See [P03](GRAVITY.md#p03-prepare-fixed-runtimes-outside-execution).
 
-The service, private roots, and authenticated systemd user manager use the
-same non-root UID. A restart uses that same account and user manager to inspect
-retained units. Preparation uses a different UID. The service uses separate
-runtime, host, work and output roots with no path overlap. The controller checks
-the runtime and host manifest before preparation and again before launch.
-`rustward-exec` replaces the inherited environment with the controlled
-runtime path, writable run directory, locale, and time zone. It passes the
-admitted argument vector directly to the program. See the
-[launch profile](../src/supervision/profile.rs) and [launcher](../src/launcher.rs).
+Use separate accounts for preparation, service and workloads. The service
+owns private roots and uses the same UID for decryption and its optional
+systemd user manager. At boot, provision a service-owned user namespace
+mapping only the non-login workload UID and matching GID to themselves.
+Bind it at `/run/rustward/workload`. Put the numeric UID in `workload-id`
+beside it. Protect both as root. Require Landlock ABI 6, ACLs and per-run
+mount, IPC and PID namespaces. Allow writes to the run directory, private
+`/tmp` and `/dev/shm`, and `/dev/null`. Native needs a service leaf below
+a delegated parent with cpu, memory and pids enabled.
 
-A task may declare one named credential file. The admitted definition fixes
-the reference. At startup the launcher runs a pinned `systemd-creds` client
-inside the transient unit. The system credential service decrypts the file
-from the administrator-controlled directory for that task. Decrypted bytes
-go directly to a private file in the unit's volatile runtime directory.
-The launcher supplies its path to the workload. Systemd removes the directory
-on stop and Rustward checks its absence before confirming cleanup. A restored queue resolves its references after restore review.
-Runs share one UID. A task can read a credential accessible to that UID or
-disclose a value it receives. Host encryption and TPM binding protect the
-stored credential. A privileged process on the running host can capture the
-decrypted value. See [task configuration](../README.md#configure-tasks-and-schedules).
+The [launcher](../src/launcher.rs) sets a clean environment and direct
+arguments. The optional `[credential]` table requires `name` and `delivery`.
+Admission fixes both values. For `delivery = "file"`,
+the pinned client decrypts into private volatile storage. Native uses
+`/run/rustward/credentials` on tmpfs (service-owned, 0700). For `delivery = "stdin"`,
+launch intent consumes authorization before decryption. Only a successful,
+bounded response reaches stdin. Restore cannot prove an old grant unused.
+Require a new run. Trusted programs can disclose received values.
 
 ## Shared Python environments
 
@@ -322,15 +318,13 @@ files immutable while queued runs reference them. Removing a policy revokes
 its use. Key and host-key rotations use deployment-managed credential files.
 Git runs with batch authentication, strict host checks and a clean environment.
 
-Use a systemd system socket with `ListenStream=<root>/prepare.sock`,
-`Accept=yes`, `SocketUser=<execution-user>`, `SocketMode=0600`, and a finite
-`MaxConnections`. Its matching service template takes `StandardInput=socket`,
-`StandardOutput=journal`, `StandardError=journal`, `User=<preparation-user>`, and
-`ExecStart=/absolute/path/rustward repository-prepare <root> <execution-uid>`.
-Use `KillMode=control-group`, `NoNewPrivileges=yes`, and finite resource limits
-for the unit. Diagnostics go to the journal. The preparer checks the Unix peer
-UID. It stops its worker when the client disconnects, cancels, or reaches the
-five-minute preparation deadline. The run timeout includes preparation.
+A socket supervisor accepts connections on `<root>/prepare.sock` (0600,
+service UID). Pass each connected socket as stdin to
+`rustward repository-prepare <root> <execution-uid>` under the preparation
+UID. Limit connections and resources, prevent privilege gain and stop
+descendants. Systemd can use `Accept=yes` and `StandardInput=socket`.
+The preparer checks peer identity and stops work on disconnect, cancellation
+or the five-minute deadline. The run timeout includes preparation.
 
 Use one service database per checkout catalog. Upgrade the service and
 preparer together. Under the catalog lock, the preparer requests the pending

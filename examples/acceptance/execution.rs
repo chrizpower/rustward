@@ -1,6 +1,6 @@
 use super::{
     Result,
-    context::{Context, Native},
+    context::{Context, TestController},
     proof, recovery, require,
 };
 use rustward::{
@@ -54,13 +54,13 @@ pub fn admit_request(
     )?;
     Ok((key, run_id))
 }
-pub fn start(controller: &mut Native, id: &str) -> Result<()> {
+pub fn start(controller: &mut TestController, id: &str) -> Result<()> {
     require(
         matches!(controller.start_next().map_err(|e|format!("start: {e:?}"))?,Start::Preparing(actual) if actual.as_str()==id),
         "FIFO selected another run or dispatch was blocked",
     )
 }
-pub fn drive(controller: &mut Native, id: &str, timeout: Duration) -> Result<()> {
+pub fn drive(controller: &mut TestController, id: &str, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
         controller

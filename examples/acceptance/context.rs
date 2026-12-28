@@ -1,20 +1,26 @@
 use super::{Result, require};
 use rustward::{
+    config::{RunResources, SupervisorKind},
     controller::{Controller, Roots},
     dispatch::Limits,
     runtime::{self, WorkRoot},
     safety::Safety,
-    systemd::{CgroupFs, Manager, Systemd, UserBus},
+    service::SelectedSupervisor,
+    systemd::{Manager, UserBus},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-pub type Native = Controller<Systemd<UserBus, CgroupFs>>;
+pub type TestController = Controller<SelectedSupervisor>;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
+    #[serde(default)]
+    pub supervisor: SupervisorKind,
+    #[serde(default)]
+    pub credential_provider: Option<String>,
     pub version: u32,
     pub runtime_id: String,
     pub host_id: String,
@@ -89,7 +95,7 @@ impl Context {
         fs::File::open(path.parent().unwrap())?.sync_all()?;
         Ok(())
     }
-    pub fn controller(&self, safety: Safety) -> Result<Native> {
+    pub fn controller(&self, safety: Safety) -> Result<TestController> {
         let policy = runtime::Protection {
             preparation_uid: self.fixture.preparation_uid,
             execution_uid: self.fixture.execution_uid,
@@ -105,7 +111,7 @@ impl Context {
             logs: WorkRoot::open(self.root.join("logs"))
                 .map_err(|e| format!("output root: {e:?}"))?,
         };
-        let supervisor = native_supervisor()?;
+        let supervisor = self.supervisor()?;
         Controller::open(
             self.database(),
             roots,
@@ -121,11 +127,12 @@ impl Context {
         )
         .map_err(|e| format!("controller: {e:?}").into())
     }
-}
-
-pub(super) fn native_supervisor() -> Result<Systemd<UserBus, CgroupFs>> {
-    let (bus, _) = manager()?;
-    Systemd::new(bus, CgroupFs::default()).map_err(|e| format!("systemd adapter: {e:?}").into())
+    pub fn supervisor(&self) -> Result<SelectedSupervisor> {
+        Ok(SelectedSupervisor::open(
+            self.fixture.supervisor,
+            RunResources::default(),
+        )?)
+    }
 }
 
 fn validate_manager(uid: u32, expected: u32, version: &str) -> Result<()> {

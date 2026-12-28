@@ -213,7 +213,7 @@ fn serves_assets_and_bounded_operations_with_origin_checks() {
             "executable": "/synthetic/runtime/bin/report",
             "working_directory": "/synthetic/runtime",
             "repository": null,
-            "credential_file": null,
+            "credential": null,
             "arguments": [{"literal":"--name"},{"input":"name"},{"input":"count"},{"input":"enabled"}],
             "timeout": {"seconds":3600,"matches_default":true},
             "cleanup_grace": {"seconds":30,"matches_default":true},

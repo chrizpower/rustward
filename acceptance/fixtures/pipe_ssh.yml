@@ -1,0 +1,15 @@
+---
+- name: Verify the SSH account with the vaulted identity
+  hosts: fixture
+  gather_facts: false
+  tasks:
+    - name: Read the remote account name
+      ansible.builtin.raw: id -un
+      register: account
+      changed_when: false
+    - name: Confirm the remote account
+      ansible.builtin.assert:
+        that: account.stdout | trim == 'rustward-target'
+    - name: Record successful authentication
+      ansible.builtin.debug:
+        msg: PIPE_REMOTE_CONFIRMED

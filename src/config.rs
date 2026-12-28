@@ -13,13 +13,30 @@ mod service;
 pub(crate) use files::SERVICE_FILENAME_ERROR;
 pub use files::load;
 pub use schedule::Schedule;
-pub use service::{Definitions, Email, Limits, Retention, RunResources, Service, Storage};
+pub use service::{
+    Definitions, Email, Execution, Limits, Retention, RunResources, Service, Storage,
+    SupervisorKind,
+};
 
 #[derive(Debug)]
 pub struct Config {
     tasks: Vec<TaskDefinition>,
     schedules: Vec<Schedule>,
     service: Service,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Credential {
+    pub name: String,
+    pub delivery: Delivery,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Delivery {
+    File,
+    Stdin,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -35,14 +52,25 @@ struct TaskDefinition {
     working_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repository: Option<Repository>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    credential_file: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "credential_table"
+    )]
+    credential: Option<Credential>,
     arguments: Vec<ArgumentSource>,
     inputs: Vec<InputDeclaration>,
     #[serde(default = "default_timeout")]
     timeout_seconds: u32,
     #[serde(default = "default_grace_period")]
     cleanup_grace_seconds: u32,
+}
+
+fn credential_table<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Credential>, D::Error> {
+    let fields = BTreeMap::<String, String>::deserialize(input)?;
+    Credential::deserialize(serde::de::value::MapDeserializer::new(fields.into_iter())).map(Some)
 }
 
 fn default_timeout() -> u32 {
@@ -195,13 +223,11 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
                 "working_directory must be an absolute path without NUL",
             ));
         }
-        if task
-            .credential_file
-            .as_deref()
-            .is_some_and(|name| !valid_credential_name(name))
+        if let Some(credential) = &task.credential
+            && !valid_credential_name(&credential.name)
         {
             return Err(fail(
-                "credential_file must be a lowercase name of at most 64 bytes",
+                "credential.name must be a lowercase name of at most 64 bytes",
             ));
         }
         if task.timeout_seconds == 0 || task.cleanup_grace_seconds == 0 {
@@ -349,7 +375,7 @@ impl Config {
                 "executable": task.executable,
                 "working_directory": task.working_directory,
                 "repository": task.repository,
-                "credential_file": task.credential_file,
+                "credential": task.credential,
                 "arguments": task.arguments,
                 "timeout": {"seconds": task.timeout_seconds, "matches_default": task.timeout_seconds == default_timeout()},
                 "cleanup_grace": {"seconds": task.cleanup_grace_seconds, "matches_default": task.cleanup_grace_seconds == default_grace_period()},
@@ -451,7 +477,7 @@ mod tests {
             r#"
 label = "Repository report"
 executable = "/synthetic/runtime/bin/report"
-credential_file = "report-key"
+credential = {name = "report-key", delivery = "file"}
 timeout_seconds = 75
 arguments = [{input = "count"}, {literal = ""}, {input = "count"}]
 inputs = [{id = "count", type = "integer", default = 9223372036854775807}]
@@ -468,7 +494,10 @@ directory = "reports"
         let definition = &view["definition"];
         assert_eq!(view["inputs"][0]["default"], "9223372036854775807");
         assert_eq!(definition["working_directory"], serde_json::Value::Null);
-        assert_eq!(definition["credential_file"], "report-key");
+        assert_eq!(
+            definition["credential"],
+            serde_json::json!({"name":"report-key","delivery":"file"})
+        );
         assert_eq!(
             definition["repository"],
             serde_json::json!({"source":"operations","branch":"release/stable","directory":"reports"})

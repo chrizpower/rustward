@@ -1,3 +1,5 @@
+mod denials;
+mod handoff;
 mod python;
 use super::*;
 use crate::runtime::{self, Catalog, WorkRoot, host};
@@ -15,6 +17,9 @@ pub(crate) struct Native {
 }
 impl Native {
     pub(crate) fn new(host_ref: bool) -> Self {
+        Self::with_client(host_ref, false)
+    }
+    fn with_client(host_ref: bool, client: bool) -> Self {
         let base = std::env::var_os("RUSTWARD_TEST_FIXTURE_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
@@ -49,6 +54,12 @@ impl Native {
             "version=1\ndirectories=['bin']\n[files.'bin/task']\nsha256='{}'\nexecutable=true\n",
             hex::encode(Sha256::digest(b"synthetic"))
         );
+        if client {
+            source.push_str(&format!(
+                "[files.'bin/systemd-creds']\nsha256='{}'\nexecutable=true\n",
+                hex::encode(Sha256::digest(b"synthetic"))
+            ));
+        }
         if host_ref {
             source = format!("host='{host_id}'\n{source}");
         }
@@ -60,6 +71,9 @@ impl Native {
         mode(&path.join("bin"), 0o755);
         fs::write(path.join("bin/task"), b"synthetic").unwrap();
         mode(&path.join("bin/task"), 0o755);
+        if client {
+            fs::copy(path.join("bin/task"), path.join("bin/systemd-creds")).unwrap();
+        }
         fs::write(path.join("runtime.toml"), &source).unwrap();
         mode(&path.join("runtime.toml"), 0o644);
         let roots = Roots {
@@ -92,6 +106,18 @@ impl Native {
         self.task_permit(None)
     }
     fn task_permit(&self, repo: Option<&str>) -> (Session, dispatch::Permit) {
+        self.claim(
+            repo,
+            crate::config::SupervisorKind::Systemd,
+            Safety::default(),
+        )
+    }
+    fn claim(
+        &self,
+        repo: Option<&str>,
+        owner: crate::config::SupervisorKind,
+        safety: Safety,
+    ) -> (Session, dispatch::Permit) {
         let config_root = self._outer.path().join("config");
         fs::create_dir(&config_root).unwrap();
         fs::create_dir(config_root.join("tasks")).unwrap();
@@ -120,7 +146,7 @@ impl Native {
         store
             .admit(&key, &config, "task", &BTreeMap::new(), &self.id)
             .unwrap();
-        let mut session = Session::open(&self.db, Limits::default()).unwrap();
+        let mut session = Session::open_for(&self.db, Limits::default(), safety, owner).unwrap();
         session.set_paused(false).unwrap();
         let dispatch::Claim::Ready(permit) = session.claim_next().unwrap() else {
             panic!()
@@ -277,7 +303,9 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
         io::{BufRead, BufReader, Read},
         os::unix::net::UnixListener,
     };
-    for scenario in ["ok", "fetch", "storage", "changed", "invalid", "missing"] {
+    for scenario in [
+        "ok", "fetch", "storage", "changed", "invalid", "missing", "unbound",
+    ] {
         let success = scenario == "ok";
         let n = Native::new(true);
         let policy = "a".repeat(64);
@@ -288,15 +316,20 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
         let catalog = repo.join("checkouts");
         fs::create_dir_all(&catalog).unwrap();
         let selection = format!("{policy}\n{commit}\n");
+        let filename = if scenario == "unbound" {
+            "other"
+        } else {
+            "selection"
+        };
         let manifest = format!(
-            "version=1\ndirectories=['tree','tree/plays']\n[files.selection]\nsha256='{}'\n",
+            "version=1\ndirectories=['tree','tree/plays']\n[files.{filename}]\nsha256='{}'\n",
             hex::encode(Sha256::digest(&selection))
         );
         let digest = runtime::manifest_id(&manifest).unwrap();
         let tree = catalog.join(&digest);
         let cwd = tree.join("tree/plays");
         fs::create_dir_all(&cwd).unwrap();
-        fs::write(tree.join("selection"), selection).unwrap();
+        fs::write(tree.join(filename), selection).unwrap();
         fs::write(tree.join("runtime.toml"), manifest).unwrap();
         for path in [&repo, &catalog, &tree, &tree.join("tree"), &cwd] {
             mode(path, 0o755);
@@ -315,7 +348,7 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                 &tree,
                 &tree.join("tree"),
                 &cwd,
-                &tree.join("selection"),
+                &tree.join(filename),
                 &tree.join("runtime.toml"),
             ] {
                 rustix::fs::chown(path, Some(owner), None).unwrap();
@@ -349,7 +382,7 @@ fn dispatch_records_the_verified_tree_or_the_preparation_failure() {
                 let req: serde_json::Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(req["policy"], policy);
                 assert_eq!(req["branch"], "main");
-                let reply = if matches!(scenario,"ok"|"changed"|"invalid") {
+                let reply = if matches!(scenario,"ok"|"changed"|"invalid"|"unbound") {
                     writeln!(stream, "protect").unwrap();
                     let mut count = String::new();
                     BufReader::new(&stream).read_line(&mut count).unwrap();

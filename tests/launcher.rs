@@ -120,3 +120,64 @@ fn passes_only_the_declared_credential_path() {
         assert!(!run(name, directory, false).status.success());
     }
 }
+
+#[test]
+fn isolated_execution_refuses_an_untrusted_source_before_running_the_helper() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    fs::write(&source, b"synthetic").unwrap();
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let helper = bin.join("systemd-creds");
+    fs::write(&helper, "#!/bin/sh\n: > helper-ran\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = root.path();
+    let result = Command::new(env!("CARGO_BIN_EXE_rustward-exec"))
+        .current_dir(dir)
+        .env("RUNTIME_DIRECTORY", dir)
+        .args(["--isolated", "--credential-file", "sample"])
+        .arg(&source)
+        .arg(dir)
+        .arg(dir)
+        .arg(dir)
+        .args(["/usr/bin/touch", "workload-ran"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(
+        result.stderr,
+        b"Rustward could not prepare the required credential.\n"
+    );
+    assert!(result.stdout.is_empty());
+    assert!(!dir.join("helper-ran").exists());
+    assert!(!dir.join("workload-ran").exists());
+}
+
+#[test]
+fn isolation_failure_never_falls_back_to_an_unprotected_program() {
+    let root = tempfile::tempdir().unwrap();
+    let absent = root.path().join("absent");
+    let result = Command::new(env!("CARGO_BIN_EXE_rustward"))
+        .arg("check-isolation")
+        .arg(&absent)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    for (launcher, option) in [
+        (env!("CARGO_BIN_EXE_rustward-exec"), "--isolated"),
+        (env!("CARGO_BIN_EXE_rustward"), "launch-native"),
+    ] {
+        let result = Command::new(launcher)
+            .current_dir(root.path())
+            .args([option, "/runtime"])
+            .arg(&absent)
+            .args(["/usr/bin/touch", "workload-ran"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(!root.path().join("workload-ran").exists());
+    }
+}

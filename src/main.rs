@@ -34,6 +34,22 @@ fn main() -> ExitCode {
         )
         .map(|()| true),
         #[cfg(target_os = "linux")]
+        Some("check-isolation") if args.len() == 1 => {
+            rustward::launcher::check_isolation(std::path::Path::new(&args.next().unwrap()))
+                .map(|()| true)
+                .map_err(|e| format!("Isolation check failed: {e}"))
+        }
+        #[cfg(target_os = "linux")]
+        Some("launch-native") => rustward::launcher::execute(
+            std::iter::once(std::ffi::OsString::from("--isolated")).chain(args),
+        )
+        .map(|never| match never {})
+        .map_err(|error| format!("Program launch failed ({error:?})")),
+        #[cfg(target_os = "linux")]
+        Some("clean-work") if args.next().is_none() => {
+            rustward::runtime::clean_work().map(|()| true)
+        }
+        #[cfg(target_os = "linux")]
         Some("python-environment") => rustward::runtime::python::command(args).map(|()| true),
         #[cfg(target_os = "linux")]
         Some("serve") => service::Options::parse(args)

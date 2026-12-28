@@ -25,7 +25,37 @@ pub fn process_ended(value: &Value) -> Result<()> {
     let expected = value["start_time"]
         .as_str()
         .ok_or("missing process start time")?;
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+    if let Some(namespace) = value["pid_namespace"].as_str() {
+        for entry in fs::read_dir("/proc")? {
+            let dir = entry?.path();
+            if dir
+                .file_name()
+                .is_none_or(|name| name.as_encoded_bytes().iter().any(|b| !b.is_ascii_digit()))
+            {
+                continue;
+            }
+            if fs::read_link(dir.join("ns/pid")).is_ok_and(|n| n == Path::new(namespace)) {
+                let status = match fs::read_to_string(dir.join("status")) {
+                    Ok(status) => status,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                let inner = status
+                    .lines()
+                    .find_map(|l| l.strip_prefix("NSpid:"))
+                    .and_then(|s| s.split_whitespace().last())
+                    .ok_or("missing namespace PID")?;
+                if inner.parse::<u64>()? == pid {
+                    check_exit(&dir, expected)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    check_exit(Path::new(&format!("/proc/{pid}")), expected)
+}
+fn check_exit(dir: &Path, expected: &str) -> Result<()> {
+    match fs::read_to_string(dir.join("stat")) {
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 || error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) =>
@@ -121,6 +151,10 @@ pub fn case(
     state: &RunState,
     record: &Record,
 ) -> Result<()> {
+    require(
+        record.supervisor == context.fixture.supervisor,
+        "wrong supervisor",
+    )?;
     complete_success(state, record)?;
     let parent = workload(context, id, case, record)?;
     let work = context.work(id);

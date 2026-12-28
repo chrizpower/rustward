@@ -42,6 +42,9 @@ and assigns its ID.
 **Dispatch** Rustward takes a run out of the queue, reserves a slot and begins
 preparation. The run’s time limit starts here.
 
+**Supervisor** The component that starts, observes and stops the local
+processes for a run. Rustward records the supervisor at dispatch.
+
 **Execution slot** Capacity for one active run. The run holds its slot from
 dispatch through completion.
 
@@ -69,8 +72,9 @@ include a pending review and insufficient space for output.
 **Launching** Dispatch has begun. Rustward has yet to confirm a program start or
 record a result. This phase includes preparation.
 
-**Running** The program has started. Rustward has recorded neither an exit nor a
-decision to stop it.
+**Running** Rustward has confirmed that the program started and has recorded
+neither an exit nor a decision to stop it. A short run can go from Launching
+to Cleaning up if the program exits between observations.
 
 **Cleaning up** The run has a result. Rustward still needs to finish work such
 as stopping processes or saving output.
@@ -141,8 +145,8 @@ number of missed occurrences can be zero or unknown.
 
 ## Is it safe to continue?
 
-**Local cleanup** Rustward confirms the local service for this run has ended,
-its processes have stopped and any private credential directory is gone.
+**Local cleanup** Rustward confirms that all local processes for this run have stopped
+and any private credential directory is gone.
 
 **External work** Activity or effects outside the processes Rustward supervises,
 such as a remote backup. The external outcome is what actually changed.
@@ -196,8 +200,12 @@ started before reporting Running.
 it into several arguments. A literal supplies its own value. Each input
 reference supplies one argument, even when the same input appears twice.
 
-**Task credential** A secret supplied to the program through a named file. The
-run keeps the name and reads the current secret at startup.
+**Task credential** A secret named by the task. Admission fixes the name and
+delivery method. Dispatch uses the current value.
+
+**One-time delivery** Rustward consumes the run’s authorization before
+decryption and supplies one stream on standard input. A failed delivery for
+run #42 requires a new run. The program can still copy or reuse the value.
 
 ## Which settings and files apply?
 
@@ -265,6 +273,9 @@ product managers and developers one vocabulary. The definitions preserve
 the distinctions from the November interviews and the December decisions on
 shared Python environments, run numbers, timing, checkouts and program start.
 The cleanup timer measures the observed wait and starts again after recovery.
+
+On 27 December 2026 the user approved the supervisor and credential terms
+to distinguish delivery from use and dispatch from admission.
 
 See [Gravity](GRAVITY.md) for accepted policy, [architecture](ARCHITECTURE.md)
 for implementation status and [console design](DESIGN.md) for presentation.

@@ -22,9 +22,12 @@ mod emergency;
 mod failures;
 mod lifecycle;
 pub(crate) mod native;
+mod setup;
 
 #[derive(Default)]
 struct State {
+    kind: crate::config::SupervisorKind,
+    pipes: Vec<RunId>,
     launches: Vec<Launch>,
     references: Vec<(String, Option<ExecutionIdentity>)>,
     profiles: Vec<Profile>,
@@ -63,6 +66,29 @@ fn known(ended: bool) -> Observation {
     }
 }
 impl Supervisor for Fake {
+    fn kind(&self) -> crate::config::SupervisorKind {
+        self.0.lock().unwrap().kind
+    }
+    fn reserve(&mut self, _: &RunId) -> Result<Option<ExecutionIdentity>, supervision::Error> {
+        Ok((self.kind() == crate::config::SupervisorKind::Native).then(identity))
+    }
+    fn start_pipe(
+        &mut self,
+        launch: &Launch,
+        profile: Option<&Profile>,
+        output: Output<'_>,
+        input: crate::credentials::pipe::Input,
+    ) -> Result<StartOutcome, supervision::Error> {
+        use std::io::Read;
+        let mut reader = input.into_reader();
+        let mut byte = [0];
+        reader.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [42]);
+        assert_eq!(reader.read(&mut byte).unwrap(), 0);
+        self.0.lock().unwrap().pipes.push(launch.run_id.clone());
+        self.start_controlled(launch, profile.unwrap(), output)
+    }
+
     fn reference(
         &mut self,
         id: &RunId,
@@ -275,12 +301,7 @@ impl Fixture {
             .unwrap()
     }
     pub(crate) fn ended(&self, id: &str) {
-        self.fake
-            .0
-            .lock()
-            .unwrap()
-            .observations
-            .insert(id.into(), known(true));
+        self.fake.finish(id);
     }
 }
 fn until(mut condition: impl FnMut() -> bool) {
@@ -301,4 +322,85 @@ fn completed(controller: &mut Controller<Fake>, id: &str) {
         controller.tick(Instant::now()).unwrap();
         controller.run_state(id).unwrap().unwrap().phase == RunPhase::Completed
     });
+}
+
+struct SyntheticProvider(Roots);
+
+impl Preparation for SyntheticProvider {
+    fn select_python(&self, name: &str) -> dispatch::PythonSelection {
+        self.0.select_python(name)
+    }
+
+    fn prepare(&self, permit: dispatch::Permit, limit: u64, registry: &Registry) -> Prepared {
+        use std::os::unix::process::ExitStatusExt;
+        self.0
+            .prepare_with(permit, limit, registry, |credential, _, cancelled| {
+                assert_eq!(credential.name(), "sample");
+                assert!(!cancelled());
+                let (pending, mut writer) = crate::credentials::pipe::channel().unwrap();
+                writer.write_all(&[42]).unwrap();
+                drop(writer);
+                Ok(pending
+                    .finish(std::process::ExitStatus::from_raw(0))
+                    .unwrap())
+            })
+    }
+
+    fn remove_expired_files(&self, id: &RunId) -> Result<(), admission::Error> {
+        self.0.remove_expired_files(id)
+    }
+
+    fn recover(&self, id: &RunId, limit: u64) -> Result<capture::Report, capture::CaptureError> {
+        self.0.recover(id, limit)
+    }
+}
+
+impl Fake {
+    pub(crate) fn controller_for(
+        &self,
+        path: &Path,
+        roots: Roots,
+        limits: Limits,
+        safety: Safety,
+        kind: crate::config::SupervisorKind,
+    ) -> Result<Controller<Self>, String> {
+        {
+            let mut state = self.0.lock().unwrap();
+            state.kind = kind;
+            state.uid = Some(roots.runtimes.execution_uid());
+        }
+        let session =
+            Session::open_for(path, limits, safety.clone(), kind).map_err(|e| format!("{e:?}"))?;
+        Controller::from_parts(
+            session,
+            self.clone(),
+            Arc::new(SyntheticProvider(roots)),
+            safety,
+        )
+        .map_err(|e| format!("{e:?}"))
+    }
+
+    pub(crate) fn starts(&self) -> Vec<(Launch, Profile, bool)> {
+        let state = self.0.lock().unwrap();
+        state
+            .launches
+            .iter()
+            .zip(&state.profiles)
+            .map(|(launch, profile)| {
+                (
+                    launch.clone(),
+                    profile.clone(),
+                    state.pipes.contains(&launch.run_id),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn finish(&self, id: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .observations
+            .insert(id.into(), known(true));
+    }
 }

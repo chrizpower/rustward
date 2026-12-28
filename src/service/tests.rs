@@ -57,6 +57,13 @@ fn submission_retry_keeps_the_run_and_shutdown_drains_active_runs() {
     ok(service.request(Request::Resume));
     assert!(!service.step().unwrap());
     started(&mut service.controller, &fixture);
+    service.step().unwrap();
+    service.publish_metrics();
+    assert!(
+        telemetry
+            .scrape()
+            .contains("rustward_dispatch_state{state=\"execution_capacity\"} 1")
+    );
     ok(service.request(Request::Shutdown));
     assert_eq!(
         ok(service.request(Request::Submit {
@@ -193,7 +200,7 @@ fn startup_checks_private_state_and_prepared_runtime() {
     fs::remove_file(path.with_extension("duplicate")).unwrap();
     options.runtime_id = native.id.clone();
     let fixture = Fixture::new();
-    let mut service = open(options, protection, |path, roots, limits, _, safety| {
+    let (mut service, _) = open(options, protection, |path, roots, limits, _, safety| {
         assert_eq!(roots.logs.path(), base.join("logs"));
         assert_eq!(limits.log_bytes_per_run, 10 * 1024 * 1024);
         Ok(fixture.controller_at(path, limits, safety))
@@ -452,7 +459,11 @@ fn reload_preserves_active_schedules_after_invalid_candidate() {
     );
     assert_eq!(ok(daemon.request(request_history())), prior);
     fs::write(&schedule, valid).unwrap();
-    for change in ["[limits]\nqueued_runs=1", "[run_resources]\ntasks_max=32"] {
+    for change in [
+        "[execution]\nsupervisor='native'",
+        "[limits]\nqueued_runs=1",
+        "[run_resources]\ntasks_max=32",
+    ] {
         fs::write(&path, format!("{settings}\n{change}\n")).unwrap();
         assert!(
             matches!(daemon.request(Request::Reload), Response::Error(message) if message == "InvalidConfiguration")
@@ -516,3 +527,6 @@ fn reload_preserves_active_schedules_after_invalid_candidate() {
 }
 
 mod telemetry;
+
+mod startup;
+mod switch;

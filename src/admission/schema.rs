@@ -144,3 +144,26 @@ pub(super) fn migrate_admission_time(transaction: &Transaction<'_>) -> Result<()
         )
         .map_err(storage)
 }
+
+pub(super) fn supervisor(transaction: &Transaction<'_>) -> Result<(), Error> {
+    transaction
+        .execute_batch(
+            "ALTER TABLE dispatch_control ADD COLUMN supervisor TEXT
+         CHECK(supervisor IN ('systemd','native'));
+         ALTER TABLE launches ADD COLUMN supervisor TEXT NOT NULL DEFAULT 'systemd'
+         CHECK(supervisor IN ('systemd','native'));
+         ALTER TABLE launches ADD COLUMN start_possible INTEGER NOT NULL DEFAULT 1
+         CHECK(start_possible IN (0,1) AND
+             (start_possible=1 OR (invocation IS NULL AND start_state IN ('intent','rejected'))));
+         CREATE TRIGGER launch_start_possible BEFORE UPDATE OF start_possible ON launches
+         WHEN NEW.start_possible < OLD.start_possible BEGIN
+             SELECT RAISE(ABORT,'cannot reset launch evidence');
+         END;
+         CREATE TRIGGER launch_supervisor_immutable BEFORE UPDATE OF supervisor ON launches
+         WHEN NEW.supervisor IS NOT OLD.supervisor BEGIN
+             SELECT RAISE(ABORT,'cannot transfer an execution');
+         END;
+         PRAGMA user_version=14;",
+        )
+        .map_err(storage)
+}

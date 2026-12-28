@@ -1,0 +1,10 @@
+#!/bin/sh
+exec "${0%/*}/bin/python3" -I -B -c '
+import stat, os, sys
+if not stat.S_ISFIFO(os.fstat(0).st_mode):
+    sys.exit(1)
+password = sys.stdin.buffer.read(65)
+if len(password) != 64 or password.strip(b"0123456789abcdef"):
+    sys.exit(1)
+sys.stdout.buffer.write(password)
+'

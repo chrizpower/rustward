@@ -10,6 +10,7 @@ import sys
 import sysconfig
 
 from manifest import copy_tree, host_manifest, source, tree_manifest
+from fixtures.host_credential import PROVIDER
 
 
 def write(path, value):
@@ -25,6 +26,15 @@ def identify(tool, kind, path):
     if len(identity) != 64 or any(char not in "0123456789abcdef" for char in identity):
         raise ValueError("invalid manifest identity")
     return identity
+
+
+def install_credential_client(stage, executable):
+    client = stage / "bin/systemd-creds-host"
+    shutil.copyfile(executable, client)
+    client.chmod(0o755)
+    wrapper = stage / "bin/systemd-creds"
+    write(wrapper, '#!/bin/sh\nexec "${0%/*}/python3" -I -B "${0%/*}/../host_credential.py" "$@"\n')
+    wrapper.chmod(0o755)
 
 
 def configuration(root, runtime, remote=False, directory="configuration"):
@@ -55,7 +65,9 @@ def configuration(root, runtime, remote=False, directory="configuration"):
         arguments += [{"input": name} for name in ("text", "count", "enabled")]
         arguments = ",".join("{" + ",".join(f"{key}={json.dumps(value)}"
                             for key, value in argument.items()) + "}" for argument in arguments)
-        credential = "credential_file='fixture-vault'\n" if name == "remote-playbook" else ""
+        credential = "credential.name='fixture-vault'\ncredential.delivery='file'\n" if name == "remote-playbook" else ""
+        if script == "remote.py" and mode:
+            credential = "credential.name='fixture-ssh'\ncredential.delivery='file'\n"
         write(definitions / "tasks" / f"{name}.toml",
               f"label={json.dumps(name)}\nexecutable={json.dumps(str(runtime / 'bin/python3'))}\n"
               f"working_directory={json.dumps(str(runtime))}\narguments=[{arguments}]\n"
@@ -116,17 +128,17 @@ def prepare(root, tools, user, revision, remote=False):
     if not packages.exists():
         packages.mkdir(mode=0o755)
     copy_tree(Path("/usr/lib/python3/dist-packages"), packages / "dist-packages")
-    programs = ["mkdir", "chmod", "rm", "sleep", "cat", "systemd-creds"]
-    if remote:
-        programs += ["ssh", "sftp"]
+    programs = ["mkdir", "chmod", "rm", "sleep", "cat"]
+    programs += ["ssh", "sftp", "ssh-agent", "ssh-add"]
     for name in programs:
         shutil.copyfile(Path("/usr/bin") / name, stage / "bin" / name)
         (stage / "bin" / name).chmod(0o755)
+    install_credential_client(stage, "/usr/bin/systemd-creds")
     for path in sorted((Path(__file__).parent / "fixtures").iterdir()):
         if path.is_dir():
             continue
         shutil.copyfile(path, stage / path.name)
-        (stage / path.name).chmod(0o644)
+        (stage / path.name).chmod(0o755 if path.name == "vault_stdin" else 0o644)
     (stage / "collections").mkdir(mode=0o755)
     host = root / "host.pending.toml"
     write(host, source(host_manifest(stage, tools / "rustward-exec")))
@@ -146,11 +158,12 @@ def prepare(root, tools, user, revision, remote=False):
     packages = subprocess.run(["/usr/bin/dpkg-query", "-W",
                                "-f=${binary:Package}\t${Version}\n"], check=True,
                               capture_output=True, text=True).stdout
-    fixture = {"version": 1, "runtime_id": runtime_id, "host_id": host_id,
+    fixture = {"version": 1, "supervisor": os.environ.get("RUSTWARD_ACCEPTANCE_SUPERVISOR", "systemd"), "runtime_id": runtime_id, "host_id": host_id,
                "preparation_uid": 0, "execution_uid": account.pw_uid,
                "source_revision": revision, "packages": packages,
                "python_version": sys.version, "ansible_version": ansible}
     write(root / "fixture.json", json.dumps(fixture, sort_keys=True, indent=2) + "\n")
+    fixture["credential_provider"] = PROVIDER
     return fixture
 
 

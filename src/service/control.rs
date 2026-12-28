@@ -168,6 +168,28 @@ pub fn call(name: &str, input: impl Read, mut output: impl Write) -> io::Result<
     Ok(matches!(response, Response::Ok(_)))
 }
 
+pub(super) fn serve<S: super::Supervisor + Clone + Send + 'static>(
+    service: super::Service<S>,
+    listener: UnixListener,
+    stop: &std::sync::atomic::AtomicBool,
+    web: Option<super::web::Web>,
+) -> Result<(), String> {
+    use super::{Event, run};
+    let observations = service.safety.telemetry().cloned();
+    let result = run(service, listener, stop, web.as_ref());
+    if let Some(telemetry) = observations {
+        telemetry.log(
+            Event::new("service_stopped", "service").reason(if result.is_ok() {
+                "drained"
+            } else {
+                "failed"
+            }),
+        );
+        telemetry.flush();
+    }
+    result
+}
+
 pub(super) fn idle() {
     thread::sleep(Duration::from_millis(20));
 }

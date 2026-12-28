@@ -1,5 +1,3 @@
-//! The launcher preserves the admitted command arguments. For a credential run,
-//! the controller prefixes the credential name, source, and unit directory.
 use crate::supervision::{Error, Profile};
 use std::{
     ffi::OsString,
@@ -8,11 +6,39 @@ use std::{
     process::Command,
 };
 
+pub(crate) fn arguments<'a>(
+    launch: &'a crate::supervision::Launch,
+    profile: &'a Profile,
+    directory: Option<&'a str>,
+) -> Result<Vec<&'a str>, &'static [u8]> {
+    let mut args = Vec::new();
+    if let Some(credential) = &launch.credential_file {
+        credential.check_source()?;
+        args.extend([
+            "--credential-file",
+            credential.name(),
+            credential.source(),
+            directory.ok_or(b"Missing credential directory.\n".as_slice())?,
+        ]);
+    }
+    if let Some(path) = profile.python_environment() {
+        args.extend(["--python-environment", path]);
+    }
+    args.extend([
+        profile.runtime_directory(),
+        profile.work_directory(),
+        &launch.executable,
+    ]);
+    args.extend(launch.arguments.iter().map(String::as_str));
+    Ok(args)
+}
+
 fn command(
     arguments: impl Iterator<Item = OsString>,
     credential_directory: Option<&Path>,
 ) -> Result<Command, Error> {
     let mut arguments = arguments.peekable();
+    let isolated = arguments.next_if(|arg| arg == "--isolated").is_some();
     let credential = if arguments
         .next_if(|arg| arg == "--credential-file")
         .is_some()
@@ -66,14 +92,22 @@ fn command(
             .mode(0o400)
             .open(&path)
             .map_err(|_| Error::Credential)?;
-        let status = Command::new(Path::new(&runtime).join("bin/systemd-creds"))
-            .env_clear()
-            .args(["--user", "--newline=no", "decrypt"])
-            .arg(format!("--name={name}"))
-            .arg(source)
-            .arg("-")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+        let mut provider = if isolated {
+            let encrypted = crate::credentials::provider::source(Path::new(&source))?;
+            crate::credentials::provider::command(Path::new(&runtime), &name, encrypted)
+        } else {
+            let mut legacy = Command::new(Path::new(&runtime).join("bin/systemd-creds"));
+            legacy
+                .env_clear()
+                .args(["--user", "--newline=no", "decrypt"])
+                .arg(format!("--name={name}"))
+                .arg(source)
+                .arg("-")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            legacy
+        };
+        let status = provider
             .stdout(output)
             .status()
             .map_err(|_| Error::Credential)?;
@@ -84,11 +118,31 @@ fn command(
     }
     Ok(command)
 }
+pub fn check_isolation(path: &Path) -> std::io::Result<()> {
+    crate::isolation::check(path)
+}
+
 pub fn execute(
     arguments: impl Iterator<Item = OsString>,
 ) -> Result<std::convert::Infallible, Error> {
+    let mut args = arguments.peekable();
+    let isolated = args.peek().is_some_and(|arg| arg == "--isolated");
     let directory = std::env::var_os("RUNTIME_DIRECTORY");
-    let _ = command(arguments, directory.as_deref().map(Path::new))?.exec();
+    let mut program = command(args, directory.as_deref().map(Path::new))?;
+    if isolated {
+        let path = |name: &str| {
+            program
+                .get_envs()
+                .find(|(key, _)| key == &name)
+                .and_then(|(_, v)| v)
+                .map(std::path::PathBuf::from)
+        };
+        let work = path("RUSTWARD_WORK_DIRECTORY").ok_or(Error::InvalidRequest)?;
+        let credential = path("RUSTWARD_CREDENTIAL_FILE");
+        return crate::isolation::run(program, &work, credential.as_deref())
+            .map_err(|_| Error::Unavailable);
+    }
+    let _ = program.exec();
     Err(Error::Unavailable)
 }
 #[cfg(test)]

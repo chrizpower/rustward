@@ -1,4 +1,4 @@
-"""Exercise dispatch-time Git selection through SSH and the systemd task unit."""
+"""Exercise dispatch-time Git selection through SSH."""
 from contextlib import ExitStack
 import hashlib
 import json
@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 
 from pilot_alerts import stop
+import repository_activation
 from prepare import create_root
 from python_wheel import make_wheel
 from service_case import control, require, wait_for
@@ -24,7 +25,21 @@ def prepare_accounts():
     checked("useradd", "--create-home", "--shell", "/bin/sh", "--password", "", "git-reader")
 
 
-def run(root, tools, account, fixture, user_command):
+def systemd_preparer(stack, repository, tools, account, publisher):
+    units = Path("/run/systemd/system")
+    socket = units / "repository-test.socket"
+    template = units / "repository-test@.service"
+    socket.write_text(f"[Socket]\nListenStream={repository}/prepare.sock\nAccept=yes\n"
+                      f"SocketUser={account.pw_name}\nSocketMode=0600\nRemoveOnStop=yes\n")
+    template.write_text(f"[Service]\nUser={publisher.pw_name}\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\n"
+                        f"ExecStart={tools}/rustward repository-prepare {repository} {account.pw_uid}\n")
+    checked("systemctl", "daemon-reload")
+    checked("systemctl", "start", socket.name)
+    stack.callback(checked, "systemctl", "stop", socket.name)
+    return lambda: checked("journalctl", "-b", "-u", "repository-test@*", "-o", "cat", "--no-pager")
+
+
+def run(root, tools, account, fixture, user_command, *, preparation_parent=None):
     case = root / "repository-case"
     create_root(case, account)
     repository = root / "task-repositories"
@@ -35,7 +50,8 @@ def run(root, tools, account, fixture, user_command):
         os.chown(path, publisher.pw_uid, publisher.pw_gid)
 
     directory(repository, 0o750)
-    os.chown(repository,publisher.pw_uid,account.pw_gid)
+    os.chown(repository, publisher.pw_uid, account.pw_gid)
+    repository_activation.allow_traversal(repository, pwd.getpwnam("rustward-workload").pw_uid)
     for name in ("sources", "credentials", "cache", "checkouts"):
         directory(repository / name, 0o755 if name == "checkouts" else 0o700)
     credentials = repository / "credentials"
@@ -66,6 +82,9 @@ def run(root, tools, account, fixture, user_command):
         "    try: action()\n    except PermissionError: pass\n"
         "    else: raise RuntimeError('checkout permits writes')\n"
         f"assert not os.access({str(credentials / 'deploy')!r}, os.R_OK)\n"
+        f"assert os.access({str(repository)!r}, os.X_OK)\n"
+        f"assert not os.access({str(repository)!r}, os.R_OK)\n"
+        f"assert not os.access({str(repository)!r}, os.W_OK)\n"
         "(work/'observed').write_text(content)\n"
         "if sys.argv[1]=='hold':\n"
         "    while not (work/'release').exists(): time.sleep(.05)\n"
@@ -92,18 +111,16 @@ def run(root, tools, account, fixture, user_command):
               "identity='deploy'\nknown_hosts='pins'\n")
     digest = hashlib.sha256(policy.encode()).hexdigest()
     (repository / "sources" / digest).write_text(policy)
-    units = Path("/run/systemd/system")
-    socket = units / "repository-test.socket"
-    template = units / "repository-test@.service"
-    socket.write_text(f"[Socket]\nListenStream={repository}/prepare.sock\nAccept=yes\n"
-                      f"SocketUser={account.pw_name}\nSocketMode=0600\nRemoveOnStop=yes\n")
-    template.write_text(f"[Service]\nUser={publisher.pw_name}\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\n"
-                        f"ExecStart={tools}/rustward repository-prepare {repository} {account.pw_uid}\n")
+    supervisor = fixture["supervisor"]
+    require(supervisor in ("systemd", "native"), "unknown test supervisor")
+    require(supervisor != "native" or preparation_parent is not None,
+            "native acceptance needs a separate Git preparation cgroup")
     runtime = root / "runtimes" / fixture["runtime_id"]
     config = case / "rustward.toml"
     config.write_text(f"version=2\n[repository_sources]\noperations='{digest}'\n"
                       "[storage]\nstate_database='state/state.db'\nlog_directory='logs'\n"
-                      "[limits]\nactive_runs=2\n")
+                      "[limits]\nactive_runs=2\n"
+                      + ("[execution]\nsupervisor='native'\n" if supervisor == "native" else ""))
     (case / "tasks").mkdir()
     (case / "schedules").mkdir()
     for task in ("hold", "play", "check-one", "check-two", "check-three"):
@@ -144,9 +161,12 @@ def run(root, tools, account, fixture, user_command):
         log = stack.enter_context((root / "evidence/repository-service.log").open("w"))
         sshd = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", ssh], stderr=log)
         stack.callback(stop, sshd)
-        checked("systemctl", "daemon-reload")
-        checked("systemctl", "start", socket.name)
-        stack.callback(checked, "systemctl", "stop", socket.name)
+        if preparation_parent is None:
+            messages = systemd_preparer(stack, repository, tools, account, publisher)
+        else:
+            messages = stack.enter_context(repository_activation.activate(
+                Path(preparation_parent), repository, exe, account, publisher, root / "evidence"))
+
         def start_service():
             service = subprocess.Popen(user_command(account, [exe, "serve", config, "git-case",
                 root / "runtimes", root / "hosts", case / "work", fixture["runtime_id"],
@@ -168,7 +188,7 @@ def run(root, tools, account, fixture, user_command):
             if request("status", run_id=first)["phase"] == "Completed":
                 with sqlite3.connect(case / "state/state.db") as db:
                     reasons = db.execute("SELECT launch_failure,repository_failure,repository_commit FROM launches WHERE run_id=?", (first,)).fetchone()
-                journal = checked("journalctl", "-b", "-u", "repository-test@*", "--no-pager", "-n", "30")
+                journal = "\n".join(messages().splitlines()[-30:])
                 raise RuntimeError(f"The run ended before reading revision B: {reasons}; {journal}")
             return False
         wait_for(observed, "Git task did not read B", timeout=60)
@@ -180,8 +200,7 @@ def run(root, tools, account, fixture, user_command):
             require((case / "work" / run_id / "observed").read_text() == "B", "warm checkout changed")
         traffic = int(Path("/sys/class/net/lo/statistics/rx_bytes").read_text()) - before
         def fetch_count():
-            journal = checked("journalctl", "-u", "repository-test@*", "-o", "cat", "--no-pager")
-            return journal.splitlines().count("repository fetch")
+            return messages().splitlines().count("repository fetch")
 
         fetches = fetch_count()
         require(fetches == 4 and traffic > 0, "warm dispatch did not refresh the remote")
@@ -349,4 +368,8 @@ def run(root, tools, account, fixture, user_command):
         require((rows[first], rows[second], rows[rejected]) == (b, c, None), "wrong durable Git selections")
         require(len(list((repository / "cache").iterdir())) == 1, "duplicate Git cache")
         require(published() == {b}, "failed fetch changed checkouts")
-        (root / "evidence/repositories.json").write_text(json.dumps({"status":"passed","commits":[b,c],"warm_fetches":fetches-1,"warm_loopback_rx_bytes":traffic})+"\n")
+    (root / "evidence/repositories.json").write_text(json.dumps({
+        "status": "passed", "commits": [b, c], "warm_fetches": fetches - 1,
+        "warm_loopback_rx_bytes": traffic, "supervisor": supervisor,
+        "activation": "systemd" if preparation_parent is None else "socket",
+    }) + "\n")

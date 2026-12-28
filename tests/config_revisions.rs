@@ -132,3 +132,70 @@ fn changing_a_source_mapping_only_affects_new_admissions() {
     assert_eq!(rows[0].1, rows[1].1);
     assert_eq!(rows[0].2, rows[1].2);
 }
+
+#[test]
+fn delivery_is_admitted_but_supervisor_selection_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for folder in ["tasks", "schedules"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    let database = root.join("state.db");
+    let mut store = Store::open(&database).unwrap();
+    let db = Connection::open(database).unwrap();
+    let settings = root.join("rustward.toml");
+    let task = root.join("tasks/sample.toml");
+    let mut record = |kind: &str, fields: &str| {
+        fs::write(
+            &settings,
+            format!("{SERVICE}\n[execution]\nsupervisor='{kind}'"),
+        )
+        .unwrap();
+        fs::write(&task, format!("{TASK}{fields}")).unwrap();
+        let config = load(&settings).unwrap();
+        let key = store.issue_key().unwrap();
+        store
+            .admit(&key, &config, "sample", &Default::default(), "runtime")
+            .unwrap();
+        db.query_row("SELECT task_revision,config_revision,task_snapshot FROM runs ORDER BY sequence DESC LIMIT 1",[],|row|Ok((row.get::<_,Vec<u8>>(0)?,row.get::<_,Vec<u8>>(1)?,row.get::<_,Vec<u8>>(2)?))).unwrap()
+    };
+    let file = "[credential]\nname='vault'\ndelivery='file'";
+    let stdin = "[credential]\nname='vault'\ndelivery='stdin'";
+    for (fields, delivery) in [("", None), (file, Some("file")), (stdin, Some("stdin"))] {
+        let result = record("systemd", fields);
+        assert_eq!(result, record("native", fields));
+        let snapshot: serde_json::Value = serde_json::from_slice(&result.2).unwrap();
+        assert!(snapshot.get("supervisor").is_none());
+        assert!(snapshot.get("credential_file").is_none());
+        assert!(snapshot.get("credential_pipe").is_none());
+        assert_eq!(
+            snapshot.get("credential"),
+            delivery
+                .map(|method| serde_json::json!({"name":"vault","delivery":method}))
+                .as_ref()
+        );
+    }
+    let file = record("native", file);
+    let stdin = record("native", stdin);
+    assert_ne!(file.0, stdin.0);
+    assert_ne!(file.1, stdin.1);
+    for invalid in [
+        "credential_file='vault'",
+        "credential_pipe='vault'",
+        "credential='vault'",
+        "credential=['vault','file']",
+        "[credential]",
+        "[credential]\nname='vault'",
+        "[credential]\ndelivery='file'",
+        "[credential]\nname='vault'\ndelivery='pipe'",
+        "[credential]\nname='vault'\ndelivery={file={}}",
+        "[credential]\nname='vault'\ndelivery='STDIN'",
+        "[credential]\nname='vault'\ndelivery='stdin'\npath='/tmp/test'",
+        "[credential]\nname='../vault'\ndelivery='stdin'",
+        "[credential]\nname=''\ndelivery='file'",
+        "[credential]\nname='vault'\ndelivery='file'\ndelivery='stdin'",
+    ] {
+        fs::write(&task, format!("{TASK}{invalid}")).unwrap();
+        assert!(load(&settings).is_err(), "{invalid}");
+    }
+}

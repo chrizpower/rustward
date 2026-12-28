@@ -20,6 +20,9 @@ pub(super) struct Prepared {
     pub failure: Option<Failure>,
 }
 pub(super) trait Preparation: Send + Sync + 'static {
+    fn revoke(&self, _: &crate::supervision::RunId) -> Result<(), runtime::Error> {
+        Ok(())
+    }
     fn select_python(&self, _: &str) -> PythonSelection {
         Err(runtime::Error::Missing)
     }
@@ -86,7 +89,7 @@ impl Roots {
             .symlink_metadata()
             .map_err(|_| runtime::Error::Missing)?
             .uid();
-        if publisher == 0 {
+        if publisher == 0 || Some(publisher) == self.runtimes.workload_uid {
             return Err(runtime::Error::Unsafe);
         }
         let protection = runtime::Protection {
@@ -124,7 +127,7 @@ impl Roots {
             .transpose()
     }
 
-    fn verify(&self, permit: &mut Permit) -> Result<(PathBuf, PathBuf), runtime::Error> {
+    fn verify(&self, permit: &mut Permit) -> Result<(PathBuf, Option<PathBuf>), runtime::Error> {
         let runtime = self.runtimes.verify(permit.runtime_id())?;
         let host_id = runtime.host_id().ok_or(runtime::Error::Invalid)?;
         if let Some(repo) = &mut permit.repository {
@@ -171,16 +174,33 @@ impl Roots {
         } else {
             runtime.check_program(permit.launch())?;
         }
-        let host = self.hosts.verify(host_id)?;
-        Ok((runtime.path().to_owned(), host.launcher().to_owned()))
-    }
-}
-impl Preparation for Roots {
-    fn select_python(&self, name: &str) -> PythonSelection {
-        runtime::python::Selection::active(&self.python_catalog(name)?)
+        if permit.pipe.is_some() {
+            runtime.check_executable(&runtime.path().join("bin/systemd-creds"))?;
+        }
+        let launcher = match permit.supervisor {
+            crate::config::SupervisorKind::Systemd => {
+                Some(self.hosts.verify(host_id)?.launcher().to_owned())
+            }
+            crate::config::SupervisorKind::Native => {
+                self.hosts.verify_native(host_id)?;
+                None
+            }
+        };
+        Ok((runtime.path().to_owned(), launcher))
     }
 
-    fn prepare(&self, permit: Permit, limit: u64, registry: &Registry) -> Prepared {
+    pub(super) fn prepare_with(
+        &self,
+        permit: Permit,
+        limit: u64,
+        registry: &Registry,
+        deliver: impl FnOnce(
+            &crate::supervision::CredentialFile,
+            &Profile,
+            &dyn Fn() -> bool,
+        )
+            -> Result<crate::credentials::pipe::Input, crate::supervision::Error>,
+    ) -> Prepared {
         let mut result = Prepared {
             permit,
             capture: None,
@@ -234,11 +254,11 @@ impl Preparation for Roots {
             }
             let (path, launcher) = self.verify(&mut result.permit)?;
             let work = self.work.create(&result.permit.launch().run_id)?;
-            let mut profile = Profile::with_launcher(
+            let mut profile = Profile::build(
                 self.runtimes.execution_uid(),
                 &path,
                 work.path(),
-                &launcher,
+                launcher.as_deref(),
             )
             .map_err(|_| runtime::Error::Command)?;
             if let Some(python) = &python {
@@ -291,7 +311,44 @@ impl Preparation for Roots {
             }
             result.failure = Some(Failure::Runtime(error.into()));
         }
+        if result.failure.is_none()
+            && let Some(credential) = &result.permit.pipe
+        {
+            let id = result.permit.launch().run_id.as_str();
+            let cancelled = || {
+                registry.stop_requested(id)
+                    || result
+                        .permit
+                        .deadline
+                        .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+            };
+            result.permit.input =
+                match deliver(credential, result.profile.as_ref().unwrap(), &cancelled) {
+                    Ok(input) => Some(input),
+                    Err(crate::supervision::Error::CleanupPending) => {
+                        registry.safety.fail();
+                        None
+                    }
+                    Err(_) => None,
+                };
+        }
         result
+    }
+}
+impl Preparation for Roots {
+    fn revoke(&self, id: &crate::supervision::RunId) -> Result<(), runtime::Error> {
+        self.work.check()?;
+        crate::isolation::namespace::revoke(&self.work.path().join(id.as_str()))
+            .map_err(|_| runtime::Error::WorkStorage)
+    }
+    fn select_python(&self, name: &str) -> PythonSelection {
+        runtime::python::Selection::active(&self.python_catalog(name)?)
+    }
+
+    fn prepare(&self, permit: Permit, limit: u64, registry: &Registry) -> Prepared {
+        self.prepare_with(permit, limit, registry, |credential, profile, cancelled| {
+            crate::credentials::provider::deliver(credential, profile, cancelled)
+        })
     }
     fn remove_expired_files(
         &self,

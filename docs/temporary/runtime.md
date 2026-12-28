@@ -114,11 +114,51 @@ identity. Root and child replacement are detected. Setup failure can leave
 partial evidence. Dropping a handle never deletes data.
 
 The writable run directory is outside the catalog and separate from the
-working directory. It separates run data but cannot protect tasks from
-other tasks running as the same user. Age-based retention removes writable
+working directory. During launch, the service grants a temporary ACL to the
+workload UID. The per-run mount namespace hides other run directories. Revoke
+the ACL after local cleanup. Age-based retention removes writable
 run directories for eligible runs. During dispatch, storage errors in these
 directories set the shared failure gate.
 Invalid or reused paths record a definite pre-launch failure.
+
+## Linux host preparation
+
+Use three separate non-login accounts for preparation, service and workloads.
+Give only the service account access to private state, output, control sockets,
+encrypted task sources and cgroup delegation. Keep private preparation files
+inaccessible to both other accounts. Give the workload read access to prepared
+code and traversal to published checkouts. Place roots outside private scratch
+mounts. Use a dedicated workload group whose numeric ID equals the workload
+UID. Grant no supplementary groups. Concurrency changes require no new UID.
+
+At boot, a host administrator prepares a root-owned `/run/rustward` on tmpfs.
+Create a child user namespace as the unprivileged service account. From
+the parent namespace, map the workload ID to itself, one entry in each of
+`uid_map` and `gid_map`. Permit clearing supplementary groups. Bind the user
+namespace handle at `/run/rustward/workload` before the creator exits.
+Write the decimal ID to root-owned `/run/rustward/workload-id`. Prevent
+non-root changes to the namespace binding, file and parents. Create the
+service-owned `credentials` directory with mode 0700 below that root for
+native file delivery.
+
+Require Linux with Landlock ABI 6 or later, private proc mounts, PID, IPC,
+mount and user namespaces, and POSIX ACLs on work storage. Keep a complete
+read-only proc mount available under a root-private directory if the container
+masks proc entries. Require writable private tmpfs mounts for /tmp and
+/dev/shm and a usable /dev/null. Startup tests namespace setup, access grants,
+write permissions and revocation. Only trusted host preparation may change
+these bindings. The workload can use the network and read public host files.
+This configuration does not provide a general sandbox for hostile code.
+
+For native supervision, delegate one unified cgroup v2 subtree to the service.
+Enable cpu, memory and pids at the parent. Place Rustward in a separate service
+leaf. Permit it to create sibling run groups, write membership at the common
+ancestor, set limits, signal members and use cgroup.kill. Keep ancestors
+outside its control. Require pidfds. Startup tests joining and terminating a
+disposable child and removing the group. Budget two launcher processes in
+addition to the program and its descendants. Preserve service capacity. The
+[guest setup](../../acceptance/isolation.py) and [delegation test](../../acceptance/dual.py)
+are disposable examples. The deployment repository owns host provisioning.
 
 ## Pre-launch checks
 
@@ -130,6 +170,13 @@ finishes. [Dispatch tests](../../tests/dispatch.rs) cover failure outcomes,
 retained admission identity, and recovery without another start.
 
 ## Host manifest
+
+Version 2 separates workload identity from the systemd launcher. Omit
+`launcher` and use the hash prefix `rustward-host-v2`. List all workload
+dependencies in `files`. The systemd supervisor verifies a separate version 1
+`systemd.toml` under the same protected host catalog. Native execution
+checks the workload files without a launcher. For old version 1 manifests it
+skips the launcher entry and keeps the original manifest ID.
 
 Runtime version 1 manifests can include `host = "<host-id>"`. It participates in
 the runtime hash. When absent, serialization omits it, so existing runtime IDs

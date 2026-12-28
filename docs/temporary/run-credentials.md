@@ -1,6 +1,6 @@
 # Per-run credentials for Ansible playbooks
 
-**Status:** Implemented for one named file per task. The administrator
+**Status:** File and pipe delivery implemented. Host verification remains open. The administrator
 selected `host+tpm2` for the Vault password on powerbauer. The deployment
 owner still needs to rehearse the named credential with the actual service
 account and pinned Ansible runtime.
@@ -12,6 +12,10 @@ logs, and backups. Provision it with `systemd-creds encrypt`, specify
 `--with-key=host+tpm2`, select the Rustward service account with `--uid=`,
 and embed the credential name with `--name=`. For the first playbook, use
 `bender-vault-password`. Keep the source directory under administrator control.
+Provision the protected root before startup. Grant no workload access.
+Use root-owned files with the service primary group, mode 0640, one link
+and no extended access ACL. Avoid aliases or alternate mounts of the source.
+The workload mount namespace masks the source directory.
 Rotate by atomically replacing the encrypted file. Revoke future delivery by
 removing the file or its authorization. A running workload can retain a value
 it has already read. Maintain an independent, protected source for provisioning
@@ -29,12 +33,25 @@ and verify that the unit reads the expected bytes without printing them.
 
 ## Workload integration
 
-A trusted task definition declares the credential name. At unit startup,
-systemd delivers the current password as a read-only file. The prepared
-wrapper supplies its path to `ansible-playbook --vault-password-file`.
-Keep the executor generic. The workload owns Ansible arguments, inventory,
-and SSH host policy. See [requirement N08](requirements.md) and the
-[execution boundaries](../ARCHITECTURE.md).
+Set `name` and `delivery` in the task’s `[credential]` table. Both fields are
+required. Omit the table if no task credential is needed.
+
+```toml
+[credential]
+name = "bender-vault-password"
+delivery = "file"
+```
+
+Use `delivery = "stdin"` for one-time delivery. This reserves standard input.
+Rustward rejects other delivery values and the old top-level credential
+fields. Previously admitted runs keep the delivery method in their snapshots.
+
+For `delivery = "file"`, the file wrapper passes
+the path to `ansible-playbook --vault-password-file`. The
+[pipe fixture](../../acceptance/fixtures/pipe_ssh.py) starts a fresh SSH
+agent and uses an executable Vault password helper to consume stdin. Check
+both a wrong host pin and the server-observed public fingerprint. Keep
+Ansible arguments, inventory and SSH policy in the workload.
 
 - Confirm the deployed Ansible version, connection plugin, and inventory
   variable that supplies the decrypted key **before the first SSH connection**.
@@ -50,48 +67,22 @@ and SSH host policy. See [requirement N08](requirements.md) and the
 
 ## Implementation contract
 
-1. **Definition and admission.** Add an optional protected-file reference to
-   the task schema. Validate its syntax and length without contacting the
-   provider. Include the name and delivery type in the normalized task
-   revision and admitted snapshot. Preserve existing revision hashes for
-   unchanged definitions and read older snapshots as having no credential.
-   Manual and scheduled requests cannot select or override a reference, a
-   provider, or a destination path. See [admission](../../src/admission.rs).
-2. **Dispatch.** Read the name from the admitted snapshot. Check the current
-   service policy for this task and map the allowed name to an explicit
-   absolute path in the administrator's encrypted credential directory.
-   Check that the source is regular, root-owned, and protected against
-   replacement by the service UID. Give the transient unit a private
-   `RuntimeDirectory` under `/run/user/<uid>` with a name derived from the
-   run ID. See [unit creation](../../src/systemd/mod.rs).
-3. **Launcher.** Verify the unit directory supplied by systemd matches the
-   controller's expected path. Create the mode 0400 destination exclusively.
-   Run the prepared runtime's `bin/systemd-creds --user decrypt` with the
-   embedded name check. Its standard output goes directly to the file. Start
-   the workload only after successful decryption, with the clean profile and
-   the path in `RUSTWARD_CREDENTIAL_FILE`. The Debian 13 user-manager test of
-   direct `LoadCredentialEncrypted` returned status 243. The unprivileged
-   command uses systemd's credential service so the host key stays root-only.
-   See the [launcher](../../src/launcher.rs).
-4. **Failure and cleanup.** Unit start can precede credential delivery.
-   Record a bounded diagnostic if preparation fails and preserve
-   existing timeout and cancellation decisions. Systemd owns the plaintext
-   file and its lifetime. After restart, compare the unit with the run
-   record. Confirm that the private credential directory is gone before
-   releasing the execution slot. Keep dispatch blocked if local cleanup
-   is uncertain. Follow the rules for review of external work.
-   See [stopping](../../src/dispatch/stopping.rs) and
-   [completion](../../src/dispatch/evidence.rs).
+Use the [shared contracts](../ARCHITECTURE.md#prepared-runtimes).
+The provider validates the protected source and requires scoped host+tpm2
+encryption. The disposable test runtime substitutes a host-only client and
+marks its evidence. Never install that fixture in a production runtime.
 
-## Execution boundary
+For one-time delivery, commit launch intent before requesting decryption.
+Deliver one closed stream of 1–4096 bytes on stdin. Refuse empty, oversized
+or failed responses and open writers. Do not retry. Restore review must
+discard queued pipe runs with uncertain authorization. Resubmit as new runs.
 
-Per-run delivery limits which run Rustward gives the path to and how long the
-file exists. Tasks share one execution UID. Another process with that UID can
-read an accessible file or use an agent socket while it exists. Trusted task
-code can copy a secret or print it to captured output. Assess which encrypted files that UID can read
-and request systemd to decrypt outside the declared run.
-Isolation between mutually untrusted tasks would require separate execution
-identities or an equivalent boundary.
+For file delivery, verify that the original private volatile directory is
+gone and the private workload mount is no longer in use before release.
+Systemd manages the runtime directory. Native removes its own directory.
+Check cancellation during preparation and recovery under the recorded owner.
+A recipient can copy bytes or write them to captured output. Run trusted
+code only. Neither mode prevents a privileged host process from reading data.
 
 ## Acceptance evidence
 

@@ -12,6 +12,7 @@ use zbus::{blocking::connection::Builder, zvariant::Fd};
 #[derive(Default)]
 struct Calls {
     starts: usize,
+    unit: Option<HashMap<String, OwnedValue>>,
     stops: usize,
     kills: usize,
     releases: usize,
@@ -39,9 +40,16 @@ impl FakeManager {
         properties: Vec<(String, OwnedValue)>,
         auxiliary: Vec<(String, Vec<(String, OwnedValue)>)>,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
-        assert_eq!(name, "synthetic.service");
         assert_eq!(mode, "fail");
         assert!(auxiliary.is_empty());
+        if name == format!("rustward-run-{}.service", "a".repeat(64)) {
+            let count = properties.len();
+            let values: HashMap<_, _> = properties.into_iter().collect();
+            assert_eq!(values.len(), count);
+            self.0.lock().unwrap().unit = Some(values);
+            return Ok(OwnedObjectPath::try_from("/job/3").unwrap());
+        }
+        assert_eq!(name, "synthetic.service");
         assert_eq!(properties.len(), 1);
         let value = properties.into_iter().next().unwrap().1;
         let fd: Fd<'_> = value.try_into().unwrap();
@@ -184,8 +192,7 @@ impl FakeSlice {
     }
 }
 
-#[test]
-fn exchanges_real_dbus_messages_with_a_private_test_peer() {
+fn peer() -> (Connection, UserBus, Arc<Mutex<Calls>>) {
     let (server, client) = UnixStream::pair().unwrap();
     let calls = Arc::new(Mutex::new(Calls::default()));
     let state = calls.clone();
@@ -207,16 +214,15 @@ fn exchanges_real_dbus_messages_with_a_private_test_peer() {
             .build()
             .unwrap()
     });
-    let connection = Builder::async_io_unix_stream(client)
-        .p2p()
-        .method_timeout(Duration::from_secs(2))
-        .build()
-        .unwrap();
-    let _server = thread.join().unwrap();
-    let mut bus = UserBus {
-        connection,
-        owner: None,
-    };
+    let bus = UserBus::open(Builder::async_io_unix_stream(client).p2p()).unwrap();
+    (thread.join().unwrap(), bus, calls)
+}
+
+#[test]
+fn exchanges_real_dbus_messages_with_a_private_test_peer() {
+    let (_server, mut bus, calls) = peer();
+    assert_eq!(bus.owner.as_deref(), Some(":1.7"));
+    assert_eq!(bus.exited_group("bad/name", &mut HashMap::new()), None);
     assert_eq!(bus.version(), Ok("257.13".into()));
     let file = tempfile::tempfile().unwrap();
     bus.start(
@@ -321,5 +327,138 @@ fn classifies_errors_without_exposing_details_and_rejects_bad_properties() {
     assert_eq!(
         get::<u32>(&mut props, "wrong"),
         Err(ManagerError::Unavailable)
+    );
+}
+
+#[test]
+fn isolated_start_only_forwards_validated_input_as_a_read_descriptor() {
+    use crate::{
+        credentials::pipe,
+        supervision::*,
+        systemd::{CgroupFs, Systemd},
+    };
+    use std::{io::Read, os::unix::process::ExitStatusExt, path::Path, process::ExitStatus};
+
+    let (_server, bus, calls) = peer();
+    let mut systemd = Systemd::new(bus, CgroupFs::default()).unwrap().isolated();
+    let profile = Profile::with_launcher(
+        1000,
+        Path::new("/runtime"),
+        Path::new("/work"),
+        Path::new("/launcher"),
+    )
+    .unwrap()
+    .with_python_environment(Path::new("/python"))
+    .unwrap();
+    let mut launch = Launch {
+        run_id: RunId::new(&"a".repeat(64)).unwrap(),
+        credential_file: None,
+        executable: "/runtime/bin/task".into(),
+        working_directory: "/runtime".into(),
+        arguments: vec!["--literal".into()],
+        cleanup_grace: DEFAULT_CLEANUP_GRACE,
+    };
+    let output = tempfile::tempfile().unwrap();
+    let logs = || Output {
+        stdout: output.as_fd(),
+        stderr: output.as_fd(),
+    };
+    let input = || {
+        let (pending, mut writer) = pipe::channel().unwrap();
+        writer.write_all(b"synthetic\0input").unwrap();
+        drop(writer);
+        pending.finish(ExitStatus::from_raw(0)).unwrap()
+    };
+    let mismatch = Profile::for_run(1001, Path::new("/runtime"), Path::new("/work")).unwrap();
+    let missing = Profile::build(1000, Path::new("/runtime"), Path::new("/work"), None).unwrap();
+    for invalid in [None, Some(&mismatch), Some(&missing)] {
+        assert_eq!(
+            systemd.start_pipe(&launch, invalid, logs(), input()),
+            Err(Error::InvalidRequest)
+        );
+    }
+    launch.credential_file = Some(CredentialFile::new("task", "sample").unwrap());
+    assert_eq!(
+        systemd.start_pipe(&launch, Some(&profile), logs(), input()),
+        Err(Error::InvalidRequest)
+    );
+    assert!(calls.lock().unwrap().unit.is_none());
+    launch.credential_file = None;
+    assert_eq!(
+        systemd.start_pipe(&launch, Some(&profile), logs(), input()),
+        Ok(StartOutcome::Accepted)
+    );
+    let mut values = calls.lock().unwrap().unit.take().unwrap();
+    for name in [
+        "StandardInput",
+        "RuntimeDirectory",
+        "RuntimeDirectoryMode",
+        "Environment",
+    ] {
+        assert!(!values.contains_key(name));
+    }
+    assert_eq!(
+        &**values.get("ExecStartEx").unwrap(),
+        &Value::new(vec![(
+            "/launcher",
+            vec![
+                "/launcher",
+                "--isolated",
+                "--python-environment",
+                "/python",
+                "/runtime",
+                "/work",
+                "/runtime/bin/task",
+                "--literal"
+            ],
+            vec!["no-env-expand"]
+        )])
+    );
+    let reader: Fd<'_> = values
+        .remove("StandardInputFileDescriptor")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut file = std::fs::File::from(OwnedFd::try_from(reader).unwrap());
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"synthetic\0input");
+    assert!(file.write_all(b"x").is_err());
+
+    assert_eq!(
+        systemd.start_controlled(&launch, &profile, logs()),
+        Ok(StartOutcome::Accepted)
+    );
+    let mut values = calls.lock().unwrap().unit.take().unwrap();
+    assert_eq!(get::<String>(&mut values, "StandardInput").unwrap(), "null");
+    assert!(!values.contains_key("StandardInputFileDescriptor"));
+
+    launch.credential_file = Some(CredentialFile::metadata_fixture());
+    assert!(crate::launcher::arguments(&launch, &profile, None).is_err());
+    assert_eq!(
+        systemd.start_controlled(&launch, &profile, logs()),
+        Ok(StartOutcome::Accepted)
+    );
+    let mut values = calls.lock().unwrap().unit.take().unwrap();
+    let directory = format!("rustward-credentials-{}", launch.run_id.as_str());
+    assert_eq!(get::<String>(&mut values, "StandardInput").unwrap(), "null");
+    assert!(!values.contains_key("StandardInputFileDescriptor"));
+    assert_eq!(
+        get::<u32>(&mut values, "RuntimeDirectoryMode").unwrap(),
+        0o700
+    );
+    assert_eq!(
+        get::<Vec<String>>(&mut values, "RuntimeDirectory").unwrap(),
+        [directory.as_str()]
+    );
+    let args: Vec<(String, Vec<String>, Vec<String>)> = get(&mut values, "ExecStartEx").unwrap();
+    assert_eq!(
+        &args[0].1[2..6],
+        &[
+            "--credential-file",
+            "sample",
+            "/usr/bin/true",
+            &format!("/run/user/1000/{directory}")
+        ]
     );
 }

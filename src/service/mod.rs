@@ -1,7 +1,9 @@
 //! Local service entry point and control loop.
 mod control;
 mod maintenance;
+mod selected;
 pub use maintenance::command as state_command;
+pub use selected::SelectedSupervisor;
 #[cfg(feature = "web-preview")]
 mod preview;
 mod requests;
@@ -104,10 +106,11 @@ impl Options {
         let host = runtime
             .host_id()
             .ok_or("selected runtime has no host manifest")?;
-        roots
-            .hosts
-            .verify(host)
-            .map_err(|error| format!("selected host: {error:?}"))?;
+        match config.service().execution.supervisor {
+            config::SupervisorKind::Systemd => roots.hosts.verify(host).map(drop),
+            config::SupervisorKind::Native => roots.hosts.verify_native(host),
+        }
+        .map_err(|error| format!("selected host: {error:?}"))?;
         Ok(roots)
     }
 }
@@ -135,48 +138,18 @@ pub fn serve(options: Options) -> Result<(), String> {
         preparation_uid: options.preparation_uid,
         execution_uid: geteuid().as_raw(),
     };
-    let web_options = options.web.clone();
-    let service = open(
+    let (service, web) = open(
         options,
         protection,
-        |path, roots, limits, resources, safety| {
-            let supervisor = Systemd::new(
-                UserBus::connect().map_err(|error| format!("user bus: {error:?}"))?,
-                CgroupFs::default(),
-            )
-            .map_err(|error| format!("systemd: {error:?}"))?
-            .with_run_resources(resources);
+        |path, mut roots, limits, settings, safety| {
+            crate::isolation::probe(&mut roots).map_err(|e| format!("Workload isolation: {e}"))?;
+            let supervisor =
+                SelectedSupervisor::open(settings.execution.supervisor, settings.run_resources)?;
             Controller::open(path, roots, limits, supervisor, safety)
                 .map_err(|error| format!("controller: {error:?}"))
         },
     )?;
-    let web = web_options
-        .map(|options| {
-            let output_root = WorkRoot::open(&service.config.service().storage.log_directory)
-                .map_err(|error| format!("web output root: {error:?}"))?;
-            let metrics = service
-                .config
-                .service()
-                .telemetry
-                .metrics
-                .then(|| service.safety.telemetry().cloned())
-                .flatten();
-            web::Web::bind(options, output_root, metrics)
-        })
-        .transpose()?;
-    let observations = service.safety.telemetry().cloned();
-    let result = run(service, listener, &stop, web.as_ref());
-    if let Some(telemetry) = observations {
-        telemetry.log(
-            Event::new("service_stopped", "service").reason(if result.is_ok() {
-                "drained"
-            } else {
-                "failed"
-            }),
-        );
-        telemetry.flush();
-    }
-    result
+    control::serve(service, listener, &stop, web)
 }
 
 fn open<S: Supervisor + Clone + Send + 'static>(
@@ -186,10 +159,10 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         &Path,
         Roots,
         Limits,
-        config::RunResources,
+        &config::Service,
         Safety,
     ) -> Result<Controller<S>, String>,
-) -> Result<Service<S>, String> {
+) -> Result<(Service<S>, Option<web::Web>), String> {
     let telemetry = Telemetry::stderr().map_err(|error| format!("Service log worker: {error}"))?;
     let config = config::load(&options.config).map_err(|error| {
         telemetry.log(
@@ -211,6 +184,7 @@ fn open<S: Supervisor + Clone + Send + 'static>(
     }
     let path = &settings.storage.state_database;
     check_database(path)?;
+    crate::dispatch::owner::check_path(path, settings.execution.supervisor).map_err(state_error)?;
     let roots = options.roots(&config, protection)?;
     if settings.telemetry.metrics {
         telemetry.monitor_repository(roots.runtimes.path().with_file_name("task-repositories"));
@@ -231,18 +205,26 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         )
         .map_err(|error| format!("Email worker: {error}"))?;
     let safety = Safety::observed(telemetry.clone());
-    let mut controller =
-        open_controller(path, roots, limits, settings.run_resources, safety.clone())?;
+    let mut controller = open_controller(path, roots, limits, settings, safety.clone())?;
     controller.checkout_pressure(crate::repository::Pressure {
         high: settings.limits.checkout_cleanup_start_percent,
         low: settings.limits.checkout_cleanup_stop_percent,
     });
     let store = Store::open_with_safety(path, safety.clone()).map_err(state_error)?;
+    let web = options
+        .web
+        .map(|options| {
+            let output_root = WorkRoot::open(&settings.storage.log_directory)
+                .map_err(|error| format!("web output root: {error:?}"))?;
+            let metrics = settings.telemetry.metrics.then(|| telemetry.clone());
+            web::Web::bind(options, output_root, metrics)
+        })
+        .transpose()?;
     let mut service =
         Service::new(config, options.runtime_id, store, controller, safety).map_err(state_error)?;
     service.config_path = Some(options.config);
     telemetry.log(Event::new("service_started", "service"));
-    Ok(service)
+    Ok((service, web))
 }
 
 fn run<S: Supervisor + Clone + Send + 'static>(
@@ -296,6 +278,12 @@ fn check_database(path: &Path) -> Result<(), String> {
 }
 
 fn state_error(error: admission::Error) -> String {
+    if let admission::Error::RecoveryRequires(kind) = error {
+        return format!(
+            "Restart with supervisor {} to recover unfinished runs, then retry",
+            kind.name()
+        );
+    }
     format!("{error:?}")
 }
 
@@ -321,17 +309,15 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
         config: Config,
         runtime_id: String,
         mut store: Store,
-        mut controller: Controller<S>,
+        controller: Controller<S>,
         safety: Safety,
     ) -> Result<Self, admission::Error> {
-        controller
-            .set_paused(true)
-            .map_err(|_| admission::Error::Storage)?;
         store.set_queue_limit(config.service().limits.queued_runs)?;
         let now = schedule::minute(admission::utc_ms()?);
         let matchers = admission::schedule::matchers(&config);
         store.activate_schedules(&config, &matchers, now)?;
-        store.set_closed(false)?;
+        let paused =
+            crate::dispatch::owner::activate(&mut store, config.service().execution.supervisor)?;
         if let Some(telemetry) = safety.telemetry() {
             telemetry.seed_queue(store.queue_depth());
         }
@@ -345,7 +331,7 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
             store,
             controller,
             safety,
-            paused: true,
+            paused,
             shutdown: false,
             failed: false,
             closed: false,
@@ -526,7 +512,8 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
         })?;
         let old = self.config.service();
         let new = candidate.service();
-        if new.storage != old.storage
+        if new.execution != old.execution
+            || new.storage != old.storage
             || new.limits != old.limits
             || new.run_resources != old.run_resources
             || new.retention != old.retention

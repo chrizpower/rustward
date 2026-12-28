@@ -1,7 +1,6 @@
+use crate::isolation::read;
 use crate::supervision::RunId;
-use rustix::fs::{Mode, OFlags, openat};
-use std::{fs::File, io::Read, path::Path};
-
+use std::{fs::File, path::Path};
 pub(super) fn started(pid: u32, group: &str, run: &RunId) -> bool {
     // Open the process directory once so PID reuse cannot mix two processes.
     File::open(format!("/proc/{pid}")).is_ok_and(|process| matches_run(&process, group, run))
@@ -31,22 +30,6 @@ fn matches_run(process: &File, group: &str, run: &RunId) -> bool {
                     && path.file_name() == Some(run.as_str().as_ref())
             })
     })
-}
-
-fn read(process: &File, name: &str, limit: u64) -> Option<Vec<u8>> {
-    let fd = openat(
-        process,
-        name,
-        OFlags::RDONLY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .ok()?;
-    let mut bytes = Vec::new();
-    File::from(fd)
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
 #[cfg(test)]

@@ -1,5 +1,10 @@
 """Run local and SSH acceptance inside the disposable image."""
+from contextlib import nullcontext
 import json
+import os
+import pwd
+
+import dual
 from pathlib import Path
 import traceback
 
@@ -10,12 +15,18 @@ from nspawn_ssh import run as run_ssh
 def main():
     root = Path("/opt/rustward-test")
     revision = (root / "source-revision").read_text().strip()
-    result = {"status": "failed", "source_revision": revision}
+    supervisor = (root / "supervisor").read_text().strip()
+    result = {"status": "failed", "source_revision": revision, "supervisor": supervisor}
     ssh_evidence = Path("/opt/rustward-ssh-evidence")
     try:
-        run(root / "fixture", root / "tools", "rustward", revision)
-        Path("/opt/rustward-acceptance-tools").symlink_to(root / "tools", target_is_directory=True)
-        run_ssh(ssh_evidence, revision)
+        if supervisor not in ("native", "systemd"):
+            raise ValueError("Unknown acceptance supervisor")
+        os.environ["RUSTWARD_ACCEPTANCE_SUPERVISOR"] = supervisor
+        account = pwd.getpwnam("rustward")
+        with dual.delegation(account, "suite") if supervisor == "native" else nullcontext():
+            run(root / "fixture", root / "tools", "rustward", revision)
+            Path("/opt/rustward-acceptance-tools").symlink_to(root / "tools", target_is_directory=True)
+            run_ssh(ssh_evidence, revision)
         result["status"] = "passed"
     except Exception as error:
         result["reason"] = str(error)

@@ -89,8 +89,12 @@
             <dt>Shared Python environment</dt>
             <dd><code>{definition.python_environment}</code></dd>
           {/if}
-          <dt>Credential file</dt>
-          <dd>{#if definition.credential_file}<code>{definition.credential_file}</code>{:else}None configured{/if}</dd>
+          <dt>Task credential</dt>
+          <dd>{#if definition.credential}<code>{definition.credential.name}</code>{:else}None configured{/if}</dd>
+          {#if definition.credential}
+            <dt>Delivery</dt>
+            <dd>{definition.credential.delivery === 'stdin' ? 'One-time delivery on standard input' : 'Private file'}</dd>
+          {/if}
         </dl>
       </section>
 

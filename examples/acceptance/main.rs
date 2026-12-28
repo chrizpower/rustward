@@ -47,6 +47,10 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 fn command(args: &[String]) -> Result<()> {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["launch-native", args @ ..] => rustward::launcher::execute(
+            std::iter::once(std::ffi::OsString::from("--isolated")).chain(args.iter().map(std::ffi::OsString::from))
+        ).map(|never|match never {}).map_err(|e|format!("native launch: {e:?}").into()),
+        ["clean-work"]=>rustward::runtime::clean_work().map_err(Into::into),
         ["id", kind, path] => {
             let source=std::fs::read_to_string(path)?;
             let id=match *kind {

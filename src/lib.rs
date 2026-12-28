@@ -9,6 +9,10 @@ pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod dispatch;
 #[cfg(target_os = "linux")]
+mod isolation;
+#[cfg(target_os = "linux")]
+mod native;
+#[cfg(target_os = "linux")]
 pub mod repository;
 #[cfg(target_os = "linux")]
 pub mod review;
@@ -28,3 +32,9 @@ pub mod launcher;
 
 #[cfg(target_os = "linux")]
 mod telemetry;
+
+#[cfg(target_os = "linux")]
+pub mod credentials {
+    pub mod pipe;
+    pub(crate) mod provider;
+}

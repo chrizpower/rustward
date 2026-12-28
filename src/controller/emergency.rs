@@ -1,7 +1,7 @@
 use crate::{
     capture::Monitor,
     safety::Safety,
-    supervision::{Cleanup, ExecutionIdentity, Observation, RunId, StopState, Supervisor},
+    supervision::{Cleanup, ExecutionIdentity, Observation, Retry, RunId, StopState, Supervisor},
 };
 use std::{
     collections::BTreeMap,
@@ -23,6 +23,7 @@ pub(super) struct Entry {
     pub stop: StopState,
     pub uncertain: bool,
     pub monitor: Option<Monitor>,
+    cleanup_retry: Retry,
 }
 #[derive(Clone)]
 pub(super) struct Registry {
@@ -58,6 +59,7 @@ impl Registry {
                     stop: StopState::default(),
                     uncertain: false,
                     monitor: None,
+                    cleanup_retry: Retry::default(),
                 },
             );
     }
@@ -154,6 +156,33 @@ impl Registry {
             let outcome = supervisor.stop(&entry.id, entry.identity.as_ref().unwrap(), mode);
             self.update(entry.id.as_str(), |state| {
                 state.uncertain |= !state.stop.record_stop(now, mode, outcome);
+            });
+        }
+        if self.safety.failed() {
+            self.confirm_cleanup(supervisor, now);
+        }
+    }
+
+    // After a storage failure the controller can lose access to launch records.
+    fn confirm_cleanup(&self, supervisor: &mut impl Supervisor, now: Instant) {
+        for entry in self.snapshots() {
+            let Some(expected) = entry.identity.as_ref() else {
+                continue;
+            };
+            if !entry.called || entry.cleaned || !entry.cleanup_retry.due(now) {
+                continue;
+            }
+            let cleaned = matches!(
+                supervisor.observe(&entry.id, Some(expected)),
+                Ok(Observation::Known { identity, cleanup: Cleanup::Confirmed, state, exit })
+                    if identity == *expected && identity.valid()
+                        && state.accepts(exit.as_ref(), Cleanup::Confirmed)
+            );
+            self.update(entry.id.as_str(), |state| {
+                if state.identity == entry.identity {
+                    state.cleaned |= cleaned;
+                    state.cleanup_retry.record(now);
+                }
             });
         }
     }

@@ -12,7 +12,7 @@ mod manifest;
 pub mod python;
 mod work;
 use manifest::Manifest;
-pub use work::{WorkDirectory, WorkRoot};
+pub use work::{WorkDirectory, WorkRoot, clean_work};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -67,6 +67,7 @@ pub struct Catalog {
     protection: Protection,
     limits: Limits,
     private_parent: bool,
+    pub(crate) workload_uid: Option<u32>,
 }
 
 pub struct VerifiedRuntime {
@@ -129,6 +130,7 @@ impl Catalog {
             protection,
             limits,
             private_parent,
+            workload_uid: None,
         };
         catalog.open_root()?;
         Ok(catalog)

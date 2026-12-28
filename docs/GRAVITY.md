@@ -40,16 +40,15 @@ maintenance rules](../AGENTS.md#domain-language-maintenance).
 
 ### P01: One service with established Linux supervision
 
-- **Type and status:** Principle; accepted in this interview.
-- **Rule:** Use one Rust service, local SQLite, and embedded web assets. Require
-  Linux with systemd for task supervision. Provide private proxy access for one
-  administrator. The proxy authenticates access; Rustward protects state-changing
-  browser requests. Target Debian 13 with systemd 257 and a dedicated unprivileged user manager,
-  as selected by the user. Verify unit permissions on an isolated host before
-  execution-core integration. Do not grant broad privileged unit creation as a shortcut.
-- **Reason and cost:** Reduce custom supervision and deployment components.
-  Availability depends on one host. Real execution tests need an isolated systemd
-  host; a rootless development container cannot prove host integration.
+- **Status:** Revised by the user on 2026-12-27.
+- **Rule:** Use one unprivileged Rust service, local SQLite and embedded web
+  assets. Select systemd (default, Debian 13 user manager 257) or native Linux
+  at startup. Native runs use delegated cgroup v2. Require no systemd component
+  for ordinary native tasks. Bind the supervisor at dispatch. Require that
+  supervisor for recovery. Keep P02, P06 and P07 on both paths. The private
+  proxy authenticates the administrator. Protect browser actions in Rustward.
+- **Reason and cost:** Support hosts without a user manager. Verify delegation,
+  permissions and isolation on an isolated host. Grant no broad privileges.
 - **Check:** Verify unit permissions, process cleanup, and concurrent run
   isolation. Verify proxy access enforcement and browser request protection.
 - **Revisit:** A requirement for another platform, multiple administrators, or
@@ -309,12 +308,15 @@ document roles. The following decisions apply.
   separate grace period.
   The first durable result wins unless incomplete output changes Success
   to Interruption and requires review.
-- Use the P01 user manager and a synthetic test adapter. Require isolated
+- Keep a synthetic test adapter alongside P01 supervisors. Require isolated
   host evidence. Transient units must preserve P02, P06 and P07.
 
 On 2026-11-09 the user accepted [one review note for one completed run](ARCHITECTURE.md#administrator-review-and-acknowledgement)
-with unchanged evidence. Bind the service, manager, runtime policy and private
-roots to one non-root UID. Allow no new privileges or capabilities. Pin host
+with unchanged evidence. Under P01 the service and credential
+client share one non-root UID. Use separate preparation and workload accounts.
+The user approved one fixed workload UID with per-run isolation on 2026-12-27.
+Permit writes only to the run directory, private /tmp and /dev/shm, and
+/dev/null. Give programs no capabilities or new privileges. Pin host
 dependencies and use a clean environment. Preserve history.
 
 The user selected shared Python environments on 2026-12-01 and run numbers,

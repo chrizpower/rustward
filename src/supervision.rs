@@ -141,6 +141,9 @@ pub enum Error {
 /// The caller must durably record launch intent before calling start once.
 /// Accepted means a start job was queued, not that the program executed.
 pub trait Supervisor {
+    fn kind(&self) -> crate::config::SupervisorKind {
+        crate::config::SupervisorKind::Systemd
+    }
     /// Hold an existing execution for observation and cleanup after recovery.
     /// This must not start work or treat a missing unit as cleanup evidence.
     fn reference(
@@ -153,6 +156,12 @@ pub trait Supervisor {
     fn execution_uid(&mut self) -> Result<u32, Error> {
         Err(Error::Unavailable)
     }
+    fn discard_reservation(&mut self, _id: &RunId) -> Result<(), Error> {
+        Ok(())
+    }
+    fn reserve(&mut self, _id: &RunId) -> Result<Option<ExecutionIdentity>, Error> {
+        Ok(None)
+    }
     fn start_controlled(
         &mut self,
         _launch: &Launch,
@@ -160,6 +169,15 @@ pub trait Supervisor {
         _output: Output<'_>,
     ) -> Result<StartOutcome, Error> {
         Err(Error::Unavailable)
+    }
+    fn start_pipe(
+        &mut self,
+        _launch: &Launch,
+        _profile: Option<&Profile>,
+        _output: Output<'_>,
+        _input: crate::credentials::pipe::Input,
+    ) -> Result<StartOutcome, Error> {
+        Ok(StartOutcome::Rejected)
     }
     fn start(&mut self, launch: &Launch, output: Output<'_>) -> Result<StartOutcome, Error>;
     fn observe(

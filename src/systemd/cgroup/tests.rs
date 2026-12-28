@@ -40,6 +40,9 @@ fn checks_bounded_cgroup_evidence() {
     std::fs::write(&events, [255]).unwrap();
     assert_eq!(groups.state("/unit"), GroupState::Unknown);
     std::fs::remove_file(&events).unwrap();
+    std::os::unix::fs::symlink("cgroup.events", &events).unwrap();
+    assert_eq!(groups.state("/unit"), GroupState::Unknown);
+    std::fs::remove_file(&events).unwrap();
     std::fs::create_dir(events).unwrap();
     assert_eq!(groups.state("/unit"), GroupState::Unknown);
 }

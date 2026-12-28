@@ -50,6 +50,7 @@ struct Run {
     work: Option<WorkDirectory>,
     final_report: Option<Result<capture::Report, capture::CaptureError>>,
     released: bool,
+    access_revoked: bool,
     unit_retry: supervision::Retry,
     cleanup: Option<PendingCleanup>,
     recovered: bool,
@@ -68,6 +69,7 @@ impl Run {
             work: None,
             final_report: None,
             released: false,
+            access_revoked: false,
             unit_retry: supervision::Retry::default(),
             cleanup: None,
             recovered: false,
@@ -104,8 +106,8 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         if supervisor.execution_uid().map_err(|_| Error::Supervisor)? != uid {
             return Err(Error::Context);
         }
-        let session =
-            Session::open_with_safety(path, limits, safety.clone()).map_err(Error::State)?;
+        let session = Session::open_for(path, limits, safety.clone(), supervisor.kind())
+            .map_err(Error::State)?;
         Self::from_parts(session, supervisor, Arc::new(roots), safety)
     }
     fn from_parts(
@@ -117,6 +119,11 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         let registry = Registry::new(safety);
         let mut runs = BTreeMap::new();
         for (id, record, grace_period, called) in session.control_records().map_err(Error::State)? {
+            if !called {
+                supervisor
+                    .discard_reservation(&id)
+                    .map_err(|_| Error::Supervisor)?;
+            }
             let reference_failed =
                 called && supervisor.reference(&id, record.identity.as_ref()).is_err();
             registry.insert(
@@ -180,10 +187,14 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         self.runs.len()
     }
     pub(crate) fn local_cleanup_pending(&self) -> bool {
-        self.registry
-            .snapshots()
-            .iter()
-            .any(|entry| entry.called && !entry.cleaned)
+        self.runs
+            .values()
+            .any(|run| run.preparation_thread.is_some())
+            || self
+                .registry
+                .snapshots()
+                .iter()
+                .any(|entry| entry.called && !entry.cleaned)
     }
 
     pub fn failed(&self) -> bool {
@@ -299,15 +310,39 @@ struct Bound<'a, S> {
     registry: &'a Registry,
 }
 impl<S: Supervisor> Supervisor for Bound<'_, S> {
+    fn kind(&self) -> crate::config::SupervisorKind {
+        self.inner.kind()
+    }
+    fn reserve(
+        &mut self,
+        id: &RunId,
+    ) -> Result<Option<supervision::ExecutionIdentity>, supervision::Error> {
+        if self.inner.execution_uid() != Ok(self.profile.execution_uid()) {
+            self.registry.safety.fail();
+            return Err(supervision::Error::IdentityMismatch);
+        }
+        self.inner.reserve(id)
+    }
+    fn discard_reservation(&mut self, id: &RunId) -> Result<(), supervision::Error> {
+        self.inner.discard_reservation(id)
+    }
+    fn start_pipe(
+        &mut self,
+        launch: &supervision::Launch,
+        _: Option<&Profile>,
+        output: supervision::Output<'_>,
+        input: crate::credentials::pipe::Input,
+    ) -> Result<supervision::StartOutcome, supervision::Error> {
+        self.registry
+            .update(launch.run_id.as_str(), |entry| entry.called = true);
+        self.inner
+            .start_pipe(launch, Some(self.profile), output, input)
+    }
     fn start(
         &mut self,
         launch: &supervision::Launch,
         output: supervision::Output<'_>,
     ) -> Result<supervision::StartOutcome, supervision::Error> {
-        if self.inner.execution_uid() != Ok(self.profile.execution_uid()) {
-            self.registry.safety.fail();
-            return Err(supervision::Error::IdentityMismatch);
-        }
         self.registry
             .update(launch.run_id.as_str(), |entry| entry.called = true);
         self.inner.start_controlled(launch, self.profile, output)

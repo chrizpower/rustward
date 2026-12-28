@@ -14,6 +14,9 @@ from prepare import prepare
 import host_tests
 import repository_case
 import credential_case
+import dual
+import resource_case
+import isolation
 import service_case
 import web_case
 import pilot_alerts
@@ -54,10 +57,14 @@ def user_command(account, command, extra=None):
                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{account.pw_uid}/bus",
                    "SYNTHETIC_INHERITED": "must-not-reach-the-task"}
     environment.update(extra or {})
-    return ["/usr/bin/setpriv", f"--reuid={account.pw_uid}", f"--regid={account.pw_gid}",
+    args = ["/usr/bin/setpriv", f"--reuid={account.pw_uid}", f"--regid={account.pw_gid}",
             "--clear-groups", "--bounding-set=-all", "--inh-caps=-all",
             "--ambient-caps=-all", "--no-new-privs", "/usr/bin/env", "-i",
             *[f"{key}={value}" for key, value in environment.items()], *map(str, command)]
+    if (os.environ.get("RUSTWARD_ACCEPTANCE_SUPERVISOR") == "native"
+            and Path(command[0]).name == "acceptance" and command[1] != "probe-manager"):
+        return dual.enter_service(dual.CGROUP / "rustward-suite/service", args)
+    return args
 
 
 def wait_manager(account, tools, evidence, timeout=30, interval=0.1):
@@ -123,6 +130,8 @@ def run(root, tools, user, revision):
     if account.pw_uid == 0:
         raise ValueError("execution user must be non-root")
     # Account databases participate in the host manifest.
+    isolation.setup(account)
+    dual.prepare_target()
     repository_case.prepare_accounts()
     fixture = prepare(root, tools, user, revision)
     evidence = root / "evidence"
@@ -132,6 +141,10 @@ def run(root, tools, user, revision):
         checked(user_command(account, ["/usr/bin/systemctl", "--user", "start", "dbus.socket"]))
         status["phase"] = "manager-readiness"
         wait_manager(account, tools, evidence)
+        if fixture["supervisor"] == "native":
+            import native_only
+            status["phase"] = "native-without-systemd"
+            native_only.run(root, tools, account, fixture)
         status["phase"] = "legacy-host-tests"
         for name in host_tests.SUITES:
             extra = {"RUSTWARD_PREPARATION_UID": "0",
@@ -152,6 +165,10 @@ def run(root, tools, user, revision):
         result = json.loads((evidence / "result.json").read_text())
         if result.get("status") != "passed" or result.get("cases") != ["A01", "A02"]:
             raise RuntimeError("controller acceptance did not produce its pass evidence")
+        status["phase"] = "dual-acceptance"
+        dual.run(root, tools, account, fixture, user_command)
+        status["phase"] = "resource-acceptance"
+        resource_case.run(root, tools, account, fixture, user_command)
         status["phase"] = "credential-acceptance"
         credential_case.run(root, tools, account, fixture, user_command)
         status["phase"] = "daemon-acceptance"
@@ -166,7 +183,22 @@ def run(root, tools, user, revision):
         status["phase"] = "pilot-recovery"
         pilot_recovery.run(root, tools, account, fixture, user_command)
         status["phase"] = "repository-acceptance"
-        repository_case.run(root, tools, account, fixture, user_command)
+        if fixture["supervisor"] == "native":
+            parent = dual.CGROUP / "rustward-preparer"
+            parent.mkdir()
+            try:
+                def git_command(account, command, extra=None):
+                    args = user_command(account, command, extra)
+                    if command[1] == "serve":
+                        return dual.enter_service(dual.CGROUP / "rustward-suite/service", args)
+                    return args
+
+                repository_case.run(root, tools, account, fixture, git_command,
+                                    preparation_parent=parent)
+            finally:
+                parent.rmdir()
+        else:
+            repository_case.run(root, tools, account, fixture, user_command)
         status = {"status": "passed", "phase": "complete"}
     finally:
         (evidence / "host-runner.json").write_text(json.dumps(status, sort_keys=True) + "\n")

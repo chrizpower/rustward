@@ -19,7 +19,8 @@ def save(path, value):
 
 def process():
     value = Path("/proc/self/stat").read_text()
-    return {"pid": os.getpid(), "start_time": value.rsplit(")", 1)[1].split()[19]}
+    return {"pid": os.getpid(), "pid_namespace": os.readlink("/proc/self/ns/pid"),
+            "start_time": value.rsplit(")", 1)[1].split()[19]}
 
 
 def begin(arguments):

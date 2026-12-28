@@ -127,7 +127,7 @@ for (const [theme, recovered] of [['light', false], ['dark', true]] as const) {
     const timeLabel = recovered ? 'Cleanup time since recovery' : 'Cleanup time';
     await expect(stats.getByText(timeLabel, { exact: true })).toBeVisible();
     await expect(stats.getByText('0 ms', { exact: true })).toBeVisible();
-    await expect(stats.getByText('The systemd unit to stop after program exit')).toBeVisible();
+    await expect(stats.getByText('Local cleanup after program exit')).toBeVisible();
     await page.setViewportSize({ width: 320, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     cleanup = { reason: 'output_capture', elapsed_ms: 65000, recovered };

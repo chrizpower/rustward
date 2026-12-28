@@ -172,3 +172,46 @@ fn emergency_retries_discovery_and_forces_at_the_first_deadline() {
     assert_eq!(state.stops[0].1, StopMode::Graceful);
     assert_eq!(state.stops[1].1, StopMode::Force);
 }
+
+#[test]
+fn cleanup_waits_for_preparation_after_the_safety_gate_closes() {
+    let mut f = Fixture::new();
+    f.admit();
+    f.preparation.hold.store(true, Ordering::Release);
+    let mut controller = f.controller(Limits::default());
+    controller.set_paused(false).unwrap();
+    controller.start_next().unwrap();
+    until(|| f.preparation.entered.load(Ordering::Acquire));
+    f.safety.fail();
+    let pending = controller.local_cleanup_pending();
+    f.preparation.hold.store(false, Ordering::Release);
+    assert!(pending);
+    until(|| {
+        let _ = controller.tick(Instant::now());
+        !controller.local_cleanup_pending()
+    });
+    assert!(f.fake.0.lock().unwrap().launches.is_empty());
+}
+
+#[test]
+fn emergency_worker_confirms_cleanup_with_locked_storage_and_known_identity() {
+    let mut f = Fixture::new();
+    let (_, id) = f.admit();
+    let mut controller = f.controller(Limits::default());
+    controller.set_paused(false).unwrap();
+    controller.start_next().unwrap();
+    started(&mut controller, &f);
+    assert_eq!(
+        controller.registry.snapshots()[0].identity,
+        Some(identity())
+    );
+    let db = rusqlite::Connection::open(&f.path).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.safety.fail();
+    until(|| !f.fake.0.lock().unwrap().stops.is_empty());
+    assert!(controller.local_cleanup_pending());
+    f.ended(&id);
+    until(|| !controller.local_cleanup_pending());
+    assert!(f.fake.0.lock().unwrap().released.is_empty());
+    assert_eq!(controller.active_runs(), 1);
+}

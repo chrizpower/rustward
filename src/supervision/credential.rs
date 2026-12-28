@@ -20,6 +20,14 @@ impl CredentialFile {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn metadata_fixture() -> Self {
+        Self {
+            name: "sample".into(),
+            source: "/usr/bin/true".into(),
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

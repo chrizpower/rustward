@@ -12,6 +12,8 @@ use toml::Value;
 use crate::config::Config;
 
 #[cfg(target_os = "linux")]
+pub(crate) mod credential;
+#[cfg(target_os = "linux")]
 pub(crate) mod maintenance;
 mod manual;
 pub(crate) mod schedule;
@@ -46,6 +48,7 @@ pub enum Error {
     InvalidTransition,
     InvalidLimits,
     OwnerBusy,
+    RecoveryRequires(crate::config::SupervisorKind),
     InvalidReview,
     ReviewChanged,
     NotCompleted,
@@ -276,7 +279,7 @@ impl Store {
                     params![random_bytes()?.as_slice(), random_bytes()?.as_slice()],
                 )
                 .map_err(storage)?;
-        } else if !(1..=13).contains(&version) {
+        } else if !(1..=14).contains(&version) {
             return Err(Error::UnsupportedSchema);
         }
         if version == 0 || version == 1 {
@@ -360,6 +363,9 @@ impl Store {
                 PRAGMA user_version=13;",
                 )
                 .map_err(storage)?;
+        }
+        if version < 14 {
+            schema::supervisor(&transaction)?;
         }
         transaction.commit().map_err(storage)?;
         Ok(Self {

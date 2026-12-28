@@ -56,9 +56,13 @@ def main():
         from storage_output import start
         start(work)
     args = arguments(runtime, work, values, connection, mode)
+    if mode != "success":
+        host = json.loads(args[-1])
+        host["ansible_ssh_private_key_file"] = os.environ["RUSTWARD_CREDENTIAL_FILE"]
+        args[-1] = json.dumps(host)
     if mode == "success":
         password_file = os.environ["RUSTWARD_CREDENTIAL_FILE"]
-        with tempfile.TemporaryDirectory(dir=Path(password_file).parent) as private:
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as private:
             os.environ["ANSIBLE_LOCAL_TEMP"] = private
             os.environ["ANSIBLE_REMOTE_TEMP"] = private
             from ansible.cli.playbook import main as playbook

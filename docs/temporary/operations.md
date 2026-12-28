@@ -5,6 +5,31 @@ offline backup and restore, and telemetry. The [README](../../README.md#start-an
 shows how to start and control the service. Keep this working reference until
 maintained administrator instructions and the deployment checks cover these contracts.
 
+## Start and switch
+
+Set the supervisor in the service configuration. Omission selects systemd.
+
+```toml
+[execution]
+supervisor = "native"
+```
+
+Use `supervisor = "systemd"` to select the user manager. Reject a change on
+reload. Restart against the same database, catalogs, state and work roots.
+Do not resubmit requests. A switch preserves dispatch and schedule pauses.
+First startup, same-supervisor restart and pending reviews pause dispatch.
+Check status before resuming. The normal gap policy applies during downtime.
+If unfinished work belongs to another supervisor, restart with the recorded
+owner, recover and review, then retry. Use the same sequence to switch back.
+The supervisor recorded at dispatch never changes.
+
+For native recovery keep the original delegation, mount and cgroup namespaces
+and boot. A missing group before cleanup confirmation or a changed identity
+cannot establish cleanup. Do not substitute a new group or delete records.
+Preserve evidence for offline recovery. Never infer remote cleanup from a
+local reboot. Schema 14 reads earlier launch records as systemd. Changing the
+supervisor does not downgrade the schema.
+
 ## Scheduling
 
 [Gravity](../GRAVITY.md#admission-and-scheduling) owns occurrence identity,
@@ -198,7 +223,10 @@ rustward state release /path/to/private-state/restored
 ```
 
 Use `cancel` for queued runs that must be discarded. Use `keep` only after
-checking that the queued run can execute safely. For an active run, use
+checking that the queued run can execute safely. A backup can predate a
+one-time delivery. Rustward refuses `keep` for these queued runs. Cancel each
+one and request a new run after review. Rotation cannot renew authorization.
+For an active run, use
 `interrupt` only after confirming that its original local processes are gone.
 This records Interruption. Review external work and acknowledge the review
 before you resume dispatch.
@@ -227,13 +255,11 @@ commits. A restore note remains in the state database. Manual request keys, subm
 inputs, command arguments, run output, and raw error text are excluded from
 structured service records.
 
-**Program start.** For a controlled run, `Type=exec` confirms the launcher
-started. Rustward removes `RUSTWARD_WORK_DIRECTORY` from the launcher’s
-environment. The launcher supplies it when it executes the program.
-The [observer](../../src/systemd/program.rs) checks the main PID in the
-run’s populated cgroup between matching systemd observations. It reads the
-cgroup and initial environment through one process directory. It checks for
-an absolute work directory ending in this run ID and logs no environment data.
+**Program start.** The [monitor](../../src/isolation.rs) waits for the
+namespace init process to report a successful program spawn. Both supervisors
+check the monitor mark and cgroup through one process directory. Systemd
+also requires consistent unit snapshots. A queued start job or a running
+launcher cannot establish program start.
 
 If procfs denies access or the evidence is incomplete, the phase stays
 **Launching** until Rustward confirms program start or records a result.

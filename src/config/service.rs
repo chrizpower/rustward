@@ -13,6 +13,8 @@ pub struct Service {
     pub definitions: Definitions,
     pub storage: Storage,
     #[serde(default)]
+    pub execution: Execution,
+    #[serde(default)]
     pub repository_sources: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub limits: Limits,
@@ -23,6 +25,29 @@ pub struct Service {
     #[serde(default)]
     pub telemetry: Telemetry,
     pub email: Option<Email>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Execution {
+    pub supervisor: SupervisorKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SupervisorKind {
+    #[default]
+    Systemd,
+    Native,
+}
+
+impl SupervisorKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Systemd => "systemd",
+            Self::Native => "native",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -190,6 +215,34 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervisor_selection_requires_an_explicit_supported_name() {
+        let parse = |extra: &str| {
+            Service::parse(
+                &format!(
+                    "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n{extra}"
+                ),
+                Path::new("/"),
+            )
+        };
+        assert_eq!(
+            parse("").unwrap().execution.supervisor,
+            SupervisorKind::Systemd
+        );
+        for kind in [SupervisorKind::Systemd, SupervisorKind::Native] {
+            assert_eq!(
+                parse(&format!("[execution]\nsupervisor='{}'", kind.name()))
+                    .unwrap()
+                    .execution
+                    .supervisor,
+                kind
+            );
+        }
+        for extra in ["supervisor='auto'", "supervisor='Native'", "supervisors=[]"] {
+            assert!(parse(&format!("[execution]\n{extra}")).is_err());
+        }
+    }
 
     #[test]
     fn checkout_cleanup_percentages_must_be_ordered() {
