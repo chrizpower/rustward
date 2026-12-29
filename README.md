@@ -255,7 +255,7 @@ venv and bundled pip 22.3 or later. Set `RUSTWARD_TEST_PYTHON` to an absolute
 interpreter path to override `/usr/bin/python3`.
 
 ```sh
-cargo install cargo-llvm-cov --version 0.9.1 --locked
+cargo install cargo-llvm-cov --version 0.9.4 --locked
 just hooks-install
 just doctor
 just check
@@ -272,6 +272,7 @@ on AMD64 and ARM64 for each branch push, pull request and manual run.
 Use isolated, disposable runners with the `self-hosted`, `linux`, and
 `x64` or `arm64` labels.
 Install Git, Python 3.11+, Docker with BuildKit and the GitHub CLI.
+Use a CLI that reports asset digests in `gh release view --json assets`.
 Docker runs the project and browser checks.
 
 A version increase on `main` publishes a prerelease after the workflow

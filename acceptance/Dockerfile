@@ -1,8 +1,8 @@
 ARG RUST_IMAGE=default-rust
 ARG DEBIAN_IMAGE=default-debian
-FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS default-rust
-FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS default-debian
-FROM docker.io/library/node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS default-rust
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS default-debian
+FROM docker.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
 FROM ${RUST_IMAGE} AS source
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -23,8 +23,8 @@ RUN useradd --create-home --uid 1000 checks && chown -R checks:checks /source
 USER checks
 ENV HOME=/home/checks
 RUN rustup component add rustfmt clippy llvm-tools-preview && \
-    cargo install --locked --version 1.59.0 just && \
-    cargo install --locked --version 0.9.1 cargo-llvm-cov
+    cargo install --locked --version 1.60.0 just && \
+    cargo install --locked --version 0.9.4 cargo-llvm-cov
 ENV CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 RUN namei -l /source /usr/bin/env && just check-project && cargo clean
 
