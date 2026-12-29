@@ -7,7 +7,7 @@ impl Manager for Observer {
     fn version(&mut self) -> Result<String, ManagerError> {
         Ok("257".into())
     }
-    fn start(&mut self, _: &str, _: &[(&str, Value<'_>)]) -> Result<(), ManagerError> {
+    fn start(&mut self, _: &str, _: &[(&str, Variant<'_>)]) -> Result<(), ManagerError> {
         panic!("Unexpected start")
     }
     fn snapshot(&mut self, _: &str) -> Result<Snapshot, ManagerError> {

@@ -10,12 +10,12 @@
   const lines = $derived(output.lines);
 </script>
 
-<div class="drawer" class:expanded>
+<div class={['drawer', { expanded }]}>
   <div class="toolbar">
     <button type="button" aria-expanded={expanded} aria-controls={id} onclick={() => manual = !expanded}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5" /></svg>
       Standard error
-      <span class="count" class:attention={lines > 0}>
+      <span class={['count', { attention: lines > 0 }]}>
         {lines ? `${lines} ${lines === 1 ? 'line' : 'lines'}` : 'Empty'}
       </span>
       {#if output.info}<span class="muted">{output.info}</span>{/if}

@@ -2,7 +2,7 @@
 
 use rustward::{supervision::*, systemd::*};
 use std::{cell::Cell, collections::VecDeque, fs::File, os::fd::AsFd, rc::Rc, time::Duration};
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 struct FakeManager {
     direct: bool,
@@ -20,28 +20,35 @@ impl Manager for FakeManager {
     fn version(&mut self) -> Result<String, ManagerError> {
         self.version.clone()
     }
-    fn start(&mut self, name: &str, properties: &[(&str, Value<'_>)]) -> Result<(), ManagerError> {
+    fn start(
+        &mut self,
+        name: &str,
+        properties: &[(&str, Variant<'_>)],
+    ) -> Result<(), ManagerError> {
         assert_eq!(name, format!("rustward-run-{}.service", "a".repeat(64)));
         let get = |key| &properties.iter().find(|(k, _)| *k == key).unwrap().1;
-        assert_eq!(get("Type"), &Value::from("exec"));
-        assert_eq!(get("Restart"), &Value::from("no"));
-        assert_eq!(get("KillMode"), &Value::from("control-group"));
-        assert_eq!(get("RemainAfterExit"), &Value::from(true));
-        assert_eq!(get("AddRef"), &Value::from(true));
-        assert_eq!(get("SendSIGKILL"), &Value::from(true));
-        assert_eq!(get("TimeoutStopUSec"), &Value::from(30_000_000u64));
-        assert_eq!(get("WorkingDirectory"), &Value::from("/synthetic/work"));
-        assert_eq!(get("StandardInput"), &Value::from("null"));
+        assert_eq!(get("Type"), &Variant::from("exec"));
+        assert_eq!(get("Restart"), &Variant::from("no"));
+        assert_eq!(get("KillMode"), &Variant::from("control-group"));
+        assert_eq!(get("RemainAfterExit"), &Variant::from(true));
+        assert_eq!(get("AddRef"), &Variant::from(true));
+        assert_eq!(get("SendSIGKILL"), &Variant::from(true));
+        assert_eq!(get("TimeoutStopUSec"), &Variant::from(30_000_000u64));
+        assert_eq!(get("WorkingDirectory"), &Variant::from("/synthetic/work"));
+        assert_eq!(get("StandardInput"), &Variant::from("null"));
         assert_eq!(
             get("ExecStartEx"),
-            &Value::new(vec![(
+            &Variant::new(vec![(
                 "/synthetic/program",
                 vec!["/synthetic/program", "two words", "$HOME %i; *", ""],
                 vec!["no-env-expand"]
             )])
         );
-        assert!(matches!(get("StandardOutputFileDescriptor"), Value::Fd(_)));
-        assert!(matches!(get("StandardErrorFileDescriptor"), Value::Fd(_)));
+        assert!(matches!(
+            get("StandardOutputFileDescriptor"),
+            Variant::Fd(_)
+        ));
+        assert!(matches!(get("StandardErrorFileDescriptor"), Variant::Fd(_)));
         assert!(self.calls.is_empty());
         self.calls.push("start".into());
         self.response

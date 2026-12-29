@@ -28,8 +28,8 @@
     </thead>
     <tbody>
       {#each runs as run (run.run_id)}
-        {@const event = run.completed_ms ?? run.dispatched_ms ?? run.admitted_ms ?? run.due_ms}
-        {@const end = run.phase === 'completed' ? run.completed_ms : run.observed_ms}
+        {const event = $derived(run.completed_ms ?? run.dispatched_ms ?? run.admitted_ms ?? run.due_ms)}
+        {const end = $derived(run.phase === 'completed' ? run.completed_ms : run.observed_ms)}
         <tr>
           <td><a href={href('run', run.run_id)} aria-label={`View run #${run.run_number}`}>
             <code>#{run.run_number}</code>
@@ -46,7 +46,7 @@
             {/if}
           </td>
           <td>
-            <span class="status" class:failure={run.result === 'failure' || run.result === 'timeout'}>
+            <span class={['status', { failure: run.result === 'failure' || run.result === 'timeout' }]}>
               {label(run.phase)}{run.result ? ` · ${label(run.result)}` : ''}
             </span>
             {#if run.review_required}

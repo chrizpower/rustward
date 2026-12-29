@@ -15,9 +15,9 @@
 {#if ms === null}
   <span class="muted">Unknown</span>
 {:else}
-  {@const date = new Date(ms)}
-  {@const iso = date.toISOString()}
-  {@const utc = iso.replace('T', ' ').replace(/(?:\.000)?Z$/, ' UTC')}
-  {@const format = date.getFullYear() === new Date().getFullYear() ? currentYear : otherYear}
+  {const date = $derived(new Date(ms))}
+  {const iso = $derived(date.toISOString())}
+  {const utc = $derived(iso.replace('T', ' ').replace(/(?:\.000)?Z$/, ' UTC'))}
+  {const format = $derived(date.getFullYear() === new Date().getFullYear() ? currentYear : otherYear)}
   <time datetime={iso} title={utc}>{format.format(date)}</time>
 {/if}

@@ -91,7 +91,7 @@
   <div class="actions run-heading">
     <h1>{#if info}Run <code>#{info.run_number}</code>{:else}Run details{/if}</h1>
     {#if info}<code class="run-id">{info.task_id}</code>{/if}
-    <span class="status" class:attention={needsReview} class:failure={failed} role="status">{runStatus}</span>
+    <span class={['status', { attention: needsReview, failure: failed }]} role="status">{runStatus}</span>
     {#if canCancel}
       <ActionButton {actions} destructive action={async () => {
         const reply = await control('cancel', { run_id: id });
@@ -102,7 +102,7 @@
   {#if info}<RunStats {id} run={info} />{/if}
   {#if failed && info}<RunFailure run={info} {streams} />{/if}
   {#if needsReview}<a href={href('reviews')}>Review external work</a>{/if}
-  <p class:visually-hidden={!cancelFeedback} role="status">{cancelFeedback}</p>
+  <p class={{ 'visually-hidden': !cancelFeedback }} role="status">{cancelFeedback}</p>
   <div class="output">
     <StandardOutput output={streams.stdout} number={info?.run_number} />
     <StandardError {failed} output={streams.stderr} number={info?.run_number} />

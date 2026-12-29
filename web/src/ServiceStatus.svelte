@@ -63,10 +63,10 @@
   }));
 </script>
 
-<button id="service" class="service-control" type="button" disabled={!action} aria-disabled={busy || undefined}
+<button id="service" type="button" disabled={!action} aria-disabled={busy || undefined}
   aria-label={action ? `${dispatchStatus}. ${action} dispatch` : dispatchStatus}
   aria-describedby={action ? 'dispatch-effect' : undefined}
-  class:attention={status?.paused || status?.draining || !!reason} class:failure={status?.failed || unavailable}
+  class={['service-control', { attention: status?.paused || status?.draining || !!reason, failure: status?.failed || unavailable }]}
   onclick={() => toggle('dispatch')}>
   {#if !action}<span aria-hidden="true">{icon}</span>{/if}
   <span>
@@ -80,9 +80,10 @@
   ? 'Resume lets queued runs start if no other block applies.'
   : 'Pause keeps runs queued. Active runs continue.'}</span>
 
-<button class="service-control" type="button" disabled={!scheduleAction} aria-disabled={busy || undefined}
+<button type="button" disabled={!scheduleAction} aria-disabled={busy || undefined}
   aria-label={scheduleAction ? `${scheduleMessage}. ${scheduleAction} all schedules` : scheduleMessage}
-  aria-describedby={scheduleAction ? 'scheduling-effect' : undefined} class:attention={scheduling} class:failure={status?.failed || unavailable}
+  aria-describedby={scheduleAction ? 'scheduling-effect' : undefined}
+  class={['service-control', { attention: scheduling, failure: status?.failed || unavailable }]}
   onclick={() => toggle('scheduling')}>
   <span>{scheduleMessage}</span>
   {#if scheduleAction}<span class="service-action"><span aria-hidden="true">{scheduling ? '▶' : 'Ⅱ'}</span> {scheduleAction}</span>{/if}

@@ -36,7 +36,7 @@
   {#if !stats.count}
     <span class="muted">{@render calendar()}No schedule</span>
   {:else}
-    <button class="summary" class:attention={!stats.enabled || paused !== false}
+    <button class={['summary', { attention: !stats.enabled || paused !== false }]}
       aria-expanded={expanded} aria-controls={id} aria-label={`${message} for ${task.id}`}
       onclick={() => expanded = !expanded}>
       {@render calendar()}{message}
@@ -57,8 +57,8 @@
         load={(after: string | undefined, signal) => api('schedules', { task_id: task.id, after }, signal)}
         cursor={rule => rule.id}>
         {#snippet row(rule)}
-          {@const resume = rule.individually_paused}
-          {@const label = resume ? 'Resume schedule' : 'Pause schedule'}
+          {const resume = $derived(rule.individually_paused)}
+          {const label = $derived(resume ? 'Resume schedule' : 'Pause schedule')}
           <div class="rule">
             <a href={href('schedule', rule.id)}>{rule.id}</a>
             <code>{rule.cron} UTC</code>

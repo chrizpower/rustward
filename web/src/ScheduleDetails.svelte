@@ -37,7 +37,7 @@
 
 {#if refreshError}<p class="notice" role="status">Could not refresh. {refreshError}</p>{/if}
 {#if history}
-  {@const paused = history.paused}
+  {const paused = $derived(history.paused)}
   <h1>{id}</h1>
   {#if history.active}
   <div class="actions">

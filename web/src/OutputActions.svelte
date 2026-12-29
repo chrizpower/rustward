@@ -58,7 +58,7 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4" /></svg>
     <span>{output.loading ? 'Loading…' : 'Download'}</span>
   </button>
-  <div role="status" class:visually-hidden={result !== 'failed'} class:above={stream === 'stderr'} class:failed={result === 'failed'}>
+  <div role="status" class={{ 'visually-hidden': result !== 'failed', above: stream === 'stderr', failed: result === 'failed' }}>
     {#if result === 'copied'}Copied {label}.{:else if result === 'failed'}Could not copy {label}. Try Download.{/if}
   </div>
 </div>

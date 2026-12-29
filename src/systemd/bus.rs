@@ -1,10 +1,7 @@
 use super::{Manager, ManagerError, Snapshot, valid_group};
 use crate::supervision::StopMode;
 use std::{collections::HashMap, time::Duration};
-use zbus::{
-    blocking::{Connection, Proxy},
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
-};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant, connection::Builder};
 
 const DESTINATION: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
@@ -19,13 +16,10 @@ pub struct UserBus {
 }
 impl UserBus {
     pub fn connect() -> Result<Self, ManagerError> {
-        Self::open(zbus::blocking::connection::Builder::session().map_err(classify)?)
+        Self::open(Builder::session())
     }
-    fn open(builder: zbus::blocking::connection::Builder<'_>) -> Result<Self, ManagerError> {
-        let connection = builder
-            .method_timeout(Duration::from_secs(5))
-            .build()
-            .map_err(classify)?;
+    fn open(builder: Builder<'_>) -> Result<Self, ManagerError> {
+        let connection = wait(builder.method_timeout(Duration::from_secs(5)).build())?;
         let mut bus = Self {
             connection,
             owner: None,
@@ -34,37 +28,35 @@ impl UserBus {
         Ok(bus)
     }
     fn manager(&self) -> Result<Proxy<'_>, ManagerError> {
-        Proxy::new(
+        wait(Proxy::new(
             &self.connection,
             self.owner.as_deref().unwrap_or(DESTINATION),
             PATH,
             MANAGER,
-        )
-        .map_err(classify)
+        ))
     }
     fn properties(
         &self,
         path: &str,
         interface: &str,
-    ) -> Result<HashMap<String, OwnedValue>, ManagerError> {
-        let proxy = Proxy::new(
+    ) -> Result<HashMap<String, OwnedVariant>, ManagerError> {
+        let proxy = wait(Proxy::new(
             &self.connection,
             self.owner.as_deref().unwrap_or(DESTINATION),
             path,
             "org.freedesktop.DBus.Properties",
-        )
-        .map_err(classify)?;
-        proxy.call("GetAll", &(interface,)).map_err(classify)
+        ))?;
+        wait(proxy.call("GetAll", &(interface,)))
     }
 
     fn unit_path(&self, name: &str) -> Result<OwnedObjectPath, ManagerError> {
-        self.manager()?.call("GetUnit", &(name,)).map_err(classify)
+        wait(self.manager()?.call("GetUnit", &(name,)))
     }
 
     fn exited_group(
         &self,
         name: &str,
-        service: &mut HashMap<String, OwnedValue>,
+        service: &mut HashMap<String, OwnedVariant>,
     ) -> Option<String> {
         if name.contains('/') {
             return None;
@@ -84,6 +76,10 @@ impl UserBus {
     }
 }
 
+fn wait<T>(operation: impl Future<Output = zbus::Result<T>>) -> Result<T, ManagerError> {
+    zbus::block_on(operation).map_err(classify)
+}
+
 fn classify(error: zbus::Error) -> ManagerError {
     if let zbus::Error::MethodError(name, _, _) = error {
         return match name.as_str() {
@@ -97,9 +93,9 @@ fn classify(error: zbus::Error) -> ManagerError {
     ManagerError::Unavailable
 }
 
-fn get<T>(values: &mut HashMap<String, OwnedValue>, name: &str) -> Result<T, ManagerError>
+fn get<T>(values: &mut HashMap<String, OwnedVariant>, name: &str) -> Result<T, ManagerError>
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
 {
     values
         .remove(name)
@@ -109,7 +105,7 @@ where
 
 impl Manager for UserBus {
     fn reference(&mut self, name: &str) -> Result<(), ManagerError> {
-        self.manager()?.call("RefUnit", &(name,)).map_err(classify)
+        wait(self.manager()?.call("RefUnit", &(name,)))
     }
     fn environment_names(&mut self) -> Result<Vec<String>, ManagerError> {
         let values: Vec<String> = get(&mut self.properties(PATH, MANAGER)?, "Environment")?;
@@ -128,16 +124,13 @@ impl Manager for UserBus {
     }
 
     fn authenticated_uid(&mut self) -> Result<u32, ManagerError> {
-        let bus = Proxy::new(
+        let bus = wait(Proxy::new(
             &self.connection,
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
             "org.freedesktop.DBus",
-        )
-        .map_err(classify)?;
-        let owner: String = bus
-            .call("GetNameOwner", &(DESTINATION,))
-            .map_err(classify)?;
+        ))?;
+        let owner: String = wait(bus.call("GetNameOwner", &(DESTINATION,)))?;
         if self
             .owner
             .as_ref()
@@ -145,9 +138,7 @@ impl Manager for UserBus {
         {
             return Err(ManagerError::Unavailable);
         }
-        let uid: u32 = bus
-            .call("GetConnectionUnixUser", &(owner.as_str(),))
-            .map_err(classify)?;
+        let uid: u32 = wait(bus.call("GetConnectionUnixUser", &(owner.as_str(),)))?;
         self.owner = Some(owner);
         Ok(uid)
     }
@@ -155,12 +146,16 @@ impl Manager for UserBus {
     fn version(&mut self) -> Result<String, ManagerError> {
         get(&mut self.properties(PATH, MANAGER)?, "Version")
     }
-    fn start(&mut self, name: &str, properties: &[(&str, Value<'_>)]) -> Result<(), ManagerError> {
-        let auxiliary: Vec<(&str, Vec<(&str, Value<'_>)>)> = vec![];
-        let _: OwnedObjectPath = self
-            .manager()?
-            .call("StartTransientUnit", &(name, "fail", properties, auxiliary))
-            .map_err(classify)?;
+    fn start(
+        &mut self,
+        name: &str,
+        properties: &[(&str, Variant<'_>)],
+    ) -> Result<(), ManagerError> {
+        let auxiliary: Vec<(&str, Vec<(&str, Variant<'_>)>)> = vec![];
+        let _: OwnedObjectPath = wait(
+            self.manager()?
+                .call("StartTransientUnit", &(name, "fail", properties, auxiliary)),
+        )?;
         Ok(())
     }
     fn snapshot(&mut self, name: &str) -> Result<Snapshot, ManagerError> {
@@ -208,22 +203,16 @@ impl Manager for UserBus {
         let proxy = self.manager()?;
         match mode {
             StopMode::Graceful => {
-                let _: OwnedObjectPath = proxy
-                    .call("StopUnit", &(name, "replace"))
-                    .map_err(classify)?;
+                let _: OwnedObjectPath = wait(proxy.call("StopUnit", &(name, "replace")))?;
             }
             StopMode::Force => {
-                let _: () = proxy
-                    .call("KillUnit", &(name, "all", 9i32))
-                    .map_err(classify)?;
+                let _: () = wait(proxy.call("KillUnit", &(name, "all", 9i32)))?;
             }
         }
         Ok(())
     }
     fn release(&mut self, name: &str) -> Result<(), ManagerError> {
-        self.manager()?
-            .call("UnrefUnit", &(name,))
-            .map_err(classify)
+        wait(self.manager()?.call("UnrefUnit", &(name,)))
     }
 }
 

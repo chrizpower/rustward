@@ -7,7 +7,7 @@ pub use cgroup::CgroupFs;
 
 use crate::{config::RunResources, supervision::*};
 use std::path::{Component, Path};
-use zbus::zvariant::{Fd, Value};
+use zbus::{Fd, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ManagerError {
@@ -46,7 +46,8 @@ pub trait Manager {
         Err(ManagerError::Unavailable)
     }
     fn version(&mut self) -> Result<String, ManagerError>;
-    fn start(&mut self, name: &str, properties: &[(&str, Value<'_>)]) -> Result<(), ManagerError>;
+    fn start(&mut self, name: &str, properties: &[(&str, Variant<'_>)])
+    -> Result<(), ManagerError>;
     fn snapshot(&mut self, name: &str) -> Result<Snapshot, ManagerError>;
     /// The flag is true only when Type=exec starts the program directly.
     fn snapshot_for_observation(&mut self, name: &str) -> Result<(Snapshot, bool), ManagerError> {
@@ -236,24 +237,24 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
         }
         let label = description(&launch.run_id);
         let mut properties = vec![
-            ("Description", Value::from(label.as_str())),
-            ("Type", Value::from("exec")),
-            ("Restart", Value::from("no")),
-            ("RemainAfterExit", Value::from(true)),
-            ("AddRef", Value::from(true)),
-            ("KillMode", Value::from("control-group")),
-            ("SendSIGKILL", Value::from(true)),
+            ("Description", Variant::from(label.as_str())),
+            ("Type", Variant::from("exec")),
+            ("Restart", Variant::from("no")),
+            ("RemainAfterExit", Variant::from(true)),
+            ("AddRef", Variant::from(true)),
+            ("KillMode", Variant::from("control-group")),
+            ("SendSIGKILL", Variant::from(true)),
             (
                 "TimeoutStopUSec",
-                Value::from(launch.cleanup_grace.as_micros() as u64),
+                Variant::from(launch.cleanup_grace.as_micros() as u64),
             ),
             (
                 "WorkingDirectory",
-                Value::from(launch.working_directory.as_str()),
+                Variant::from(launch.working_directory.as_str()),
             ),
             (
                 "ExecStartEx",
-                Value::new(vec![(
+                Variant::new(vec![(
                     profile.map_or(launch.executable.as_str(), Profile::launcher),
                     argv,
                     vec!["no-env-expand"],
@@ -261,11 +262,11 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             ),
             (
                 "StandardOutputFileDescriptor",
-                Value::from(Fd::from(output.stdout)),
+                Variant::from(Fd::from(output.stdout)),
             ),
             (
                 "StandardErrorFileDescriptor",
-                Value::from(Fd::from(output.stderr)),
+                Variant::from(Fd::from(output.stderr)),
             ),
         ];
         let reader = input.map(crate::credentials::pipe::Input::into_reader);
@@ -273,24 +274,24 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             use std::os::fd::AsFd;
             properties.push((
                 "StandardInputFileDescriptor",
-                Value::from(Fd::from(reader.as_fd())),
+                Variant::from(Fd::from(reader.as_fd())),
             ));
         } else {
-            properties.push(("StandardInput", Value::from("null")));
+            properties.push(("StandardInput", Variant::from("null")));
         }
         if launch.credential_file.is_some() {
-            properties.push(("RuntimeDirectory", Value::new(vec![directory])));
-            properties.push(("RuntimeDirectoryMode", Value::from(0o700_u32)));
+            properties.push(("RuntimeDirectory", Variant::new(vec![directory])));
+            properties.push(("RuntimeDirectoryMode", Variant::from(0o700_u32)));
         }
         if let Some(memory) = self.run_resources.memory_max_bytes {
-            properties.push(("MemoryMax", Value::from(memory.get())));
+            properties.push(("MemoryMax", Variant::from(memory.get())));
         }
         if let Some(tasks) = self.run_resources.tasks_max {
-            properties.push(("TasksMax", Value::from(u64::from(tasks.get()))));
+            properties.push(("TasksMax", Variant::from(u64::from(tasks.get()))));
         }
         if let Some(percent) = self.run_resources.cpu_quota_percent {
             let usec_per_second = u64::from(percent.get()) * 10_000;
-            properties.push(("CPUQuotaPerSecUSec", Value::from(usec_per_second)));
+            properties.push(("CPUQuotaPerSecUSec", Variant::from(usec_per_second)));
         }
         let unset = if profile.is_some() {
             let mut names = self
@@ -332,12 +333,12 @@ impl<M: Manager, C: Cgroups> Systemd<M, C> {
             vec![]
         };
         if profile.is_some() {
-            properties.push(("NoNewPrivileges", Value::from(true)));
-            properties.push(("CapabilityBoundingSet", Value::from(0_u64)));
-            properties.push(("AmbientCapabilities", Value::from(0_u64)));
+            properties.push(("NoNewPrivileges", Variant::from(true)));
+            properties.push(("CapabilityBoundingSet", Variant::from(0_u64)));
+            properties.push(("AmbientCapabilities", Variant::from(0_u64)));
             properties.push((
                 "UnsetEnvironment",
-                Value::new(unset.iter().map(String::as_str).collect::<Vec<_>>()),
+                Variant::new(unset.iter().map(String::as_str).collect::<Vec<_>>()),
             ));
         }
         Ok(

@@ -28,7 +28,7 @@
   }
 </script>
 
-<button type="button" class:primary class:destructive disabled={disabled} aria-disabled={busy || undefined}
+<button type="button" class={{ primary, destructive }} disabled={disabled} aria-disabled={busy || undefined}
   aria-describedby={describedBy} aria-label={name} onclick={click}>
   {@render children()}
 </button>

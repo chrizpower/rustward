@@ -175,7 +175,7 @@
       {#if kind === 'tasks'}
         <div class="switch">
           {#each ['Detailed', 'Compact'] as name}
-            {@const view = name === 'Compact' ? 'compact' : ''}
+            {const view = $derived(name === 'Compact' ? 'compact' : '')}
             <button aria-pressed={fields.view === view} onclick={() => update({ view })}>{name}</button>
           {/each}
         </div>

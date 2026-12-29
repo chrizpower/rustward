@@ -107,12 +107,12 @@
   </div>
 </header>
 <main id="content" tabindex="-1" bind:this={main}>
-  <div class:visually-hidden={!feedback} class="feedback" role="status">{feedback}</div>
-  <div id="error" role="alert" class:visually-hidden={!error}>{error}</div>
+  <div class={['feedback', { 'visually-hidden': !feedback }]} role="status">{feedback}</div>
+  <div id="error" role="alert" class={{ 'visually-hidden': !error }}>{error}</div>
   <section aria-label="Current view">
     {#key version}
-      {@const at = version}
-      {@const actions = viewActions(at)}
+      {const at = $derived(version)}
+      {const actions = $derived(viewActions(at))}
       {#if section === 'task'}
         <TaskDefinition {id} {actions} openRun={run => {
           if (at !== version) return;
@@ -125,7 +125,7 @@
           location.hash = href('run', run.run_id);
         }} />
       {:else if section === 'runs' || section === 'queue'}
-        {@const queued = section === 'queue'}
+        {const queued = $derived(section === 'queue')}
         <div class="page-heading">
           <h1>{queued ? 'Queue' : 'Runs'}</h1>
           {#if !queued}
@@ -164,7 +164,7 @@
                         <code class="table-secondary">{schedule.cron} UTC</code></td>
                       <td><a href={href('task', schedule.task_id)}>{schedule.task_id}</a></td>
                       <td>
-                        <span class="status" class:attention={schedule.paused}>
+                        <span class={['status', { attention: schedule.paused }]}>
                           {schedule.individually_paused ? 'Paused' : schedule.paused ? 'Paused globally' : 'Enabled'}
                         </span>
                         {#if schedule.skipped}<span class="table-secondary">Skipped in last 7 days</span>{/if}

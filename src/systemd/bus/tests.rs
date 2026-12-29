@@ -7,12 +7,12 @@ use std::{
     },
     sync::{Arc, Mutex},
 };
-use zbus::{blocking::connection::Builder, zvariant::Fd};
+use zbus::Fd;
 
 #[derive(Default)]
 struct Calls {
     starts: usize,
-    unit: Option<HashMap<String, OwnedValue>>,
+    unit: Option<HashMap<String, OwnedVariant>>,
     stops: usize,
     kills: usize,
     releases: usize,
@@ -37,8 +37,8 @@ impl FakeManager {
         &self,
         name: &str,
         mode: &str,
-        properties: Vec<(String, OwnedValue)>,
-        auxiliary: Vec<(String, Vec<(String, OwnedValue)>)>,
+        properties: Vec<(String, OwnedVariant)>,
+        auxiliary: Vec<(String, Vec<(String, OwnedVariant)>)>,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
         assert_eq!(mode, "fail");
         assert!(auxiliary.is_empty());
@@ -197,25 +197,31 @@ fn peer() -> (Connection, UserBus, Arc<Mutex<Calls>>) {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let state = calls.clone();
     let thread = std::thread::spawn(move || {
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
-            .serve_at("/org/freedesktop/DBus", FakeBus(state.clone()))
-            .unwrap()
-            .serve_at(PATH, FakeManager(state.clone()))
-            .unwrap()
-            .serve_at("/unit/1", FakeUnit(state.clone()))
-            .unwrap()
-            .serve_at("/unit/1", FakeService(state.clone()))
-            .unwrap()
-            .serve_at("/unit/slice", FakeSlice(state))
-            .unwrap()
-            .build()
-            .unwrap()
+        zbus::block_on(
+            Builder::unix_stream(server)
+                .server(zbus::Guid::generate())
+                .p2p()
+                .serve_at("/org/freedesktop/DBus", FakeBus(state.clone()))
+                .serve_at(PATH, FakeManager(state.clone()))
+                .serve_at("/unit/1", FakeUnit(state.clone()))
+                .serve_at("/unit/1", FakeService(state.clone()))
+                .serve_at("/unit/slice", FakeSlice(state))
+                .build(),
+        )
+        .unwrap()
     });
-    let bus = UserBus::open(Builder::async_io_unix_stream(client).p2p()).unwrap();
+    let bus = UserBus::open(Builder::unix_stream(client).p2p()).unwrap();
     (thread.join().unwrap(), bus, calls)
+}
+
+#[test]
+fn a_stop_thread_can_use_the_shared_connection_while_the_controller_waits() {
+    let (_server, mut bus, calls) = peer();
+    let mut stop_bus = bus.clone();
+    let stop = std::thread::spawn(move || stop_bus.stop("synthetic.service", StopMode::Force));
+    assert_eq!(stop.join().unwrap(), Ok(()));
+    assert_eq!(calls.lock().unwrap().kills, 1);
+    assert_eq!(bus.version(), Ok("257.13".into()));
 }
 
 #[test]
@@ -229,7 +235,7 @@ fn exchanges_real_dbus_messages_with_a_private_test_peer() {
         "synthetic.service",
         &[(
             "StandardOutputFileDescriptor",
-            Value::from(Fd::from(file.as_fd())),
+            Variant::from(Fd::from(file.as_fd())),
         )],
     )
     .unwrap();
@@ -304,7 +310,6 @@ fn classifies_errors_without_exposing_details_and_rejects_bad_properties() {
         ),
     ] {
         let message = zbus::message::Message::signal("/", "org.example.Test", "Synthetic")
-            .unwrap()
             .build(&())
             .unwrap();
         let error = zbus::Error::MethodError(
@@ -323,7 +328,7 @@ fn classifies_errors_without_exposing_details_and_rejects_bad_properties() {
         get::<u32>(&mut props, "missing"),
         Err(ManagerError::Unavailable)
     );
-    props.insert("wrong".into(), OwnedValue::from(true));
+    props.insert("wrong".into(), OwnedVariant::from(true));
     assert_eq!(
         get::<u32>(&mut props, "wrong"),
         Err(ManagerError::Unavailable)
@@ -399,7 +404,7 @@ fn isolated_start_only_forwards_validated_input_as_a_read_descriptor() {
     }
     assert_eq!(
         &**values.get("ExecStartEx").unwrap(),
-        &Value::new(vec![(
+        &Variant::new(vec![(
             "/launcher",
             vec![
                 "/launcher",

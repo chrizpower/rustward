@@ -2,7 +2,7 @@
 
 use rustward::{config::RunResources, supervision::*, systemd::*};
 use std::{fs::File, os::fd::AsFd, path::Path, time::Duration};
-use zbus::zvariant::Value;
+use zbus::Variant;
 struct ManagerFake {
     uid: u32,
     names: Vec<String>,
@@ -19,15 +19,15 @@ impl Manager for ManagerFake {
     fn environment_names(&mut self) -> Result<Vec<String>, ManagerError> {
         Ok(self.names.clone())
     }
-    fn start(&mut self, _: &str, properties: &[(&str, Value<'_>)]) -> Result<(), ManagerError> {
+    fn start(&mut self, _: &str, properties: &[(&str, Variant<'_>)]) -> Result<(), ManagerError> {
         let get = |name| &properties.iter().find(|(key, _)| *key == name).unwrap().1;
-        assert_eq!(get("NoNewPrivileges"), &Value::from(true));
-        assert_eq!(get("CapabilityBoundingSet"), &Value::from(0u64));
-        assert_eq!(get("AmbientCapabilities"), &Value::from(0u64));
+        assert_eq!(get("NoNewPrivileges"), &Variant::from(true));
+        assert_eq!(get("CapabilityBoundingSet"), &Variant::from(0u64));
+        assert_eq!(get("AmbientCapabilities"), &Variant::from(0u64));
         if self.resources {
-            assert_eq!(get("MemoryMax"), &Value::from(67_108_864_u64));
-            assert_eq!(get("TasksMax"), &Value::from(32_u64));
-            assert_eq!(get("CPUQuotaPerSecUSec"), &Value::from(1_500_000_u64));
+            assert_eq!(get("MemoryMax"), &Variant::from(67_108_864_u64));
+            assert_eq!(get("TasksMax"), &Variant::from(32_u64));
+            assert_eq!(get("CPUQuotaPerSecUSec"), &Variant::from(1_500_000_u64));
         } else {
             for name in ["MemoryMax", "TasksMax", "CPUQuotaPerSecUSec"] {
                 assert!(!properties.iter().any(|(key, _)| *key == name));
@@ -35,7 +35,7 @@ impl Manager for ManagerFake {
         }
         assert_eq!(
             get("ExecStartEx"),
-            &Value::new(vec![(
+            &Variant::new(vec![(
                 "/pinned/launcher",
                 vec![
                     "/pinned/launcher",

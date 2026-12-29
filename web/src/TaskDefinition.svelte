@@ -55,7 +55,7 @@
 
 <p class="breadcrumb"><a href={href('tasks')}>Tasks</a></p>
 {#if task}
-  {@const definition = task.definition}
+  {const definition = $derived(task.definition)}
   <div class="page-heading">
     <div>
       <h1>{task.label}</h1>

@@ -134,14 +134,14 @@
 
 <!-- The scroll region needs keyboard focus for Home and End to load distant pages. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<pre class:partial={output.partial} bind:this={view} role="region" aria-label={label} tabindex="0" onscroll={track} onkeydown={navigate}
+<pre class={{ partial: output.partial }} bind:this={view} role="region" aria-label={label} tabindex="0" onscroll={track} onkeydown={navigate}
   bind:clientHeight={null, bottom}
-><span class="space" style:height={before + 'px'}></span>{#each visible as text, i (first + i)}{@const page = first + i}{@const current = page === matchPage ? matchIndex : -1}<span
+><span class="space" style:height={before + 'px'}></span>{#each visible as text, i (first + i)}{const page = $derived(first + i)}{const current = $derived(page === matchPage ? matchIndex : -1)}<span
   class="page" data-page={page}
 >{#each outputParts(text, page * pageLines + 1, query, current) as part}{#if part.number}<span
   class="number" aria-hidden="true" data-line={part.number}
 ></span>{:else if part.match !== undefined}<mark
-  class:current={part.match === current}
+  class={{ current: part.match === current }}
 >{part.text}</mark>{:else}{part.text}{/if}{/each}</span>{/each}<span
   class="space" style:height={after + 'px'}
 ></span></pre>

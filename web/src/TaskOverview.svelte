@@ -61,7 +61,7 @@
 {#if service?.paused}
   <p class="notice"><strong>Dispatch paused.</strong> Queued runs will wait. Active runs continue.</p>
 {/if}
-<div class:visually-hidden={!feedback} class="feedback" role="status" tabindex="-1" bind:this={status}>
+<div class={['feedback', { 'visually-hidden': !feedback }]} role="status" tabindex="-1" bind:this={status}>
   {#if feedbackRun}
     <a class="run-id" href={href('run', feedbackRun.run_id)}>Run #{feedbackRun.run_number}</a>{' · '}
   {/if}{feedback}
@@ -72,10 +72,10 @@
 {/snippet}
 
 {#snippet latest(task: TaskCard)}
-  {@const run = task.last_run}
+  {const run = $derived(task.last_run)}
   {#if run}
     <a class="run-id" href={href('run', run.run_id)}>#{run.run_number}</a>
-    <span class="status" class:failure={run.result === 'failure' || run.result === 'timeout'}>
+    <span class={['status', { failure: run.result === 'failure' || run.result === 'timeout' }]}>
       {label(run.phase)}{run.result ? ` · ${label(run.result)}` : ''}
     </span>
     {#if run.review_required}<span class="status attention">Review required</span>{/if}
@@ -93,7 +93,7 @@
 {/snippet}
 
 {#snippet controls(task: TaskCard)}
-  {@const open = selectedTask === task.id}
+  {const open = $derived(selectedTask === task.id)}
   <div class="task-actions">
     <a href={taskHistoryHref(task.id)} aria-label={`Run history for ${task.id}`}>Run history</a>
     {#if task.has_inputs === false && !open}

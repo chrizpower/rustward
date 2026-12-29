@@ -92,7 +92,7 @@
         <dt>Output synchronized</dt><dd>{yesNo(output.synchronized)}</dd>
         <dt>Output recovered</dt><dd>{yesNo(output.recovered)}</dd>
         {#each ['stdout', 'stderr'] as const as stream}
-          {@const name = stream === 'stdout' ? 'Standard output' : 'Standard error'}
+          {const name = $derived(stream === 'stdout' ? 'Standard output' : 'Standard error')}
           <dt>{name} captured</dt><dd>{bytes(output[stream].retained_bytes)}</dd>
           <dt>{name} observed</dt><dd>{bytes(output[stream].observed_bytes)}</dd>
           <dt>{name} truncated</dt><dd>{yesNo(output[stream].truncated)}</dd>
