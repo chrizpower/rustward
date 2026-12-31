@@ -112,7 +112,7 @@ input IDs. See the [loader tests](tests/layout.rs).
 
 ### Supply a credential
 
-If a task needs a credential, set both fields after all top-level settings.
+Add this table after the task’s top-level fields.
 
 ```toml
 [credential]
@@ -120,24 +120,29 @@ name = "vault-password"
 delivery = "stdin"
 ```
 
-Use `"stdin"` for one stream of 1–4096 bytes on standard input. Request a
-new run after failure or uncertain delivery. The program can retain the value.
-Use `"file"` for a private 0400 file. Read its path from `RUSTWARD_CREDENTIAL_FILE`.
+Use `"stdin"` for one stream of 1–4096 bytes. Request a new run after
+failed or uncertain delivery. Use `"file"` for a private 0400 file.
+Read its path from `RUSTWARD_CREDENTIAL_FILE`.
 
-Use up to 64 lowercase ASCII letters, digits or hyphens. Start with a
-letter. Provision the encrypted file at
-`/etc/rustward/credentials/<task-id>/<name>.cred`. Use a root-owned
-regular file with mode 0640, the service’s primary group, one link and no
-ACL. Use root-owned directories with service search access. Prohibit
-symlinks and group or other writes.
-For example, on a host with TPM2, use `systemd-creds encrypt --with-key=host+tpm2`,
-`--uid=<service-account>`, and `--name=<name>`. Keep the plaintext and the
-recovery source outside Rustward state and backups. Replace the encrypted
-file atomically to rotate it. Remove the file to revoke future delivery.
+The default path is `/etc/rustward/credentials/<task-id>/<name>.cred`.
+To share, set `scope = "shared"` in each task’s `[credential]` and list
+permitted task IDs in `rustward.toml`.
 
-Both modes require a pinned runtime `bin/systemd-creds`, its dependencies,
-and noninteractive user-scoped decryption through `systemd-creds.socket`.
-Rustward retains the name and delivery mode at admission.
+```toml
+[credentials.vault-password]
+tasks = ["site/deploy", "site/backup"]
+```
+
+Use `/etc/rustward/credentials/.shared/vault-password.cred`.
+Remove an ID and reload to revoke access for queued and future runs.
+
+Names start with a letter. Use 1–64 lowercase ASCII letters, digits or hyphens.
+Require root ownership, service search access, no symlinks and no group or
+other writes. Use a regular file, mode 0640, service primary group, one link,
+no ACL. Encrypt with `systemd-creds encrypt --with-key=host+tpm2`,
+`--uid=<service-account>` and `--name=<name>`. Keep plaintext and recovery
+sources outside state and backups. Replace the file atomically to rotate. Remove it to
+revoke. See [runtime requirements](docs/ARCHITECTURE.md#prepared-runtimes).
 
 ### Run from a private Git repository
 

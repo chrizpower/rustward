@@ -136,7 +136,7 @@ requests, run state, execution identity, and review. The service uses a
 separate file store for bounded stdout and stderr.
 
 The task view shows the current validated definition, effective timing,
-credential name and delivery method, ordered arguments and inputs. Submission and
+credential scope, name and delivery method, ordered arguments and inputs. Submission and
 cancellation follow the [task controls](../README.md#configure-tasks-and-schedules).
 The header controls scheduling and dispatch independently. Schedule summaries
 distinguish global and individual pauses.
@@ -221,7 +221,17 @@ a delegated parent with cpu, memory and pids enabled.
 
 The [launcher](../src/launcher.rs) sets a clean environment and direct
 arguments. The optional `[credential]` table requires `name` and `delivery`.
-Admission fixes both values. For `delivery = "file"`,
+Admission fixes both values and the scope. The default scope `task` keeps
+each task’s encrypted file separate. Scope `shared` selects one encrypted
+file per name under `.shared`, outside the task ID namespace. At dispatch,
+check the admitted task ID against the active access list for that name,
+including after reload or restore. Deny access before preparation if the
+grant is absent. Never fall back to a different scope. Runs already
+dispatched keep their authorization.
+
+Both modes require a pinned runtime `bin/systemd-creds`, its dependencies,
+and noninteractive user-scoped decryption through `systemd-creds.socket`.
+For `delivery = "file"`,
 the pinned client decrypts into private volatile storage. Native uses
 `/run/rustward/credentials` on tmpfs (service-owned, 0700). For `delivery = "stdin"`,
 launch intent consumes authorization before decryption. Only a successful,

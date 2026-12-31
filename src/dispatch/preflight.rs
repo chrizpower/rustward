@@ -89,6 +89,17 @@ impl Session {
         self.fail_unstarted(permit, None, Some(failure))
     }
 
+    pub(crate) fn reject_credential(&mut self, permit: Permit) -> Result<(), Error> {
+        if let Some(telemetry) = self.safety.telemetry() {
+            telemetry.log(
+                crate::telemetry::Event::new("credential_access_denied", "execution")
+                    .run(permit.launch.run_id.as_str())
+                    .error(),
+            );
+        }
+        self.fail_unstarted(permit, None, None)
+    }
+
     fn fail_unstarted(
         &mut self,
         permit: Permit,

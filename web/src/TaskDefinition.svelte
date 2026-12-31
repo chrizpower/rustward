@@ -89,7 +89,7 @@
             <dt>Shared Python environment</dt>
             <dd><code>{definition.python_environment}</code></dd>
           {/if}
-          <dt>Task credential</dt>
+          <dt>{definition.credential?.scope === 'shared' ? 'Shared credential' : 'Task credential'}</dt>
           <dd>{#if definition.credential}<code>{definition.credential.name}</code>{:else}None configured{/if}</dd>
           {#if definition.credential}
             <dt>Delivery</dt>

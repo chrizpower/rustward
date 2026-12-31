@@ -29,7 +29,7 @@ export type TaskDefinition = Task & {
     executable: string;
     working_directory: string | null;
     repository: { source: string; branch: string; directory?: string } | null;
-    credential: { name: string; delivery: 'file' | 'stdin' } | null;
+    credential: { name: string; scope?: 'shared'; delivery: 'file' | 'stdin' } | null;
     python_environment?: string;
     arguments: ({ literal: string } | { input: string })[];
     timeout: TaskTiming;

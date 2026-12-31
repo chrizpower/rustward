@@ -12,11 +12,13 @@ from service_case import control, require, wait_for
 from ssh_credentials import encrypt, scan
 
 
-def check_running_events(log, failed, pending, cancelled):
+def check_running_events(log, failed, pending, cancelled, denied):
     records = [json.loads(line) for line in log.read_text().splitlines() if line.startswith('{"timestamp_ms":')]
-    for identity in (failed, pending, cancelled):
+    for identity in (failed, pending, cancelled, denied):
         events = {record["event"] for record in records if record.get("run_id") == identity}
         require("dispatch_committed" in events, f"Missing dispatch event for {identity}")
+        if identity == denied:
+            require("credential_access_denied" in events, "Missing credential denial event")
         if identity == cancelled:
             require("run_observed_running" in events, "Missing Running event for active program")
         else:
@@ -62,8 +64,8 @@ def run(root, tools, account, fixture, user_command):
     def request(command, **fields):
         return control(account, executable, service, user_command, command, **fields)
 
-    def admit():
-        return request("submit", key=request("issue_key")["key"], task_id="credential-probe", inputs={})["run_id"]
+    def admit(task_id="credential-probe"):
+        return request("submit", key=request("issue_key")["key"], task_id=task_id, inputs={})["run_id"]
 
     def completed(identity, expected):
         try:
@@ -109,6 +111,38 @@ def run(root, tools, account, fixture, user_command):
         seal(rotate())
         request("resume")
         completed(queued, "Success")
+        shared = policy.parent / ".shared" / source.name
+        shared.parent.mkdir(exist_ok=True)
+        settings = config.read_text()
+        definition = (case / "tasks/credential-probe.toml").read_text()
+        for delivery in ("file", "stdin"):
+            probe = definition.replace("delivery='file'", f"delivery='{delivery}'")
+            if delivery == "stdin":
+                probe = probe.replace("literal='read'", "literal='stdin'")
+            (case / f"tasks/shared-{delivery}.toml").write_text(probe + "credential.scope='shared'\n")
+        config.write_text(settings + f"[credentials.{name}]\ntasks=['shared-file','shared-stdin']\n")
+        encrypt(account, shared, name, markers[-1])
+        request("pause")
+        request("reload")
+        readers = [admit("shared-file"), admit("shared-stdin")]
+        markers.append(token_hex(32).encode())
+        encrypt(account, shared, name, markers[-1])
+        seal(markers[-1])
+        request("resume")
+        for reader in readers:
+            completed(reader, "Success")
+        request("pause")
+        denied = admit("shared-file")
+        config.write_text(settings + f"[credentials.{name}]\ntasks=['shared-stdin']\n")
+        request("reload")
+        request("resume")
+        require(not (completed(denied, "Failure") / "started").exists(), "Revoked shared task started")
+        completed(admit("shared-stdin"), "Success")
+        shared.unlink()
+        (case / "tasks/shared-file.toml").unlink()
+        (case / "tasks/shared-stdin.toml").unlink()
+        config.write_text(settings)
+        request("reload")
         source.unlink()
         require(not (completed(admit(), "Failure") / "started").exists(), "Revoked credential started task")
         rotate()
@@ -200,7 +234,7 @@ def run(root, tools, account, fixture, user_command):
         require(not (completed(revoked, "Failure") / "started").exists(), "The program started after credential revocation on restore")
         request("shutdown")
         require(process.wait(timeout=30) == 0, "Restored credential daemon shutdown failed")
-    check_running_events(case / "service.log", failed, pending, cancelled)
+    check_running_events(case / "service.log", failed, pending, cancelled, denied)
     for marker in markers:
         require(scan([case], marker)["status"] == "passed", "Synthetic password found in retained evidence")
     (root / "evidence/credentials.json").write_text(json.dumps({

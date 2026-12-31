@@ -62,6 +62,7 @@ fn load_checked(path: &Path, between_reads: impl FnOnce()) -> Result<Config, Str
         })
         .collect::<Result<Vec<_>, String>>()?;
     validate_tasks(&tasks)?;
+    service.credentials.validate(&tasks)?;
     let mut config = Config {
         tasks,
         schedules: Vec::new(),

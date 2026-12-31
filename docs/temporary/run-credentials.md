@@ -34,7 +34,9 @@ and verify that the unit reads the expected bytes without printing them.
 ## Workload integration
 
 Set `name` and `delivery` in the task’s `[credential]` table. Both fields are
-required. Omit the table if no task credential is needed.
+required. Omit the table if no task credential is needed. For multiple tasks
+that use the same password, follow the [shared credential setup](../../README.md#supply-a-credential).
+Each run still receives its own file or stream.
 
 ```toml
 [credential]

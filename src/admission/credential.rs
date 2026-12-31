@@ -18,10 +18,12 @@ impl Snapshot {
             (Some(value), None, None) => value,
             (None, Some(name), None) => Credential {
                 name,
+                scope: crate::config::Scope::Task,
                 delivery: Delivery::File,
             },
             (None, None, Some(name)) => Credential {
                 name,
+                scope: crate::config::Scope::Task,
                 delivery: Delivery::Stdin,
             },
             _ => return Err(Error::Storage),
@@ -50,6 +52,7 @@ mod tests {
             let saved = snapshot.resolve().unwrap().unwrap();
             assert_eq!(saved.name, "vault");
             assert_eq!(saved.delivery, delivery);
+            assert_eq!(saved.scope, crate::config::Scope::Task);
         }
     }
 

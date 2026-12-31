@@ -17,6 +17,8 @@ pub struct Service {
     #[serde(default)]
     pub repository_sources: std::collections::BTreeMap<String, String>,
     #[serde(default)]
+    pub(crate) credentials: super::Credentials,
+    #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
     pub retention: Retention,

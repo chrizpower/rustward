@@ -4,6 +4,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use toml::Value;
 
+mod credentials;
+pub(crate) use credentials::{Credentials, Scope};
 mod files;
 pub(crate) mod repository;
 pub use repository::Repository;
@@ -30,6 +32,8 @@ pub struct Config {
 pub(crate) struct Credential {
     pub name: String,
     pub delivery: Delivery,
+    #[serde(default, skip_serializing_if = "Scope::is_task")]
+    pub scope: Scope,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]

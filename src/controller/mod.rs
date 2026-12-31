@@ -209,9 +209,17 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         Ok(result)
     }
     pub fn start_next(&mut self) -> Result<Start, Error> {
+        self.start_next_with_credentials(&Default::default())
+    }
+
+    pub(crate) fn start_next_with_credentials(
+        &mut self,
+        credentials: &crate::config::Credentials,
+    ) -> Result<Start, Error> {
         let permit = match self
             .session
             .claim_with_reclamation(
+                credentials,
                 |id| self.preparation.remove_expired_files(id),
                 |name| self.preparation.select_python(name),
             )
@@ -229,6 +237,14 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
             permit.launch().cleanup_grace,
         );
         let mut run = Run::new(id.clone());
+        if permit.credential_denied {
+            self.session
+                .reject_credential(permit)
+                .map_err(Error::State)?;
+            run.final_report = Some(Ok(capture::Report::default()));
+            self.runs.insert(id.as_str().into(), run);
+            return Ok(Start::Preparing(id));
+        }
         let preparation = Arc::clone(&self.preparation);
         let registry = self.registry.clone();
         let limit = self.session.limits().log_bytes_per_run;

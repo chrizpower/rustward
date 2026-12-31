@@ -402,7 +402,10 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
             if self.paused {
                 return Ok(false);
             }
-            match self.controller.start_next() {
+            match self
+                .controller
+                .start_next_with_credentials(&self.config.service().credentials)
+            {
                 Ok(Start::Preparing(_)) => self.block = None,
                 Ok(Start::Blocked(block)) => self.block = Some(block),
                 Err(controller::Error::State(admission::Error::Busy)) => {}

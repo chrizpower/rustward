@@ -200,8 +200,13 @@ started before reporting Running.
 it into several arguments. A literal supplies its own value. Each input
 reference supplies one argument, even when the same input appears twice.
 
-**Task credential** A secret named by the task. Admission fixes the name and
-delivery method. Dispatch uses the current value.
+**Task credential** A secret named by the task. Admission fixes the name,
+scope and delivery method. Dispatch uses the current value. The default
+scope limits the credential to one task.
+
+**Shared credential** A task credential that multiple tasks can use from
+one encrypted file. Each task must request shared scope and have its ID
+on the credential’s access list at dispatch.
 
 **One-time delivery** Rustward consumes the run’s authorization before
 decryption and supplies one stream on standard input. A failed delivery for
@@ -276,6 +281,10 @@ The cleanup timer measures the observed wait and starts again after recovery.
 
 On 27 December 2026 the user approved the supervisor and credential terms
 to distinguish delivery from use and dispatch from admission.
+
+On 31 December 2026 the user selected explicit task access for
+[shared credentials](https://github.com/chrizpower/rustward/issues/35)
+to permit one rotation for multiple tasks.
 
 See [Gravity](GRAVITY.md) for accepted policy, [architecture](ARCHITECTURE.md)
 for implementation status and [console design](DESIGN.md) for presentation.

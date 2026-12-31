@@ -516,3 +516,5 @@ fn restore_of_queued_pipe_cannot_repeat_delivery_after_switch() {
 }
 
 mod recovery;
+
+mod shared_credentials;

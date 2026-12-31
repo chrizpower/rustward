@@ -63,12 +63,13 @@ for (const theme of ['light', 'dark'] as const) {
         if (route.request().postDataJSON().operation !== 'task_definition') return route.continue();
         const response = await route.fetch();
         const json = await response.json();
-        json.ok.definition.credential = { name: 'vault', delivery };
+        json.ok.definition.credential = { name: 'vault', delivery, scope: delivery === 'stdin' ? 'shared' : undefined };
         return route.fulfill({ response, json });
       });
       await page.goto(consoleUrl + '/#task/ordinary');
       const execution = page.getByRole('region', { name: 'Execution' });
       await expect(execution).toContainText(delivery === 'stdin' ? 'One-time delivery on standard input' : 'Private file');
+      await expect(execution).toContainText(delivery === 'stdin' ? 'Shared credential' : 'Task credential');
       await expect(execution).toContainText('vault');
       await expect(execution).not.toContainText('None configured');
     });

@@ -61,6 +61,7 @@ pub enum Claim {
 /// One-use launch permission. Dropping it never returns the run to the queue.
 pub struct Permit {
     pub(crate) supervisor: crate::config::SupervisorKind,
+    pub(crate) credential_denied: bool,
     pub(crate) pipe: Option<Box<crate::supervision::CredentialFile>>,
     pub(crate) input: Option<crate::credentials::pipe::Input>,
     pub(crate) deadline: Option<Instant>,
@@ -170,19 +171,23 @@ impl Session {
 
     /// Reserve an execution slot and the full output limit for the oldest queued run.
     pub fn claim_next(&mut self) -> Result<Claim, Error> {
-        self.claim(None, |_| Err(crate::runtime::Error::Missing))
+        self.claim(&Default::default(), None, |_| {
+            Err(crate::runtime::Error::Missing)
+        })
     }
 
     pub(crate) fn claim_with_reclamation(
         &mut self,
+        credentials: &crate::config::Credentials,
         mut remove_output: impl FnMut(&RunId) -> Result<(), Error>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
-        self.claim(Some(&mut remove_output), select_python)
+        self.claim(credentials, Some(&mut remove_output), select_python)
     }
 
     fn claim(
         &mut self,
+        credentials: &crate::config::Credentials,
         remove_output: Option<&mut retention::RemoveOutput<'_>>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
@@ -229,14 +234,20 @@ impl Session {
             let deadline = active.deadline;
             timing = Some((run_id.clone(), active));
             let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
-            let (credential_file, pipe) = match task.credential.resolve()? {
-                None => (None, None),
+            let (credential_file, pipe, credential_denied) = match task.credential.resolve()? {
+                None => (None, None, false),
+                Some(credential) if credential.scope == crate::config::Scope::Shared
+                    && !credentials.permits(&credential.name, &task.id) => (None, None, true),
                 Some(credential) => {
-                    let source = crate::supervision::CredentialFile::new(&task.id, &credential.name)
+                    use crate::{config::Scope, supervision::CredentialFile};
+                    let source = match credential.scope {
+                        Scope::Task => CredentialFile::new(&task.id, &credential.name),
+                        Scope::Shared => CredentialFile::shared(&credential.name),
+                    }
                         .map_err(|_| Error::Storage)?;
                     match credential.delivery {
-                        crate::config::Delivery::File => (Some(source), None),
-                        crate::config::Delivery::Stdin => (None, Some(source)),
+                        crate::config::Delivery::File => (Some(source), None, false),
+                        crate::config::Delivery::Stdin => (None, Some(source), false),
                     }
                 }
             };
@@ -259,7 +270,7 @@ impl Session {
                 _ => return Err(Error::Storage),
             };
             transaction.commit().map_err(storage)?;
-            Ok(Claim::Ready(Permit {pipe:pipe.map(Box::new),input:None,deadline,supervisor:self.supervisor,owner,launch:Box::new(launch),runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
+            Ok(Claim::Ready(Permit {credential_denied,pipe:pipe.map(Box::new),input:None,deadline,supervisor:self.supervisor,owner,launch:Box::new(launch),runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
         });
         if matches!(&claimed, Ok(Claim::Ready(_))) {
             let (id, active) = timing.unwrap();
@@ -285,6 +296,10 @@ impl Session {
         }
         if supervisor.kind() != self.supervisor || !Arc::ptr_eq(&permit.owner, &self.owner) {
             return Err(Error::InvalidTransition);
+        }
+        if permit.credential_denied {
+            self.reject_credential(permit)?;
+            return Ok(StartOutcome::Rejected);
         }
         let run_id = permit.launch.run_id.as_str();
         if self

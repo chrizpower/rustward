@@ -527,3 +527,42 @@ fn relocation_moves_removal_and_admission_keep_the_correct_identities() {
     assert_eq!(retained, original_row);
     assert_eq!(revisions(&db)[0], original);
 }
+
+#[test]
+fn shared_credentials_require_exact_task_ids_and_known_fields() {
+    let root = setup();
+    let path = root.path();
+    let task = |scope: &str| {
+        format!("{TASK}\n[credential]\nname='vault'\ndelivery='stdin'\nscope='{scope}'")
+    };
+    write(path, "tasks/site/deploy.toml", task("shared"));
+    let policy = |fields: &str| {
+        write(
+            path,
+            "rustward.toml",
+            format!("{SERVICE}\n[credentials.vault]\n{fields}"),
+        );
+        read(path)
+    };
+    policy("tasks=['site/deploy']").unwrap();
+    for invalid in [
+        "tasks=['deploy']",
+        "tasks=['site/*']",
+        "tasks=['site/deploy','site/deploy']",
+        "tasks=['site/deploy']\npath='/other'",
+        "tasks='site/deploy'",
+        "tasks=['site/deploy']\n[credentials.'../bad']\ntasks=[]",
+    ] {
+        assert!(policy(invalid).is_err(), "{invalid}");
+    }
+    write(
+        path,
+        "rustward.toml",
+        format!("{SERVICE}\n[credentials]\nvault=[['site/deploy']]"),
+    );
+    assert!(read(path).is_err());
+    write(path, "tasks/site/deploy.toml", task("global"));
+    assert!(policy("tasks=['site/deploy']").is_err());
+    write(path, "tasks/site/deploy.toml", task("task"));
+    policy("tasks=[]").unwrap();
+}

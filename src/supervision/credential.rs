@@ -20,6 +20,16 @@ impl CredentialFile {
         })
     }
 
+    pub(crate) fn shared(name: &str) -> Result<Self, Error> {
+        if !crate::config::valid_credential_name(name) {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            source: format!("/etc/rustward/credentials/.shared/{name}.cred"),
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn metadata_fixture() -> Self {
         Self {
