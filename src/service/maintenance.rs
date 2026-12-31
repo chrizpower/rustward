@@ -1,4 +1,5 @@
 mod files;
+pub(super) mod recovery;
 
 use std::{
     ffi::OsString,
@@ -11,7 +12,7 @@ use super::state_error;
 use crate::{
     admission::{
         Store,
-        maintenance::{Decision, runtime_references, snapshot},
+        maintenance::{self, Decision, runtime_references, snapshot},
     },
     config,
     dispatch::owner::DispatchLock,
@@ -24,6 +25,7 @@ const DATABASE: &str = "state.db";
 const OUTPUT_DIRECTORY: &str = "output";
 const MANIFEST: &str = "manifest.json";
 const USAGE: &str = "Usage:
+  rustward state <status|verify|upgrade> <rustward.toml>
   rustward state backup <rustward.toml> <new-backup-directory>
   rustward state restore <backup-directory> <new-state-directory>
   rustward state reviews <state-directory>
@@ -59,6 +61,9 @@ pub fn command(args: impl Iterator<Item = OsString>) -> Result<(), String> {
 fn execute(args: &[OsString]) -> Result<(), String> {
     let usage = || USAGE.to_owned();
     match args {
+        [action, config] if matches!(action.to_str(), Some("status" | "verify" | "upgrade")) => {
+            super::lifecycle::command(action.to_str().unwrap(), &absolute(config)?)
+        }
         [action, config, target] if action == "backup" => {
             backup(Path::new(config), &absolute(target)?)
         }
@@ -115,6 +120,7 @@ fn execute(args: &[OsString]) -> Result<(), String> {
             } else {
                 (Some(lock_database(&database)?), None)
             };
+            installation::check_journal(&database)?;
             let references = if action == "repository-references" {
                 serde_json::to_string(
                     &crate::admission::maintenance::checked_repository_references(
@@ -161,8 +167,17 @@ fn lock_database(path: &Path) -> Result<DispatchLock, String> {
     installation::lock(path).map_err(|error| format!("Cannot lock state. {}", state_error(error)))
 }
 
+pub(super) fn require_clean_output(path: &Path) -> Result<(), String> {
+    if maintenance::cleanup::pending(path).map_err(state_error)? {
+        return Err("Cleanup of retained output is pending. Restart Rustward or run rustward state upgrade <rustward.toml> before retrying.".into());
+    }
+    Ok(())
+}
+
 fn open_restore(path: &Path) -> Result<(DispatchLock, Store), String> {
     let lock = lock_database(path)?;
+    require_clean_output(path)?;
+    installation::check_journal(path)?;
     let store = Store::open_maintenance(path).map_err(state_error)?;
     Ok((lock, store))
 }
@@ -172,18 +187,16 @@ fn backup(config: &Path, target: &Path) -> Result<(), String> {
     let storage = &config.service().storage;
     let source = storage.state_database();
     let _lock = lock_database(&source)?;
+    require_clean_output(&source)?;
+    installation::check_journal(&source)?;
     let output_root = WorkRoot::open(storage.log_directory()).map_err(message)?;
     let stage = files::stage(&storage.state_directory, target)?;
     let database = stage.path().join(DATABASE);
     files::create_file(&database)?;
     let identity = snapshot(&source, &database).map_err(state_error)?;
-    let mut copy = Store::open_maintenance_bound(&database, &identity).map_err(state_error)?;
-    if copy.restore_phase().map_err(state_error)? != "released" {
-        return Err("Finish restore review before backing up this state".to_owned());
-    }
-    copy.seal_backup().map_err(state_error)?;
-    copy.check_integrity().map_err(state_error)?;
-
+    fs::File::open(&database)
+        .and_then(|file| file.sync_all())
+        .map_err(message)?;
     let mut manifest = files::Files::new();
     manifest.insert(DATABASE.to_owned(), files::file(&database, None)?);
     files::copy_run_output(
@@ -191,16 +204,17 @@ fn backup(config: &Path, target: &Path) -> Result<(), String> {
         &stage.path().join(OUTPUT_DIRECTORY),
         &mut manifest,
     )?;
-    verify_output(&mut copy, &manifest)?;
-    drop(copy);
+    verify_archive(&database, &identity)?;
     files::write_manifest(&stage.path().join(MANIFEST), identity, manifest)?;
     files::publish(stage, target)
 }
 
-fn verify_output(store: &mut Store, manifest: &files::Files) -> Result<(), String> {
-    store
-        .verify_output(manifest.len() - 1, |id| output_streams(manifest, id))
-        .map_err(|error| format!("Cannot verify retained output. {}", state_error(error)))
+fn verify_archive(database: &Path, identity: &[u8; 32]) -> Result<(), String> {
+    if installation::check_journal(database)? {
+        return Err("A backup database cannot have a rollback journal".into());
+    }
+    let db = maintenance::verify_backup(database, identity).map_err(state_error)?;
+    recovery::verify_output(database, &db)
 }
 
 fn restore(source: &Path, target: &Path) -> Result<(), String> {
@@ -209,10 +223,17 @@ fn restore(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn inspect_backup(source: &Path) -> Result<(files::Manifest, WorkRoot), String> {
-    WorkRoot::open(source).map_err(message)?;
+    use rustix::fs::OFlags;
+    let root = WorkRoot::open(source).map_err(message)?;
+    installation::open(
+        root.checked_directory().map_err(message)?,
+        Path::new(OUTPUT_DIRECTORY),
+        OFlags::DIRECTORY | OFlags::PATH,
+    )
+    .map_err(message)?;
     let expected = files::read_manifest(&source.join(MANIFEST))?;
     let output_root = WorkRoot::open(source.join(OUTPUT_DIRECTORY)).map_err(message)?;
-    if fs::read_dir(source).map_err(message)?.count() != 3 {
+    if fs::read_dir(source).map_err(message)?.take(4).count() != 3 {
         return Err("Unexpected backup contents".into());
     }
     Ok((expected, output_root))
@@ -238,10 +259,10 @@ fn stage_restore(source: &Path, target: &Path) -> Result<tempfile::TempDir, Stri
     {
         return Err("Backup contents differ from the manifest".into());
     }
+    verify_archive(&database, &expected.installation)?;
+    super::lifecycle::convert_copy(&database, &expected.installation)?;
     let mut store =
         Store::open_maintenance_bound(&database, &expected.installation).map_err(state_error)?;
-    store.check_integrity().map_err(state_error)?;
-    verify_output(&mut store, &actual)?;
     let identity = store
         .begin_restore(|id| output_streams(&actual, id).into_iter().flatten().sum())
         .map_err(state_error)?;

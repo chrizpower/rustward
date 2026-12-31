@@ -197,6 +197,16 @@ fn release_rechecks_decisions_against_the_run_and_launch_evidence() {
     }
 }
 
+fn bind_fixture(root: &Path, identity: &[u8; 32]) {
+    let path = root.join("installation");
+    let mut record = fs::read(&path).unwrap();
+    record
+        .last_chunk_mut::<32>()
+        .unwrap()
+        .copy_from_slice(identity);
+    fs::write(path, record).unwrap();
+}
+
 #[test]
 fn released_reviews_survive_retention_and_do_not_authorize_the_next_restore() {
     let dir = private_directory();
@@ -204,7 +214,7 @@ fn released_reviews_survive_retention_and_do_not_authorize_the_next_restore() {
     let kept = admit(dir.path(), &mut store, "");
     let cancelled = admit(dir.path(), &mut store, "");
     store.seal_backup().unwrap();
-    store.begin_restore(|_| 0).unwrap();
+    bind_fixture(dir.path(), &store.begin_restore(|_| 0).unwrap());
     store
         .decide_restore(&kept, Decision::Keep, "Keep this run")
         .unwrap();
@@ -273,3 +283,160 @@ fn individual_decisions_verify_only_the_selected_run() {
         .unwrap();
     assert!(pending);
 }
+
+#[test]
+fn released_reviews_require_decisions_and_interruption_evidence() {
+    let dir = private_directory();
+    let path = dir.path().join("state.db");
+    let mut store = Store::initialize(&path).unwrap();
+    let active = admit(dir.path(), &mut store, "");
+    let stdin = admit(
+        dir.path(),
+        &mut store,
+        "[credential]\nname='vault'\ndelivery='stdin'",
+    );
+    let mut session = Session::open(&path, Limits::default()).unwrap();
+    session.set_paused(false).unwrap();
+    assert!(matches!(session.claim_next(), Ok(Claim::Ready(_))));
+    drop(session);
+    store.seal_backup().unwrap();
+    let identity = store.begin_restore(|_| 17).unwrap();
+    bind_fixture(dir.path(), &identity);
+    let reject = |db: &Connection, sql: &str| {
+        let tx = db.unchecked_transaction().unwrap();
+        assert_eq!(tx.execute(sql, []).unwrap(), 1);
+        assert!(schema::check(&tx, &identity).is_err(), "{sql}");
+        assert!(schema::verify_records(&tx, true).is_err(), "{sql}");
+        tx.rollback().unwrap();
+    };
+    store
+        .decide_restore(&active, Decision::Interrupt, "Checked cleanup")
+        .unwrap();
+    reject(
+        &store.connection,
+        "UPDATE restore_control SET phase='released'",
+    );
+    store
+        .decide_restore(&stdin, Decision::Cancel, "Delivery uncertain")
+        .unwrap();
+    store.release_restore(|_| Ok(17)).unwrap();
+    reject(
+        &store.connection,
+        "UPDATE restore_reviews SET decision='keep' WHERE decision='cancel'",
+    );
+    reject(&store.connection, "UPDATE launches SET review_required=0");
+    let review = store.review(active.as_str()).unwrap().unwrap();
+    store
+        .acknowledge(
+            &crate::review::new_acknowledgement_id().unwrap(),
+            &review,
+            "Checked work",
+        )
+        .unwrap();
+    let db = &store.connection;
+    schema::check(db, &identity).unwrap();
+    reject(
+        db,
+        "UPDATE launches SET evidence_version=evidence_version+1",
+    );
+    reject(db, "DELETE FROM acknowledgements");
+    db.execute("UPDATE launches SET log_bytes=0", []).unwrap();
+    schema::check(db, &identity).unwrap();
+    store.check_integrity().unwrap();
+    assert_eq!(store.expire(i64::MAX, |_| Ok(())).unwrap(), 2);
+    store.check_integrity().unwrap();
+    schema::check(&store.connection, &identity).unwrap();
+    store
+        .connection
+        .execute("DELETE FROM acknowledgements", [])
+        .unwrap();
+    assert!(schema::verify_records(&store.connection, true).is_err());
+}
+
+#[test]
+fn full_verification_checks_prior_decisions_after_another_restore() {
+    let dir = private_directory();
+    let mut store = Store::initialize(dir.path().join("state.db")).unwrap();
+    let id = admit(dir.path(), &mut store, "");
+    store.seal_backup().unwrap();
+    store.begin_restore(|_| 0).unwrap();
+    store
+        .decide_restore(&id, Decision::Keep, "Checked")
+        .unwrap();
+    store.release_restore(|_| Ok(0)).unwrap();
+    store.seal_backup().unwrap();
+    let identity = store.begin_restore(|_| 0).unwrap();
+    verify_all(&store.connection).unwrap();
+    store
+        .decide_restore(&id, Decision::Cancel, "Cancel")
+        .unwrap();
+    store.release_restore(|_| Ok(0)).unwrap();
+    store.check_integrity().unwrap();
+    let db = &store.connection;
+    db.execute(
+        "UPDATE restore_reviews SET decision=NULL,note=NULL,reviewed_at=NULL WHERE decision='keep'",
+        [],
+    )
+    .unwrap();
+    schema::check(db, &identity).unwrap();
+    assert!(schema::verify_records(db, true).is_err());
+}
+
+#[test]
+fn full_verification_counts_expired_manual_and_scheduled_admissions() {
+    let dir = private_directory();
+    let mut store = Store::initialize(dir.path().join("state.db")).unwrap();
+    let id = admit(dir.path(), &mut store, "");
+    store.cancel_queued(id.as_str()).unwrap();
+    store.expire(i64::MAX, |_| Ok(())).unwrap();
+    let db = &store.connection;
+    db.execute_batch("INSERT INTO schedule_state VALUES('daily',1,0,0,zeroblob(32));
+        INSERT INTO occurrences VALUES('daily',0,zeroblob(32),'admitted',lower(hex(randomblob(32))));
+        INSERT INTO occurrences VALUES('daily',60000,zeroblob(32),'paused',NULL);").unwrap();
+    assert!(schema::verify_records(db, true).is_err());
+    db.execute("UPDATE sqlite_sequence SET seq=2", []).unwrap();
+    schema::verify_records(db, true).unwrap();
+}
+
+#[test]
+fn full_verification_requires_acknowledgement_of_a_cleared_review() {
+    let dir = private_directory();
+    let mut store = Store::initialize(dir.path().join("state.db")).unwrap();
+    let id = admit(dir.path(), &mut store, "");
+    let db = &store.connection;
+    db.execute(
+        "UPDATE runs SET phase='completed',dispatched=1,result='interruption',completed_at=5",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO launches(run_id,start_state,log_bytes,cleanup_confirmed,review_required)
+        VALUES(?1,'uncertain',0,1,1)",
+        [id.as_str()],
+    )
+    .unwrap();
+    schema::verify_records(db, true).unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    tx.execute("UPDATE launches SET review_required=0", [])
+        .unwrap();
+    assert!(schema::verify_records(&tx, true).is_err());
+    tx.rollback().unwrap();
+    let review = store.review(id.as_str()).unwrap().unwrap();
+    store
+        .acknowledge(
+            &crate::review::new_acknowledgement_id().unwrap(),
+            &review,
+            "Reviewed",
+        )
+        .unwrap();
+    store.check_integrity().unwrap();
+    let db = &store.connection;
+    db.execute(
+        "UPDATE launches SET evidence_version=evidence_version+1",
+        [],
+    )
+    .unwrap();
+    assert!(schema::verify_records(db, true).is_err());
+}
+
+mod cleanup;

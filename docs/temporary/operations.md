@@ -34,9 +34,9 @@ happened before selecting a fresh directory or restoring a verified backup.
 Never add a marker to an existing installation. A copied or older image
 with matching identities cannot prove that no later work occurred.
 
-**Accepted future commands.** Under `rustward state`, add read-only `status`
-with pending upgrades and blockers, read-only `verify` and offline `upgrade`.
-Keep the upgrade opt-out, restore review and dispatch pauses.
+Use [SQLite maintenance](sqlite-maintenance.md) for upgrade, rollback,
+recovery, periodic verification and the read-only `state status` and
+`state verify` commands.
 
 ## Start and switch
 
@@ -187,10 +187,10 @@ Remove output and the writable run directory before committing expiry.
 Cleanup never follows symlinks or crosses mounts in a run directory.
 Unreadable directories, mounts or excessive nesting require administrator
 inspection. On storage failure, close admission and dispatch and stop active
-local work under [Gravity P06](../GRAVITY.md). After repair and restart,
-retention can repeat a successful file removal. If a transaction stops
-after file removal, backup refuses incomplete output. Let retention or
-output reclamation retry, then stop the service and back up again.
+local work under [Gravity P06](../GRAVITY.md). After interruption, restart
+with dispatch paused. Startup finishes authorized output removal before
+verification. Backup refuses pending cleanup. Never resume dispatch to
+force a retry. See [cleanup recovery](sqlite-maintenance.md#interrupted-output-removal).
 
 Rustward can free output in completion order before history expires.
 Protect output for unresolved reviews. Keep the run queued until its full
@@ -216,7 +216,7 @@ versioned manifest with the source identity, file sizes and SHA-256 hashes.
 Backup checks completed output against retained byte counts and active
 output against reservations. Restore checks the manifest, output, SQLite
 integrity, records and constraints before it publishes the new directory.
-Only same-version restore is supported. Hashes detect accidental damage.
+This release accepts 0.9.0 and 0.10.0 backups. Hashes detect accidental damage.
 Protect the backup against replacement or changes. Encrypt the stored copy.
 A failed publication can leave a private staging directory. Preserve it
 for inspection. Check the final target with `state reviews` before retrying

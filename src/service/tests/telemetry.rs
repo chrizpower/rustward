@@ -47,12 +47,13 @@ fn configuration_requires_a_proxy_and_does_not_echo_invalid_values() {
             preparation_uid: geteuid().as_raw(),
             web: None,
         };
-        super::super::open::<crate::controller::tests::Fake>(
+        super::super::open::<crate::controller::tests::Fake, ()>(
             options,
             runtime::Protection {
                 preparation_uid: 1,
                 execution_uid: 2,
             },
+            |_, _| Ok(()),
             |_, _, _, _, _| panic!("Invalid configuration reached the controller"),
         )
         .err()

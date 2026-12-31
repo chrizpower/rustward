@@ -106,8 +106,10 @@ impl<S: Supervisor + Clone + Send + 'static> Controller<S> {
         if supervisor.execution_uid().map_err(|_| Error::Supervisor)? != uid {
             return Err(Error::Context);
         }
-        let session = Session::open_for(path, limits, safety.clone(), supervisor.kind())
+        let path = path.as_ref();
+        let mut session = Session::open_for(path, limits, safety.clone(), supervisor.kind())
             .map_err(Error::State)?;
+        session.reclaim_output = roots.logs.path() == path.with_file_name("output");
         Self::from_parts(session, supervisor, Arc::new(roots), safety)
     }
     fn from_parts(

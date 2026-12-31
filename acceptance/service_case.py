@@ -65,6 +65,18 @@ def run(root, tools, account, fixture, user_command, port, mail):
     def start(output):
         return subprocess.Popen(user_command(account, args), stdout=output, stderr=output)
 
+    def state(action):
+        result = subprocess.run(user_command(account, [executable, "state", action, config]),
+                                text=True, capture_output=True, timeout=10)
+        require(result.returncode == 0, f"{action} failed: {result.stderr}")
+        return json.loads(result.stdout)
+
+    def restart_after_crash(process, output):
+        process.kill()
+        require(process.wait(timeout=10) == -signal.SIGKILL, "Expected a killed daemon")
+        require(state("verify")["verified"], "Offline verification failed")
+        return start(output)
+
     def ready():
         return wait_for(lambda: request("service_status", startup=True), "daemon startup deadline")
 
@@ -93,10 +105,21 @@ def run(root, tools, account, fixture, user_command, port, mail):
         process = start(output)
         try:
             require(ready()["paused"], "new daemon did not start paused")
+            verified = wait_for(lambda: state("status")["verification"]["last_success_ms"],
+                                "First periodic check did not finish")
             key, _, first = submit()
+            process = restart_after_crash(process, output)
+            require(ready()["paused"], "Restart after admission resumed dispatch")
             require(submit(key=key)[1:] == ("already_admitted", first), "retry changed run identity")
             request("resume")
             completed(first)
+            process = restart_after_crash(process, output)
+            require(ready()["paused"], "Restart after completion resumed dispatch")
+            require(submit(key=key)[1:] == ("already_admitted", first), "Completion lost the request")
+            completed(first)
+            require(state("status")["verification"]["last_success_ms"] == verified,
+                    "Restart lost the last verification")
+            request("resume")
             _, _, second = submit()
             completed(second)
             require(output_directory(first).is_dir(), "output removed before storage pressure")
@@ -157,7 +180,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
     require((output_directory(draining) / "stdout.log").read_bytes() == b"A02_STDOUT\n", "drained output is missing")
     (evidence / "daemon.json").write_text(json.dumps({
         "status": "passed", "reclaimed": first, "interrupted": interrupted,
-        "email_run_ids": [failed, interrupted],
+        "email_run_ids": [failed, interrupted], "verified_ms": verified, "crash_retry": first,
         "recovered_successor": queued, "drained": draining, "preserved": preserved,
     }) + "\n")
 

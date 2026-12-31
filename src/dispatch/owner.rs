@@ -147,6 +147,7 @@ impl Session {
             supervisor,
             store,
             owner,
+            reclaim_output: true,
             limits,
             checkouts: Arc::new(crate::repository::Protection::new(
                 path.to_owned(),
@@ -203,12 +204,7 @@ pub(super) fn parse(name: &str) -> Result<SupervisorKind, Error> {
     }
 }
 
-pub(crate) fn check_path(path: &Path, selected: SupervisorKind) -> Result<(), Error> {
-    let mut store = Store::open_maintenance(path)?;
-    store.perform(|db| check(db, selected))
-}
-
-fn check(db: &rusqlite::Connection, selected: SupervisorKind) -> Result<(), Error> {
+pub(crate) fn check(db: &rusqlite::Connection, selected: SupervisorKind) -> Result<(), Error> {
     let mismatch: Option<String> = db
         .query_row(
             "SELECT supervisor FROM launches JOIN runs USING(run_id)

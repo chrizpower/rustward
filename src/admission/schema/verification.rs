@@ -3,7 +3,7 @@ use crate::{admission::Admission, config, installation::tests::private_directory
 use documents::REVISION_READS;
 use std::{collections::BTreeMap, fs};
 
-fn admit(store: &mut Store, config: &config::Config, task: &str, name: &str) -> String {
+pub(super) fn admit(store: &mut Store, config: &config::Config, task: &str, name: &str) -> String {
     let key = store.issue_key().unwrap();
     let inputs = BTreeMap::from([("name".into(), name.into())]);
     let Admission::Admitted { run_id } =
@@ -14,7 +14,7 @@ fn admit(store: &mut Store, config: &config::Config, task: &str, name: &str) -> 
     run_id
 }
 
-fn credential_config(root: &Path, label: &str, scope: &str) -> config::Config {
+pub(super) fn credential_config(root: &Path, label: &str, scope: &str) -> config::Config {
     fs::create_dir_all(root.join("tasks")).unwrap();
     fs::create_dir_all(root.join("schedules")).unwrap();
     let service = root.join("rustward.toml");
@@ -269,6 +269,7 @@ fn full_checks_include_shared_and_acknowledgement_only_revisions() {
     store.check_integrity().unwrap();
     assert_eq!(REVISION_READS.take(), 1);
     assert_eq!(store.expire(i64::MAX, |_| Ok(())).unwrap(), 2);
+    REVISION_READS.set(0);
     verify_records(&store.connection, false).unwrap();
     assert_eq!(REVISION_READS.take(), 0);
     store.check_integrity().unwrap();

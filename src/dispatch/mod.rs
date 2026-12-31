@@ -101,6 +101,7 @@ impl Permit {
 pub struct Session {
     supervisor: crate::config::SupervisorKind,
     store: Store,
+    pub(crate) reclaim_output: bool,
     owner: Arc<owner::DispatchLock>,
     limits: Limits,
     safety: crate::safety::Safety,
@@ -161,13 +162,18 @@ impl Session {
         mut remove_output: impl FnMut(&RunId) -> Result<(), Error>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
-        self.claim(credentials, Some(&mut remove_output), select_python)
+        self.claim(
+            credentials,
+            self.reclaim_output
+                .then_some(&mut remove_output as &mut retention::RemoveOutput<'_>),
+            select_python,
+        )
     }
 
     fn claim(
         &mut self,
         credentials: &crate::config::Credentials,
-        remove_output: Option<&mut retention::RemoveOutput<'_>>,
+        mut remove_output: Option<&mut retention::RemoveOutput<'_>>,
         select_python: impl FnOnce(&str) -> PythonSelection,
     ) -> Result<Claim, Error> {
         if self.safety.failed() {
@@ -176,7 +182,8 @@ impl Session {
         let limits = self.limits;
         let owner = Arc::clone(&self.owner);
         let mut timing = None;
-        let claimed = self.store.perform(|connection| {
+        let claimed = self.store.perform(|connection| loop {
+            if self.safety.failed() { return Err(Error::Closed); }
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             let paused: bool = transaction.query_row("SELECT paused FROM dispatch_control WHERE id=1", [], |r| r.get(0)).map_err(storage)?;
             if paused { return Ok(Claim::Blocked(Block::Paused)); }
@@ -200,12 +207,24 @@ impl Session {
                 return Ok(Claim::Blocked(Block::Empty));
             };
             let (task,arguments)=crate::admission::documents::verify_run(&transaction,&run_id)?;
-            if let Some(remove_output) = remove_output
-                && bytes_to_free > 0
-                && !retention::reclaim(&transaction, bytes_to_free, remove_output)?
-            {
-                return Ok(Claim::Blocked(Block::LogCapacity));
-            }
+            let cleanup = if bytes_to_free > 0 {
+                let Some((batch, more)) = retention::reclaim(
+                    &transaction, bytes_to_free, remove_output.as_deref_mut().ok_or(Error::Storage)?
+                )? else {
+                    return Ok(Claim::Blocked(Block::LogCapacity));
+                };
+                if more {
+                    batch.commit(transaction)?;
+                    continue;
+                }
+                Some(batch)
+            } else {
+                let path = Path::new(transaction.path().ok_or(Error::Storage)?);
+                if crate::admission::maintenance::cleanup::pending(path)? {
+                    return Err(Error::Storage);
+                }
+                None
+            };
             if self.safety.failed() {
                 return Err(Error::Closed);
             }
@@ -238,9 +257,10 @@ impl Session {
                 environment.selection.as_ref().ok().map(|selection| &selection.version));
             let launch = Launch { credential_file, run_id: RunId::new(&run_id).map_err(|_| Error::Storage)?, executable: task.executable,
                 working_directory: task.working_directory.unwrap_or_default(), arguments, cleanup_grace: Duration::from_secs(task.cleanup_grace_seconds.into()) };
-            let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(storage)?;
+            let write_error = |e| if cleanup.is_some() { Error::Storage } else { storage(e) };
+            let changed = transaction.execute("UPDATE runs SET phase='launching', dispatched=1,dispatched_at=?2 WHERE run_id=?1 AND phase='queued'", params![run_id,utc_ms()?]).map_err(write_error)?;
             if changed != 1 { return Err(Error::Storage); }
-            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version,supervisor,start_possible) VALUES (?1,'intent',?2,?3,?4,0)", params![run_id, limits.log_bytes_per_run as i64,python_version,self.supervisor.name()]).map_err(storage)?;
+            transaction.execute("INSERT INTO launches (run_id,start_state,log_bytes,python_environment_version,supervisor,start_possible) VALUES (?1,'intent',?2,?3,?4,0)", params![run_id, limits.log_bytes_per_run as i64,python_version,self.supervisor.name()]).map_err(write_error)?;
             let repository = match (task.repository, policy) {
                 (Some(definition), Some(policy)) if definition.valid() && crate::config::repository::digest(&policy) => {
                     Some(Box::new(RepositoryRun { definition, policy, deadline, checkout: None, failure: None, protection:self.checkouts.clone() }))
@@ -248,8 +268,12 @@ impl Session {
                 (None, None) => None,
                 _ => return Err(Error::Storage),
             };
-            transaction.commit().map_err(storage)?;
-            Ok(Claim::Ready(Permit {credential_denied,pipe:pipe.map(Box::new),input:None,deadline,supervisor:self.supervisor,owner,launch:Box::new(launch),runtime_id:runtime_id.into_boxed_str(),repository,python_environment}))
+            if let Some(batch) = cleanup {
+                batch.commit(transaction)?;
+            } else {
+                transaction.commit().map_err(storage)?;
+            }
+            return Ok(Claim::Ready(Permit {credential_denied,pipe:pipe.map(Box::new),input:None,deadline,supervisor:self.supervisor,owner,launch:Box::new(launch),runtime_id:runtime_id.into_boxed_str(),repository,python_environment}));
         });
         if matches!(&claimed, Ok(Claim::Ready(_))) {
             let (id, active) = timing.unwrap();

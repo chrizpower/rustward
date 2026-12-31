@@ -16,10 +16,9 @@ blocks dispatch until you review the evidence and
 
 ## Try the console
 
-The preview simulates runs. Install the [development tools](#development)
-and run `just web-preview` from the checkout. On Linux, open the URL in the
-terminal. On macOS, start Docker Desktop first and open
-`http://127.0.0.1:4173`. Use `just web-preview-container 4174` to change ports.
+Install the [development tools](#development). Run `just web-preview`
+for simulated runs. On macOS start Docker Desktop first and open
+`http://127.0.0.1:4173`. Use `just web-preview-container 4174` for port 4174.
 
 1. In **Tasks**, select **Run task** beside **Simple task**. For a task with
    inputs, select **Configure and run**.
@@ -196,31 +195,24 @@ separately with the [administrator commands](docs/ARCHITECTURE.md#shared-python-
 
 Set `supervisor = "systemd"` (default) or `"native"` under `[execution]`.
 Prepare the [Linux accounts and isolation](docs/ARCHITECTURE.md#prepared-runtimes).
-Set `[storage].state_directory` to a private directory owned by the service
-account. This replaces `state_database` and `log_directory`. Run output goes
-in `output/` there. Keep the work root, catalogs, credentials, repository
-cache and administrator backups outside that directory.
+Set `[storage].state_directory` to a private service-owned directory.
+It includes `output/`. Keep work, catalogs, credentials, repository
+cache and administrator backups outside it.
 
-**First use only.** Verify the mount and the path before provisioning a new
-installation. As the service account, create the directory once in a protected
-parent. Use the absolute path from your configuration. For example, if the
-parent permits directory creation, run
+**First use only.** Verify the mount and absolute path. As the service
+account, create the directory once in a protected parent.
 
 ```sh
 state=/var/lib/rustward
 (umask 077 && mkdir -- "$state" && printf '%s\n' "$state" > "$state/new-installation")
 ```
 
-If a provisioner creates the directory, have it write the same file with mode
-0600 only when it creates a verified new installation. Rustward consumes the
-file on first startup. Never recreate it on restart or to recover missing
-state. Check the mount, owner, permissions and path first. Preserve partial
-state for recovery. This release rejects earlier development databases and
-backups. Use a separate new installation for development.
+Only provision a verified new installation. Rustward removes the 0600
+file on first startup. Never recreate it. Preserve incomplete state and
+check the mount, owner, permissions and path.
 
-To switch or switch back, change the setting and restart. Keep the same
-database and catalogs. If recovery requires the previous supervisor, restart
-under it and complete recovery before switching.
+To switch supervisors, keep the database and catalogs. Recover any
+unfinished work under its original supervisor first.
 
 Use absolute paths for the [catalogs](docs/ARCHITECTURE.md#prepared-runtimes)
 and work root. Set `runtime_id` to the prepared runtime ID and
@@ -243,8 +235,17 @@ Use the same service name, UID and network namespace for `serve` and `ctl`.
 Review blocks still apply after you resume dispatch. SIGTERM, SIGINT and
 `shutdown` close admission and dispatch while active runs finish.
 
-See [Architecture](docs/ARCHITECTURE.md) for backup, restore, output
-retention, service logs and private monitoring.
+### Planned upgrades
+
+Drain and restart. Rustward checks state and applies supported changes
+automatically. This release reads 0.9.0 state and backups. Keep separate
+backups. Use `rustward state status rustward.toml` to see pending steps,
+blockers and periodic checks. For manual control set `automatic_upgrade = false`
+under `[storage]`. With the service stopped, run
+`rustward state upgrade rustward.toml`. Use `rustward state verify rustward.toml`
+for a full offline check. Restart finishes interrupted output removal
+while dispatch stays paused. If output is missing without proof of cleanup,
+preserve state and check storage. See [Architecture](docs/ARCHITECTURE.md).
 
 ### Private web access
 

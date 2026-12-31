@@ -6,30 +6,31 @@ cancellation, review and recovery. The service evaluates UTC schedules,
 reloads on request and drains active runs on planned shutdown. Vite builds
 the console during the Linux build.
 
-Rustward expires completed runs, output and work directories in batches.
 Systemd collects structured logs from standard error. The private proxy
 exposes read-only metrics, health and readiness from bounded in-process
 measurements. [Gravity](GRAVITY.md) owns the accepted constraints.
 
 ## Application state
 
-Before activation, Rustward checks the private state directory, installation
-binding, SQLite identity, schema, baseline history and execution records.
 A one-use file authorizes [first use](../README.md#start-and-control-the-service).
-The service holds the maintenance lock from preparation through stopping,
-including outstanding permits. Offline commands use the same lock.
-Ordinary opens cannot create or upgrade state.
+The maintenance lock covers preparation through stopping and outstanding
+permits. Startup verifies binding, catalog, history and execution records.
+Startup and offline upgrade apply pending steps and verify them in one
+SQLite transaction. Ordinary opens cannot upgrade. Periodic checks use a
+bounded snapshot and recheck output against concurrent retention.
 
-Offline backup uses the SQLite backup API and includes retained output.
-Restore verifies both, replaces the binding, rotates the issuer generation
-and secret and closes admission and dispatch. Release checks all decisions
-against stored instructions and execution evidence in one transaction.
-Only the current format is supported.
+Before removing charged output, Rustward saves which runs and streams it
+can remove. It releases charges after durable removal. Startup finishes
+proven cleanup before verification and dispatch. Only age-based retention
+expires history.
 
-**Accepted future changes.** Automate supported upgrades, recovery points
-and periodic full verification. Allow one PostgreSQL database instead of
-SQLite on a new installation. Keep output local. A remote outage can
-interrupt local runs.
+Offline backup includes retained output. Restore verifies both, converts
+a private copy, replaces the binding, rotates issuer generation and secret
+and closes admission and dispatch. Release verifies decisions against
+instructions and evidence in one transaction.
+
+**Accepted future change.** Allow one PostgreSQL database instead of SQLite
+on a new installation. Keep output local. A remote outage can interrupt runs.
 
 ## Console data
 

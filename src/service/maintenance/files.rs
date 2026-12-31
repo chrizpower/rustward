@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -11,12 +11,12 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::message;
-use crate::{runtime::WorkRoot, supervision::RunId};
+use crate::{installation, runtime::WorkRoot, supervision::RunId};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
-    digest: String,
+    pub(super) digest: String,
     pub(super) bytes: u64,
 }
 
@@ -53,7 +53,7 @@ pub(super) fn publish(stage: TempDir, target: &Path) -> Result<(), String> {
     sync_directory(target.parent().expect("stage parent"))
 }
 
-fn sync_directory(path: &Path) -> Result<(), String> {
+pub(super) fn sync_directory(path: &Path) -> Result<(), String> {
     File::open(path)
         .and_then(|file| file.sync_all())
         .map_err(message)
@@ -65,20 +65,10 @@ pub(super) fn set_private_file(path: &Path) -> Result<(), String> {
 }
 
 fn private_file(path: &Path) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .map_err(message)?;
-    let meta = file.metadata().map_err(message)?;
-    if !meta.is_file()
-        || meta.uid() != rustix::process::geteuid().as_raw()
-        || meta.nlink() != 1
-        || meta.mode() & 0o7777 != 0o600
-    {
-        return Err("Invalid backup or output file".into());
-    }
-    Ok(file)
+    let root = File::open(path.parent().ok_or("Missing parent directory")?).map_err(message)?;
+    let name = Path::new(path.file_name().ok_or("Missing file name")?);
+    installation::open(&root, name, OFlags::RDONLY | OFlags::NONBLOCK)
+        .map_err(|_| "Invalid backup or output file".into())
 }
 
 pub(super) fn create_file(path: &Path) -> Result<File, String> {
@@ -110,13 +100,17 @@ pub(super) fn file(source: &Path, target: Option<&Path>) -> Result<Entry, String
     }
     if let Some(file) = output {
         file.sync_all().map_err(message)?;
-    } else {
-        input.sync_all().map_err(message)?;
     }
-    Ok(Entry {
+    let entry = Entry {
         digest: hex::encode(hash.finalize()),
         bytes: size,
-    })
+    };
+    if let Some(copy) = target
+        && file(copy, None)? != entry
+    {
+        return Err("The copy differs from its source".into());
+    }
+    Ok(entry)
 }
 
 pub(super) fn copy_run_output(
@@ -128,7 +122,7 @@ pub(super) fn copy_run_output(
         .mode(0o700)
         .create(target)
         .map_err(message)?;
-    source.checked_directory().map_err(message)?;
+    let root = source.checked_directory().map_err(message)?;
     for entry in fs::read_dir(source.path()).map_err(message)? {
         let entry = entry.map_err(message)?;
         let id = RunId::new(
@@ -138,7 +132,12 @@ pub(super) fn copy_run_output(
                 .ok_or("Invalid output directory name")?,
         )
         .map_err(message)?;
-        WorkRoot::open(entry.path()).map_err(message)?;
+        installation::open(
+            root,
+            Path::new(id.as_str()),
+            OFlags::DIRECTORY | OFlags::PATH,
+        )
+        .map_err(message)?;
         let output = target.join(id.as_str());
         DirBuilder::new()
             .mode(0o700)

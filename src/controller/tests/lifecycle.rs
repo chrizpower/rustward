@@ -44,6 +44,15 @@ fn captures_arguments_output_and_completion_in_order() {
     assert!(!c.failed());
 }
 
+fn finish_capture(f: &Fixture, c: &mut Controller<Fake>, id: &str) {
+    f.fake.0.lock().unwrap().writers.remove(id).unwrap();
+    until(|| {
+        c.tick(Instant::now()).unwrap();
+        c.runs[id].final_report.is_some()
+    });
+    c.runs[id].final_report.unwrap().unwrap();
+}
+
 #[test]
 fn eof_does_not_complete_a_running_command_and_budget_does_not_stop_it() {
     let mut f = Fixture::new();
@@ -55,11 +64,7 @@ fn eof_does_not_complete_a_running_command_and_budget_does_not_stop_it() {
     c.set_paused(false).unwrap();
     c.start_next().unwrap();
     started(&mut c, &f);
-    f.fake.0.lock().unwrap().writers.clear();
-    until(|| {
-        c.tick(Instant::now()).unwrap();
-        c.runs[&id].final_report.is_some()
-    });
+    finish_capture(&f, &mut c, &id);
     assert_eq!(c.run_state(&id).unwrap().unwrap().phase, RunPhase::Running);
     assert!(f.fake.0.lock().unwrap().stops.is_empty());
     f.ended(&id);
@@ -235,6 +240,7 @@ fn keeps_review_output_when_dispatch_is_blocked() {
         c.set_paused(false).unwrap();
         c.start_next().unwrap();
         started(&mut c, &f);
+        finish_capture(&f, &mut c, &protected);
     }
     f.ended(&protected);
     f.safety = Safety::default();
@@ -259,7 +265,7 @@ fn keeps_review_output_when_dispatch_is_blocked() {
 }
 
 #[test]
-fn deletion_failure_keeps_the_charge_and_restart_retries_partial_removal() {
+fn unsafe_stream_prevents_removal_and_keeps_the_charge_until_retry() {
     let mut f = Fixture::new();
     let (_, old) = f.admit();
     let (_, queued) = f.admit();
@@ -281,7 +287,7 @@ fn deletion_failure_keeps_the_charge_and_restart_retries_partial_removal() {
             Err(crate::controller::Error::State(admission::Error::Storage))
         ));
         assert!(c.failed());
-        assert!(!directory.join("stdout.log").exists());
+        assert!(directory.join("stdout.log").is_file());
         assert!(directory.join("saved").is_file());
     }
     fs::remove_file(&stderr).unwrap();

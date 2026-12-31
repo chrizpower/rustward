@@ -179,9 +179,12 @@ fn prepared_service_opens_proxy_and_drains_both_endpoints() {
             preparation_uid: uid,
             execution_uid: uid + 1,
         };
-        let result = open(options, protection, |path, _, limits, _, safety| {
-            Ok(fixture.controller_at(path, limits, safety))
-        });
+        let result = open(
+            options,
+            protection,
+            |_, _| Ok(()),
+            |path, _, limits, _, safety| Ok(fixture.controller_at(path, limits, safety)),
+        );
         if proxy_uid == uid {
             assert!(result.err().unwrap().contains("separate UID"));
         } else {

@@ -25,7 +25,7 @@ impl Decision {
     }
 }
 
-const INCONSISTENT: Error = Error::RestoreRefused(
+pub(super) const INCONSISTENT: Error = Error::RestoreRefused(
     "Restore review is inconsistent. Check the restored state before release.",
 );
 const NOT_HELD: Error = Error::RestoreRefused("This installation is not awaiting restore review.");
@@ -117,7 +117,7 @@ fn review_query(db: &Connection) -> Result<Statement<'_>, Error> {
         .map_err(storage)
 }
 
-fn valid_note(note: &str) -> bool {
+pub(super) fn valid_note(note: &str) -> bool {
     !note.trim().is_empty() && note.len() <= 4096
 }
 
@@ -231,6 +231,46 @@ fn check_coverage(db: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn verify_reviews(
+    db: &Connection,
+    all: bool,
+    visit: impl Fn(&str, &RestoreReview) -> Result<(), Error>,
+) -> Result<(), Error> {
+    check_coverage(db)?;
+    let mut query = review_query(db)?;
+    let check = |id: &str, task: &TaskDefinition| {
+        if let Some(mut review) = query
+            .query_row([id], read_review)
+            .optional()
+            .map_err(storage)?
+        {
+            review.check(task, true)?;
+            visit(id, &review)?;
+        }
+        Ok(())
+    };
+    if all {
+        schema::verify_records_with(db, true, check)
+    } else {
+        schema::verify_reviewed(db, check)
+    }
+}
+
+pub(crate) fn verify_hold(db: &Connection) -> Result<(), Error> {
+    if held(db)? {
+        verify_reviews(db, false, |_, _| Ok(()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_all(db: &Connection) -> Result<(), Error> {
+    if held(db)? {
+        verify_reviews(db, true, |_, _| Ok(()))
+    } else {
+        schema::verify_records(db, true)
+    }
+}
+
 impl Store {
     pub(crate) fn restore_reviews(&mut self) -> Result<Vec<RestoreReview>, Error> {
         self.perform(|db| {
@@ -335,25 +375,16 @@ impl Store {
                 return Err(NOT_HELD);
             }
             check_database(tx)?;
-            check_coverage(tx)?;
-            let mut query = review_query(tx)?;
-            schema::verify_records_with(tx, true, |id, task| {
-                if let Some(mut review) = query
-                    .query_row([id], read_review)
-                    .optional()
-                    .map_err(storage)?
-                {
-                    review.check(task, true)?;
-                    if review.decision.is_none() {
-                        return Err(Error::InvalidTransition);
-                    }
-                    if let Some(expected) = review.output_bytes {
-                        let run = RunId::new(id).map_err(|_| Error::Storage)?;
-                        if retained_bytes(&run)?
-                            != u64::try_from(expected).map_err(|_| Error::Storage)?
-                        {
-                            return Err(Error::OutputUnavailable);
-                        }
+            verify_reviews(tx, true, |id, review| {
+                if review.decision.is_none() {
+                    return Err(Error::InvalidTransition);
+                }
+                if let Some(expected) = review.output_bytes {
+                    let run = RunId::new(id).map_err(|_| Error::Storage)?;
+                    if retained_bytes(&run)?
+                        != u64::try_from(expected).map_err(|_| Error::Storage)?
+                    {
+                        return Err(Error::OutputUnavailable);
                     }
                 }
                 Ok(())

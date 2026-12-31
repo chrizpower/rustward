@@ -198,11 +198,16 @@ fn startup_checks_private_state_and_prepared_runtime() {
     fs::remove_file(path.with_extension("duplicate")).unwrap();
     options.runtime_id = native.id.clone();
     let fixture = Fixture::new();
-    let (mut service, _) = open(options, protection, |path, roots, limits, _, safety| {
-        assert_eq!(roots.logs.path(), base.join("state/output"));
-        assert_eq!(limits.log_bytes_per_run, 10 * 1024 * 1024);
-        Ok(fixture.controller_at(path, limits, safety))
-    })
+    let (mut service, _) = open(
+        options,
+        protection,
+        |_, _| Ok(()),
+        |path, roots, limits, _, safety| {
+            assert_eq!(roots.logs.path(), base.join("state/output"));
+            assert_eq!(limits.log_bytes_per_run, 10 * 1024 * 1024);
+            Ok(fixture.controller_at(path, limits, safety))
+        },
+    )
     .unwrap();
     assert!(service.paused);
     assert!(ok(service.request(Request::IssueKey))["key"].is_string());

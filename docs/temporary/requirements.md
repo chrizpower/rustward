@@ -49,8 +49,8 @@ was partial, the remaining mechanisms and targets are proposals.
 | N12 | Supported platform | Run on Linux x86-64 and ARM64 with either P01 supervisor. Build shared code and run shared unit tests on macOS. Validate the production baseline before release. Development tests must not need fleet access or private Vault credentials. |
 
 On 31 December 2026 the user revised N01 and accepted these N10 requirements.
-SQLite implements first use, binding, critical startup checks and same-version
-restore. Upgrades, periodic checks and PostgreSQL remain pending.
+SQLite implements first use, binding, startup checks, upgrade, periodic
+verification and compatible restore. PostgreSQL remains pending.
 Keep one execution host and one database. Bind
 their identities on automatic first use. Preserve existing state on ambiguity.
 Use one non-superuser PostgreSQL account. Apply a complete bounded upgrade

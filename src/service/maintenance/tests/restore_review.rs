@@ -200,12 +200,13 @@ fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
 
 #[test]
 fn interruption_before_and_after_publication_keeps_execution_closed() {
+    use crate::admission::schema::with_synthetic_steps;
     const CHILD: &str = "RUSTWARD_RESTORE_TEST_DIRECTORY";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
         let archive = root.join("backup");
         let restored = root.join("restored");
-        let stage = stage_restore(&archive, &restored).unwrap();
+        let stage = with_synthetic_steps(2, || stage_restore(&archive, &restored)).unwrap();
         if root.join("publish").exists() {
             files::publish(stage, &restored).unwrap();
         }
@@ -241,20 +242,23 @@ fn interruption_before_and_after_publication_keeps_execution_closed() {
                 .starts_with(b".rustward-state-")
         })
         .unwrap();
-    assert!(Store::open(stage.path().join(DATABASE)).is_err());
-    fs::write(fixture.path("publish"), b"").unwrap();
-    interrupt();
-    assert_eq!(before, fs::read(archive.join(DATABASE)).unwrap());
-    let path = restored.join(DATABASE);
-    assert_eq!(
-        Session::open(&path, Limits::default()).err(),
-        Some(Error::Closed)
-    );
-    let release = ["release".as_ref(), restored.as_os_str()];
-    assert!(run(&release).is_err());
-    decide(&restored, &id, "keep", "Checked that the task did not run").unwrap();
-    run(&release).unwrap();
-    Session::open(&path, Limits::default()).unwrap();
+    with_synthetic_steps(2, || {
+        assert!(Store::open(stage.path().join(DATABASE)).is_err());
+        fs::write(fixture.path("publish"), b"").unwrap();
+        interrupt();
+        assert_eq!(before, fs::read(archive.join(DATABASE)).unwrap());
+        let path = restored.join(DATABASE);
+        assert_eq!(
+            Session::open(&path, Limits::default()).err(),
+            Some(Error::Closed)
+        );
+        let release = ["release".as_ref(), restored.as_os_str()];
+        assert!(run(&release).is_err());
+        decide(&restored, &id, "keep", "Checked that the task did not run").unwrap();
+        run(&release).unwrap();
+        Session::open(&path, Limits::default()).unwrap();
+    });
+    assert!(Store::open(restored.join(DATABASE)).is_err());
 }
 
 #[test]

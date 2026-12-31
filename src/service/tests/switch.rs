@@ -146,9 +146,10 @@ impl Case {
         open(
             options,
             protection,
-            |path, roots, limits, settings, safety| {
-                assert_eq!(settings.execution.supervisor, owner);
-                fake.controller_for(path, roots, limits, safety, settings.execution.supervisor)
+            |_, settings| Ok(settings.execution.supervisor),
+            |path, roots, limits, selected, safety| {
+                assert_eq!(selected, owner);
+                fake.controller_for(path, roots, limits, safety, selected)
             },
         )
         .map(|(service, _)| service)
@@ -527,6 +528,7 @@ fn restore_of_queued_pipe_cannot_repeat_delivery_after_switch() {
     ));
 }
 
+mod lifecycle;
 mod recovery;
 mod reload;
 mod shared_credentials;

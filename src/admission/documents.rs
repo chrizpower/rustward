@@ -141,7 +141,8 @@ impl<'db> Verifier<'db> {
         let saved = text(row, 4, 6 * LIMIT)?;
         unique(db, submitted)?;
         let inputs: BTreeMap<String, toml::Value> = decode(submitted)?;
-        let arguments: Vec<String> = decode(saved)?;
+        let runtime_id = text(row, 7, 1024)?;
+        let arguments = super::schema::arguments(db, saved, &revision, runtime_id)?;
         let original: Option<[u8; 32]> = row.get(5).map_err(storage)?;
         let policy: Option<String> = row.get(6).map_err(storage)?;
         let _: [u8; 32] = row.get(8).map_err(storage)?;
@@ -153,7 +154,7 @@ impl<'db> Verifier<'db> {
                 (original.is_some(), scheduled.as_deref()),
                 (true, None) | (false, Some("admitted"))
             )
-            || text(row, 7, 1024)?.is_empty()
+            || runtime_id.is_empty()
             || id.len() != 64
             || !id
                 .bytes()
@@ -185,6 +186,7 @@ impl<'db> Verifier<'db> {
         if task.id != ack.review.task_id
             || ack.review.task_revision != revision
             || ack.review.config_revision.len() != 32
+            || !super::schema::valid_evidence(&ack.review.launch, ack.review.evidence_version)
             || !ack.review.launch.review_required
             || !ack.review.launch.cleanup_confirmed
             || ack.review.state.phase != super::RunPhase::Completed
@@ -194,7 +196,7 @@ impl<'db> Verifier<'db> {
         {
             return Err(Error::Storage);
         }
-        Ok(())
+        super::maintenance::verify_acknowledged_run(db, &ack.review)
     }
 }
 

@@ -124,6 +124,12 @@ impl Default for Definitions {
 #[serde(deny_unknown_fields)]
 pub struct Storage {
     pub state_directory: PathBuf,
+    #[serde(default = "automatic_upgrade")]
+    pub automatic_upgrade: bool,
+}
+
+fn automatic_upgrade() -> bool {
+    true
 }
 
 impl Storage {

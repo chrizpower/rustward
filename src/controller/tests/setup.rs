@@ -56,6 +56,7 @@ fn open_binds_distinct_roots_and_a_matching_non_root_account() {
         Err(ControllerError::State(admission::Error::OwnerBusy))
     ));
     assert!(!controller.failed());
+    assert!(!controller.session.reclaim_output);
 }
 
 #[test]

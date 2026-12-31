@@ -1,7 +1,9 @@
 //! Local service entry point and control loop.
 mod control;
+mod lifecycle;
 mod maintenance;
 mod selected;
+mod verification;
 pub use maintenance::command as state_command;
 pub use selected::SelectedSupervisor;
 #[cfg(feature = "web-preview")]
@@ -142,27 +144,27 @@ pub fn serve(options: Options) -> Result<(), String> {
     let (service, web) = open(
         options,
         protection,
-        |path, mut roots, limits, settings, safety| {
-            crate::isolation::probe(&mut roots).map_err(|e| format!("Workload isolation: {e}"))?;
-            let supervisor =
-                SelectedSupervisor::open(settings.execution.supervisor, settings.run_resources)?;
+        |roots, settings| {
+            crate::isolation::probe(roots).map_err(|e| format!("Workload isolation: {e}"))?;
+            SelectedSupervisor::open(settings.execution.supervisor, settings.run_resources)
+        },
+        |path, roots, limits, supervisor, safety| {
             Controller::open(path, roots, limits, supervisor, safety)
                 .map_err(|error| format!("controller: {error:?}"))
         },
     )?;
+    let _worker = verification::start(
+        &service.config.service().storage.state_database(),
+        service.safety.clone(),
+    )?;
     control::serve(service, listener, &stop, web)
 }
 
-fn open<S: Supervisor + Clone + Send + 'static>(
+fn open<S: Supervisor + Clone + Send + 'static, T>(
     options: Options,
     protection: runtime::Protection,
-    open_controller: impl FnOnce(
-        &Path,
-        Roots,
-        Limits,
-        &config::Service,
-        Safety,
-    ) -> Result<Controller<S>, String>,
+    preflight: impl FnOnce(&mut Roots, &config::Service) -> Result<T, String>,
+    open_controller: impl FnOnce(&Path, Roots, Limits, T, Safety) -> Result<Controller<S>, String>,
 ) -> Result<(Service<S>, Option<web::Web>), String> {
     let telemetry = Telemetry::stderr().map_err(|error| format!("Service log worker: {error}"))?;
     let config = config::load(&options.config).map_err(|error| {
@@ -200,8 +202,9 @@ fn open<S: Supervisor + Clone + Send + 'static>(
     crate::installation::check_work(root, &options.work_directory)?;
     let owner = crate::installation::prepare(root)?;
     let path = &settings.storage.state_database();
-    crate::dispatch::owner::check_path(path, settings.execution.supervisor).map_err(state_error)?;
-    let roots = options.roots(&config, protection)?;
+    let preparation = lifecycle::preflight(settings, true)?;
+    let mut roots = options.roots(&config, protection)?;
+    let supervisor = preflight(&mut roots, settings)?;
     if settings.telemetry.metrics {
         telemetry.monitor_repository(roots.runtimes.path().with_file_name("task-repositories"));
     }
@@ -221,12 +224,6 @@ fn open<S: Supervisor + Clone + Send + 'static>(
         )
         .map_err(|error| format!("Email worker: {error}"))?;
     let safety = Safety::observed(telemetry.clone()).prepared(owner);
-    let mut controller = open_controller(path, roots, limits, settings, safety.clone())?;
-    controller.checkout_pressure(crate::repository::Pressure {
-        high: settings.limits.checkout_cleanup_start_percent,
-        low: settings.limits.checkout_cleanup_stop_percent,
-    });
-    let store = Store::open_for_owner(path, safety.clone()).map_err(state_error)?;
     let web = options
         .web
         .map(|options| {
@@ -236,6 +233,13 @@ fn open<S: Supervisor + Clone + Send + 'static>(
             web::Web::bind(options, output_root, metrics)
         })
         .transpose()?;
+    preparation.apply(path)?;
+    let mut controller = open_controller(path, roots, limits, supervisor, safety.clone())?;
+    controller.checkout_pressure(crate::repository::Pressure {
+        high: settings.limits.checkout_cleanup_start_percent,
+        low: settings.limits.checkout_cleanup_stop_percent,
+    });
+    let store = Store::open_for_owner(path, safety.clone()).map_err(state_error)?;
     let mut service =
         Service::new(config, options.runtime_id, store, controller, safety).map_err(state_error)?;
     service.config_path = Some(options.config);

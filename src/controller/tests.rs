@@ -248,9 +248,7 @@ impl Fixture {
         let root = crate::installation::tests::private_directory();
         let path = root.path().join("state.db");
         let store = Store::initialize(&path).unwrap();
-        let output_root = root.path().join("logs");
-        fs::create_dir(&output_root).unwrap();
-        fs::set_permissions(&output_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let output_root = root.path().join("output");
         Self {
             _root: root,
             path,
@@ -299,6 +297,15 @@ impl Fixture {
         let session = Session::open_with_safety(path, limits, safety.clone()).unwrap();
         Controller::from_parts(session, self.fake.clone(), self.preparation.clone(), safety)
             .unwrap()
+    }
+    pub(crate) fn stopped(&self, id: &str) -> bool {
+        self.fake
+            .0
+            .lock()
+            .unwrap()
+            .stops
+            .iter()
+            .any(|(run, _)| run == id)
     }
     pub(crate) fn ended(&self, id: &str) {
         self.fake.finish(id);

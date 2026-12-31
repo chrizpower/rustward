@@ -67,8 +67,10 @@ fn run(args: &[&std::ffi::OsStr]) -> Result<(), String> {
     command(args.iter().map(|arg| arg.to_os_string()))
 }
 
+mod cleanup;
 mod reclamation;
 mod restore_review;
+mod upgrade;
 
 #[test]
 fn retention_retries_partial_output_removal_and_keeps_protected_history() {
@@ -82,10 +84,18 @@ fn retention_retries_partial_output_removal_and_keeps_protected_history() {
     let (_, queued) = fixture.queue(&mut store);
     let (_, protected) = fixture.queue(&mut store);
     let (_, active) = fixture.queue(&mut store);
-    for id in [&old, &retry, &unknown, &future] {
+    for id in [&unknown, &future] {
         store.cancel_queued(id).unwrap();
     }
     let db = Connection::open(&path).unwrap();
+    for id in [&old, &retry] {
+        db.execute(
+            "UPDATE runs SET phase='completed', dispatched=1, result='success' WHERE run_id=?1",
+            [id],
+        )
+        .unwrap();
+        db.execute("INSERT INTO launches(run_id,start_state,cleanup_confirmed,log_bytes) VALUES(?1,'accepted',1,17)",[id]).unwrap();
+    }
     db.execute("UPDATE runs SET completed_at=CASE run_id WHEN ?1 THEN 10 WHEN ?2 THEN 11 WHEN ?3 THEN NULL ELSE 100 END WHERE phase='completed'",
         params![old, retry, unknown]).unwrap();
     db.execute("UPDATE runs SET phase='completed',dispatched=1,result='interruption',completed_at=5 WHERE run_id=?1", [&protected]).unwrap();

@@ -221,12 +221,12 @@ remains queued.
 
 ## Application-state management
 
-To simplify operation, automate verified first use, bounded upgrades
-and verification under P01. Stop on uncertain identity or recovery. Never silently replace missing state.
-On 2026-12-31 the user approved one-use provisioning evidence. Consume
-the path-bound file automatically after saving the pending identity.
-An empty directory cannot prove first use. Automatic upgrades and periodic
-verification remain future work.
+SQLite implements automatic first use, bounded upgrades and periodic
+verification. On 2026-12-31 the user approved the one-use file. Consume it
+after saving the pending identity. Never replace missing state. Verify a
+recovery point before conversion. Stop on ambiguity. Never rewind after
+possible writes. From 1.0 support direct upgrades and same-backend restore
+within a major version. Require verified compatibility before rollback.
 
 ## Application-state restore
 

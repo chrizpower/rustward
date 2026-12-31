@@ -1,7 +1,11 @@
 use rusqlite::Transaction;
 
 use crate::{
-    admission::{Error, storage},
+    admission::{
+        Error,
+        maintenance::{BATCH, cleanup},
+        storage,
+    },
     supervision::RunId,
 };
 
@@ -11,9 +15,9 @@ pub(super) fn reclaim(
     transaction: &Transaction<'_>,
     mut bytes_to_free: i64,
     remove_output: &mut RemoveOutput<'_>,
-) -> Result<bool, Error> {
+) -> Result<Option<(cleanup::Batch, bool)>, Error> {
     let eligible = "FROM runs JOIN launches USING(run_id)
-        WHERE phase='completed' AND completed_at IS NOT NULL AND cleanup_confirmed=1
+        WHERE phase='completed' AND completed_at>=0 AND cleanup_confirmed=1
         AND review_required=0 AND log_bytes>0";
     let reclaimable: i64 = transaction
         .query_row(
@@ -23,28 +27,29 @@ pub(super) fn reclaim(
         )
         .map_err(storage)?;
     if reclaimable < bytes_to_free {
-        return Ok(false);
+        return Ok(None);
     }
 
     let mut oldest = transaction
         .prepare(&format!(
-            "SELECT run_id,log_bytes {eligible} ORDER BY completed_at,sequence LIMIT 1"
+            "SELECT run_id,log_bytes {eligible} ORDER BY completed_at,sequence LIMIT ?1"
         ))
         .map_err(storage)?;
-    let mut release = transaction
-        .prepare("UPDATE launches SET log_bytes=0 WHERE run_id=?1")
-        .map_err(storage)?;
-    while bytes_to_free > 0 {
-        let (id, bytes): (String, i64) = oldest
-            .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(storage)?;
-        remove_output(&RunId::new(&id).map_err(|_| Error::Storage)?)?;
-        // Keep the charge until removal is durable. A retry can remove an
-        // already absent file if the transaction did not commit.
-        if release.execute([id]).map_err(storage)? != 1 {
-            return Err(Error::Storage);
+    let mut rows = oldest.query([BATCH]).map_err(storage)?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        ids.push(row.get::<_, String>(0).map_err(storage)?);
+        bytes_to_free -= row.get::<_, i64>(1).map_err(storage)?;
+        if bytes_to_free <= 0 {
+            break;
         }
-        bytes_to_free = bytes_to_free.saturating_sub(bytes);
     }
-    Ok(true)
+    let batch = cleanup::Batch::authorize(transaction, &ids, false)?;
+    for id in ids {
+        let run = RunId::new(&id).map_err(|_| Error::Storage)?;
+        remove_output(&run).map_err(|_| Error::Storage)?;
+        batch.removed(&run)?;
+        cleanup::release(transaction, &id)?;
+    }
+    Ok(Some((batch, bytes_to_free > 0)))
 }

@@ -297,8 +297,7 @@ so that runs can share execution instructions and keep their original labels.
 SQLite now uses these meanings.
 
 On 31 December 2026 the user selected one application-state directory and
-automatic recovery points to simplify administration. SQLite uses the directory.
-Automatic recovery points remain pending.
+automatic recovery points to simplify administration. SQLite implements both.
 
 On 31 December 2026 the user selected explicit task access for
 [shared credentials](https://github.com/chrizpower/rustward/issues/35)

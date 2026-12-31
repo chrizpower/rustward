@@ -70,7 +70,7 @@ fn create_directory(path: &Path) -> io::Result<()> {
     directory(path)?.sync_all()
 }
 
-fn open(root: &File, name: &Path, flags: OFlags) -> io::Result<File> {
+pub(crate) fn open(root: &File, name: &Path, flags: OFlags) -> io::Result<File> {
     let file = File::from(openat2(
         root,
         name,
@@ -92,30 +92,37 @@ fn open(root: &File, name: &Path, flags: OFlags) -> io::Result<File> {
 }
 
 pub(crate) fn retained_bytes(output: &Path, id: &crate::supervision::RunId) -> Result<u64, Error> {
-    let measure = || -> io::Result<u64> {
-        let root = directory(output)?;
+    let root = directory(output).map_err(|_| Error::OutputUnavailable)?;
+    let [stdout, stderr] = retained_streams(&root, id)?;
+    stdout
+        .unwrap_or_default()
+        .checked_add(stderr.unwrap_or_default())
+        .ok_or(Error::OutputUnavailable)
+}
+
+pub(crate) fn retained_streams(
+    root: &File,
+    id: &crate::supervision::RunId,
+) -> Result<[Option<u64>; 2], Error> {
+    let measure = || -> io::Result<[Option<u64>; 2]> {
+        let mut sizes = [None; 2];
         let run = match open(
-            &root,
+            root,
             Path::new(id.as_str()),
             OFlags::DIRECTORY | OFlags::PATH,
         ) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(sizes),
             Err(e) => return Err(e),
         };
-        let mut total = 0u64;
-        for name in ["stdout.log", "stderr.log"] {
+        for (size, name) in sizes.iter_mut().zip(["stdout.log", "stderr.log"]) {
             match open(&run, Path::new(name), OFlags::PATH) {
-                Ok(file) => {
-                    total = total
-                        .checked_add(file.metadata()?.len())
-                        .ok_or_else(invalid)?
-                }
+                Ok(file) => *size = Some(file.metadata()?.len()),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
         }
-        Ok(total)
+        Ok(sizes)
     };
     measure().map_err(|_| Error::OutputUnavailable)
 }
@@ -380,3 +387,30 @@ pub(crate) fn prepare(path: &Path) -> Result<DispatchLock, String> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+pub(crate) fn check_journal(path: &Path) -> Result<bool, String> {
+    fn inspect(path: &Path) -> io::Result<bool> {
+        let root = directory(parent(path)?)?;
+        let name = Path::new(path.file_name().ok_or_else(invalid)?);
+        let mut header = [0; 20];
+        open(&root, name, OFlags::RDONLY)?.read_exact(&mut header)?;
+        if &header[..16] != b"SQLite format 3\0" || header[18..] != [1, 1] {
+            return Err(invalid());
+        }
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            if exists(Path::new(&sidecar))? {
+                return Err(invalid());
+            }
+        }
+        let mut journal = name.as_os_str().to_owned();
+        journal.push("-journal");
+        if !exists(&parent(path)?.join(&journal))? {
+            return Ok(false);
+        }
+        open(&root, Path::new(&journal), OFlags::PATH)?;
+        Ok(true)
+    }
+    inspect(path).map_err(|_| "UnsupportedSchema or unsafe SQLite journal. Check the installation and the previous release.".to_string())
+}

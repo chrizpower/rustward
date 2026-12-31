@@ -2,14 +2,18 @@ use super::{Error, Store, documents, random_bytes, read_run_state, storage};
 use crate::config::TaskDefinition;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path, sync::OnceLock, time::Duration};
+use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path, time::Duration};
 
-const SQL: &str = include_str!("baseline.sql");
+mod registry;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use registry::with_synthetic_steps;
+pub(super) use registry::{arguments, encode_arguments};
+#[cfg(target_os = "linux")]
+pub(crate) use registry::{pending, upgrade};
+
 const APPLICATION: i64 = 0x52575351;
-const FORMAT: i64 = 0x52570002;
-const STEP: &str = "sqlite-baseline-1";
 
-fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
+pub(crate) fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
     if path.as_os_str().is_empty() || path == Path::new(":memory:") {
         return Err(Error::Storage);
     }
@@ -30,7 +34,7 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
     Ok(db)
 }
 
-pub(super) fn writer(path: &Path) -> Result<Connection, Error> {
+pub(crate) fn writer(path: &Path) -> Result<Connection, Error> {
     let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.pragma_update(None, "synchronous", "EXTRA")
         .map_err(storage)?;
@@ -68,39 +72,21 @@ fn catalog(db: &Connection) -> Result<[u8; 32], Error> {
     Ok(hash.finalize().into())
 }
 
-fn expected_catalog() -> Result<[u8; 32], Error> {
-    static EXPECTED: OnceLock<[u8; 32]> = OnceLock::new();
-    if let Some(hash) = EXPECTED.get() {
-        return Ok(*hash);
-    }
-    let db = Connection::open_in_memory().map_err(storage)?;
-    db.execute_batch(SQL).map_err(storage)?;
-    let hash = catalog(&db)?;
-    Ok(*EXPECTED.get_or_init(|| hash))
-}
-
-fn check(db: &Connection, id: &[u8; 32]) -> Result<(), Error> {
-    for (name, expected) in [("application_id", APPLICATION), ("user_version", FORMAT)] {
-        if db
-            .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
-            .map_err(storage)?
-            != expected
-        {
-            return Err(Error::UnsupportedSchema);
-        }
-    }
+fn compatible(db: &Connection, id: &[u8; 32]) -> Result<usize, Error> {
     if db
-        .pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+        .pragma_query_value(None, "application_id", |row| row.get::<_, i64>(0))
         .map_err(storage)?
-        != "delete"
-        || catalog(db)? != expected_catalog()?
+        != APPLICATION
+        || db
+            .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+            .map_err(storage)?
+            != "delete"
     {
         return Err(Error::UnsupportedSchema);
     }
+    let prefix = registry::history(db)?;
     let valid:bool=db.query_row("SELECT
-        (SELECT count(*) FROM (SELECT 1 FROM schema_history LIMIT 2))=1
-        AND EXISTS(SELECT 1 FROM schema_history WHERE step=?1 AND checksum=?2)
-        AND EXISTS(SELECT 1 FROM installation WHERE id=1 AND identity=?3)
+        EXISTS(SELECT 1 FROM installation WHERE id=1 AND identity=?1)
         AND EXISTS(SELECT 1 FROM issuer WHERE id=1 AND length(generation)=32 AND length(secret)=32)
         AND EXISTS(SELECT 1 FROM dispatch_control WHERE id=1)
         AND EXISTS(SELECT 1 FROM restore_control WHERE id=1) AND EXISTS(SELECT 1 FROM schedule_control WHERE id=1)
@@ -109,21 +95,39 @@ fn check(db: &Connection, id: &[u8; 32]) -> Result<(), Error> {
             AND seq>=coalesce((SELECT max(sequence) FROM runs),0)
             AND (seq>0 OR (NOT EXISTS(SELECT 1 FROM admissions) AND NOT EXISTS(SELECT 1 FROM occurrences WHERE run_id IS NOT NULL))))
         AND NOT EXISTS(SELECT 1 FROM schedule_state WHERE checkpoint_ms<0 OR checkpoint_ms%60000!=0)",
-        params![STEP,&Sha256::digest(SQL).as_slice(),id],|r|r.get(0)).map_err(storage)?;
+        [id],|r|r.get(0)).map_err(storage)?;
     if !valid {
         return Err(Error::Storage);
+    }
+    #[cfg(target_os = "linux")]
+    super::maintenance::verify_released(db, false)?;
+    Ok(prefix)
+}
+
+pub(crate) fn check(db: &Connection, id: &[u8; 32]) -> Result<(), Error> {
+    if compatible(db, id)? != registry::current() {
+        return Err(Error::UnsupportedSchema);
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn inspect(path: &Path, id: &[u8; 32]) -> Result<Connection, Error> {
+pub(crate) fn supported(path: &Path, id: &[u8; 32]) -> Result<(Connection, usize), Error> {
+    let mut db = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let tx = db.transaction().map_err(storage)?;
+    let prefix = compatible(&tx, id)?;
+    tx.commit().map_err(storage)?;
+    Ok((db, prefix))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn inspect(path: &Path, id: &[u8; 32]) -> Result<Connection, Error> {
     let db = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     check(&db, id)?;
     Ok(db)
 }
 
-pub(super) fn verify_records(db: &Connection, full: bool) -> Result<(), Error> {
+pub(crate) fn verify_records(db: &Connection, full: bool) -> Result<(), Error> {
     verify_records_with(db, full, |_, _| Ok(()))
 }
 
@@ -132,6 +136,21 @@ pub(super) fn verify_one(db: &Connection, id: &str) -> Result<TaskDefinition, Er
     let (task, _) = documents::verify_run(db, id)?;
     verify_evidence(db, id)?;
     Ok(task)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn valid_evidence(record: &crate::dispatch::Record, version: i64) -> bool {
+    (!record.review_required || version > 0)
+        && record.identity.as_ref().is_none_or(|v| v.valid())
+        && record.output_evidence.as_ref().is_none_or(|v| {
+            v.valid()
+                && v.retained_bytes()
+                    .is_some_and(|bytes| record.log_bytes == 0 || bytes == record.log_bytes)
+        })
+        && record
+            .repository_commit
+            .as_ref()
+            .is_none_or(|v| matches!(v.len(), 40 | 64) && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn verify_evidence(db: &Connection, id: &str) -> Result<(), Error> {
@@ -146,20 +165,12 @@ fn verify_evidence(db: &Connection, id: &str) -> Result<(), Error> {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(storage)?;
-        if record.review_required && version <= 0
-            || record.identity.as_ref().is_some_and(|v| !v.valid())
+        if !valid_evidence(&record, version)
             || (possible
                 && record.supervisor == crate::config::SupervisorKind::Native
                 && record.identity.is_none())
-            || record.output_evidence.as_ref().is_some_and(|v| {
-                !v.valid()
-                    || (record.log_bytes != 0 && v.retained_bytes() != Some(record.log_bytes))
-            })
             || record.repository_commit.is_some() != manifest.is_some()
             || manifest.is_some_and(|v| !crate::config::repository::digest(&v))
-            || record.repository_commit.is_some_and(|v| {
-                !matches!(v.len(), 40 | 64) || !v.bytes().all(|b| b.is_ascii_hexdigit())
-            })
         {
             return Err(Error::Storage);
         }
@@ -167,7 +178,7 @@ fn verify_evidence(db: &Connection, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn verify_records_with(
+pub(crate) fn verify_records_with(
     db: &Connection,
     full: bool,
     visit: impl FnMut(&str, &TaskDefinition) -> Result<(), Error>,
@@ -239,6 +250,12 @@ fn verify_selection(
 
 fn verify_history(db: &Connection) -> Result<(), Error> {
     let invalid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+        OR (SELECT seq FROM sqlite_sequence WHERE name='runs') <
+           (SELECT count(*) FROM admissions)+(SELECT count(*) FROM occurrences WHERE decision='admitted')
+        OR EXISTS(SELECT run_id,evidence_version,task_revision FROM launches JOIN runs USING(run_id)
+                  WHERE review_required=0 AND evidence_version>0
+                  EXCEPT SELECT json_extract(record,'$.review.run_id'),
+                     json_extract(record,'$.review.evidence_version'),task_revision FROM acknowledgements)
         OR EXISTS(SELECT 1 FROM task_revisions t WHERE NOT EXISTS
           (SELECT 1 FROM runs WHERE task_revision=t.task_revision) AND NOT EXISTS
           (SELECT 1 FROM acknowledgements WHERE task_revision=t.task_revision))
@@ -249,6 +266,8 @@ fn verify_history(db: &Connection) -> Result<(), Error> {
     if invalid {
         return Err(Error::Storage);
     }
+    #[cfg(target_os = "linux")]
+    super::maintenance::verify_released(db, true)?;
     Ok(())
 }
 
@@ -264,21 +283,14 @@ impl Store {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage)?;
-        tx.execute_batch(SQL).map_err(storage)?;
+        registry::apply(&tx, 0)?;
         tx.pragma_update(None, "application_id", APPLICATION)
-            .map_err(storage)?;
-        tx.pragma_update(None, "user_version", FORMAT)
             .map_err(storage)?;
         tx.execute("INSERT INTO installation VALUES(1,?1)", [id])
             .map_err(storage)?;
         tx.execute(
             "INSERT INTO issuer VALUES(1,?1,?2,100,0)",
             params![random_bytes()?, random_bytes()?],
-        )
-        .map_err(storage)?;
-        tx.execute(
-            "INSERT INTO schema_history VALUES(?1,?2)",
-            params![STEP, Sha256::digest(SQL).as_slice()],
         )
         .map_err(storage)?;
         check(&tx, id)?;
@@ -382,3 +394,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod verification;
+
+#[cfg(all(test, target_os = "linux"))]
+mod migrations;

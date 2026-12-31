@@ -17,7 +17,7 @@ pub(crate) mod maintenance;
 mod manual;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod schedule;
-mod schema;
+pub(crate) mod schema;
 
 pub(crate) fn utc_ms() -> Result<i64, Error> {
     SystemTime::now()
@@ -473,6 +473,7 @@ fn insert_run(
     if instructions.len() + label.len() + arguments.len() > documents::LIMIT {
         return Err(Error::TooLarge);
     }
+    let arguments = schema::encode_arguments(transaction, arguments, task_revision, runtime_id)?;
     let count: u32 = transaction
         .query_row(
             "SELECT count(*) FROM runs WHERE phase='queued'",
