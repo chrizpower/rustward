@@ -12,15 +12,14 @@ fn main() -> ExitCode {
     }
 
     #[cfg(target_os = "linux")]
-    {
-        match rustward::launcher::execute(arguments) {
-            Err(rustward::supervision::Error::Credential) => {
-                eprintln!("Rustward could not prepare the required credential.")
-            }
-            _ => eprintln!("Rustward could not start the command."),
+    let message = match rustward::launcher::execute(arguments) {
+        Err(rustward::supervision::Error::Credential) => {
+            "Rustward could not prepare the required credential."
         }
-    }
+        _ => "Rustward could not start the command.",
+    };
     #[cfg(not(target_os = "linux"))]
-    eprintln!("Rustward task execution requires Linux.");
+    let message = "Rustward task execution requires Linux.";
+    eprintln!("{message}");
     ExitCode::FAILURE
 }
