@@ -44,6 +44,15 @@ fn captures_arguments_output_and_completion_in_order() {
     assert!(!c.failed());
 }
 
+fn finish_capture(f: &Fixture, c: &mut Controller<Fake>, id: &str) {
+    f.fake.0.lock().unwrap().writers.remove(id).unwrap();
+    until(|| {
+        c.tick(Instant::now()).unwrap();
+        c.runs[id].final_report.is_some()
+    });
+    c.runs[id].final_report.unwrap().unwrap();
+}
+
 #[test]
 fn eof_does_not_complete_a_running_command_and_budget_does_not_stop_it() {
     let mut f = Fixture::new();
@@ -55,11 +64,7 @@ fn eof_does_not_complete_a_running_command_and_budget_does_not_stop_it() {
     c.set_paused(false).unwrap();
     c.start_next().unwrap();
     started(&mut c, &f);
-    f.fake.0.lock().unwrap().writers.clear();
-    until(|| {
-        c.tick(Instant::now()).unwrap();
-        c.runs[&id].final_report.is_some()
-    });
+    finish_capture(&f, &mut c, &id);
     assert_eq!(c.run_state(&id).unwrap().unwrap().phase, RunPhase::Running);
     assert!(f.fake.0.lock().unwrap().stops.is_empty());
     f.ended(&id);
@@ -235,6 +240,7 @@ fn keeps_review_output_when_dispatch_is_blocked() {
         c.set_paused(false).unwrap();
         c.start_next().unwrap();
         started(&mut c, &f);
+        finish_capture(&f, &mut c, &protected);
     }
     f.ended(&protected);
     f.safety = Safety::default();
