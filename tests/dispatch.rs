@@ -22,8 +22,6 @@ use rustward::{
 };
 use tempfile::TempDir;
 
-#[path = "dispatch/migration.rs"]
-mod migration;
 #[path = "dispatch/preflight.rs"]
 mod preflight;
 #[path = "dispatch/prepared_runtime.rs"]
@@ -36,8 +34,6 @@ mod reservation;
 mod review;
 #[path = "dispatch/review_failure.rs"]
 mod review_failure;
-#[path = "dispatch/runtime_migration.rs"]
-mod runtime_migration;
 #[path = "dispatch/stopping.rs"]
 mod stopping;
 
@@ -63,9 +59,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir()
+            .unwrap();
         let path = root.path().join("state.db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::initialize(&path).unwrap();
         Self {
             _root: root,
             path,
@@ -196,10 +195,11 @@ impl Supervisor for Fake {
         assert_eq!(launch.executable, "/synthetic/runtime/bin/report");
         assert_eq!(launch.arguments, ["--name", "sample", "2", "false"]);
         self.calls += 1;
-        connection
+        let events = Connection::open(self.path.with_extension("events")).unwrap();
+        events
             .execute_batch("CREATE TABLE IF NOT EXISTS synthetic_starts (run_id TEXT)")
             .unwrap();
-        connection
+        events
             .execute(
                 "INSERT INTO synthetic_starts VALUES (?1)",
                 [launch.run_id.as_str()],
@@ -400,6 +400,7 @@ fn lock_covers_aliases_competing_sessions_and_outstanding_permits() {
         Session::open(&alias, Limits::default()),
         Err(Error::OwnerBusy)
     ));
+    std::fs::remove_file(alias).unwrap();
     let permit = claim(&mut session);
     drop(session);
     assert!(matches!(
@@ -505,11 +506,11 @@ fn constraints_limits_and_missing_data_fail_without_claiming() {
     });
     blocked(&mut session, Block::ExecutionCapacity);
     drop(session);
+    let mut session = fixture.session(Limits::default());
     fixture
         .db()
-        .execute("UPDATE runs SET task_snapshot=x'7b7d'", [])
+        .execute("UPDATE runs SET arguments='{}'", [])
         .unwrap();
-    let mut session = fixture.session(Limits::default());
     assert!(matches!(session.claim_next(), Err(Error::Storage)));
     assert!(matches!(session.claim_next(), Err(Error::Closed)));
     assert_eq!(

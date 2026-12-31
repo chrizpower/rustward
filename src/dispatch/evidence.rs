@@ -54,8 +54,8 @@ pub(crate) fn read(connection: &Connection, run_id: &str) -> Result<Option<Recor
             (Some("signal"), Some(value)) => Some(ProcessExit::Signal(value)),
             _ => return Err(Error::Storage),
         };
-        let output_evidence=output_evidence.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
-        let repository_diagnostic=diagnostic.map(|source|serde_json::from_str(&source).map_err(|_|Error::Storage)).transpose()?;
+        let output_evidence=output_evidence.map(|source|crate::admission::documents::decode(&source).map_err(|_|Error::Storage)).transpose()?;
+        let repository_diagnostic=diagnostic.map(|source|crate::admission::documents::decode(&source).map_err(|_|Error::Storage)).transpose()?;
         Ok(Record { supervisor: super::owner::parse(&supervisor)?, repository_diagnostic, python_environment_version, repository_commit, repository_failure, start_state, identity, exit, cleanup_confirmed, review_required, stop_reason, output_failed, launch_failure, capture_setup_failure, output_evidence, log_bytes: u64::try_from(log_bytes).map_err(|_| Error::Storage)? })
     }).transpose()
 }
@@ -252,7 +252,7 @@ impl Session {
             let completed = utc_ms()?;
             let changed = transaction.execute("UPDATE runs SET phase='completed',completed_at=?2 WHERE run_id=?1 AND phase='cleaning_up' AND result IS NOT NULL", params![run_id,completed]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
-            let encoded=evidence.map(serde_json::to_string).transpose().map_err(|_|Error::Storage)?;
+            let encoded=evidence.map(crate::admission::documents::encode).transpose().map_err(|_|Error::Storage)?;
             let changed = transaction.execute("UPDATE launches SET log_bytes=?1,output_evidence=?3 WHERE run_id=?2", params![retained_bytes as i64,run_id,encoded]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }
             transaction.commit().map_err(storage)?;

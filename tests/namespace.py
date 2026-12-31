@@ -10,6 +10,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "acceptance"))
 from isolation import pin_namespace
 from native_only import NativeHost
+from prepare import provision_state
 
 
 def subordinate(flag):
@@ -58,10 +59,11 @@ def guest(scratch, binary, host_id, runtime_id):
     sources = root / "etc/rustward/credentials"
     sources.mkdir(parents=True)
     (sources / "fixture.cred").write_bytes(b"synthetic")
-    for name in ("work", "logs", "state", "work/probe", "work/run", "work/sibling"):
+    for name in ("work", "state", "work/probe", "work/run", "work/sibling"):
         path = root / name
         path.mkdir(mode=0o700)
         os.chown(path, 1, 1)
+    provision_state(root / "state", SimpleNamespace(pw_uid=1, pw_gid=1), "/state")
     host = NativeHost(root)
     for src, name in ((binary, "rustward"), ("/bin/sh", "runtime/bin/sh"),
                       ("/bin/mkdir", "runtime/bin/mkdir"), ("/dev/null", "dev/null"), ("/proc", "proc")):
@@ -80,8 +82,7 @@ def guest(scratch, binary, host_id, runtime_id):
 [execution]
 supervisor="native"
 [storage]
-state_database="/state/state.db"
-log_directory="/logs"
+state_directory="/state"
 """)
     command = ["setpriv", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
                "/usr/sbin/chroot", "--userspec=+1:+1", "--groups=", root, "/rustward"]
@@ -113,9 +114,19 @@ printf success"""], env=env, input=b"sample\n", stdout=sp.PIPE, check=True)
     finally:
         os.close(fd)
     assert not list(private.iterdir()) and (root / "run/rustward/workload-id").is_file()
-    refused = sp.run([*command, "serve", "/rustward.toml", "test", "/runtimes",
-                      "/hosts", "/work", runtime_id, "0"], env=env, capture_output=True, timeout=10)
-    assert refused.returncode != 0 and b"native preflight" in refused.stderr, refused.stderr
+    serve = [*command, "serve", "/rustward.toml", "test", "/runtimes",
+             "/hosts", "/work", runtime_id, "0"]
+
+    def refusal(reason):
+        refused = sp.run(serve, env=env, capture_output=True, timeout=10)
+        assert refused.returncode != 0 and reason in refused.stderr, refused.stderr
+
+    sp.run(["mount", "--bind", root / "state", root / "work"], check=True)
+    refusal(b"Keep work and state")
+    sp.run(["umount", root / "work"], check=True)
+    refusal(b"native preflight")
+    sp.run(["mount", "--bind", root / "work", root / "state/output"], check=True)
+    refusal(b"mismatched installation")
     for profile in (root / "work/probe").glob("*.profraw"):
         shutil.copyfile(profile, scratch / profile.name)
     for profile in (root / "profiles").glob("*.profraw"):

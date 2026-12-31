@@ -150,7 +150,11 @@ fn prepared_service_opens_proxy_and_drains_both_endpoints() {
         fs::create_dir(base.join(directory)).unwrap();
     }
     let config = base.join("rustward.toml");
-    fs::write(&config, "version=2\n[storage]\nstate_database='work/state.db'\nlog_directory='logs'\n[telemetry]\nmetrics=true\n").unwrap();
+    fs::write(
+        &config,
+        "version=2\n[storage]\nstate_directory='state'\n[telemetry]\nmetrics=true\n",
+    )
+    .unwrap();
     let uid = geteuid().as_raw();
     let name = format!("proxy-{}", std::process::id());
     let private = tempfile::tempdir().unwrap();

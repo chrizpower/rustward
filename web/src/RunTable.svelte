@@ -40,6 +40,7 @@
             {:else}
               {run.task_id}
             {/if}
+            <span class="table-secondary">{run.task_label}</span>
             {#if run.phase === 'queued'}
               {#if run.repository_branch}<span class="table-secondary">Branch: <code>{run.repository_branch}</code></span>{/if}
               <span class="table-secondary">Runtime: <code>{run.runtime_id}</code></span>

@@ -159,7 +159,7 @@ fn startup_checks_private_state_and_prepared_runtime() {
     fs::create_dir(base.join("schedules")).unwrap();
     fs::write(
         &config_path,
-        "version=2\n[storage]\nstate_database='work/state.db'\nlog_directory='logs'\n",
+        "version=2\n[storage]\nstate_directory='state'\n",
     )
     .unwrap();
     let uid = geteuid().as_raw();
@@ -180,7 +180,7 @@ fn startup_checks_private_state_and_prepared_runtime() {
     };
     assert_eq!(
         options.roots(&config, protection).unwrap().logs.path(),
-        base.join("logs")
+        base.join("state/output")
     );
     options.runtime_id = "wrong".into();
     assert!(
@@ -190,18 +190,16 @@ fn startup_checks_private_state_and_prepared_runtime() {
             .unwrap()
             .starts_with("selected runtime")
     );
-    let path = &config.service().storage.state_database;
-    check_database(path).unwrap();
-    fs::write(path, []).unwrap();
-    check_database(path).unwrap();
+    let path = &config.service().storage.state_database();
+    crate::installation::identity(path).unwrap();
     fs::hard_link(path, path.with_extension("duplicate")).unwrap();
-    assert!(check_database(path).is_err());
-    assert!(check_database(&base.join("unsafe.db")).is_err());
+    assert!(crate::installation::identity(path).is_err());
+    assert!(crate::installation::identity(&base.join("unsafe.db")).is_err());
     fs::remove_file(path.with_extension("duplicate")).unwrap();
     options.runtime_id = native.id.clone();
     let fixture = Fixture::new();
     let (mut service, _) = open(options, protection, |path, roots, limits, _, safety| {
-        assert_eq!(roots.logs.path(), base.join("logs"));
+        assert_eq!(roots.logs.path(), base.join("state/output"));
         assert_eq!(limits.log_bytes_per_run, 10 * 1024 * 1024);
         Ok(fixture.controller_at(path, limits, safety))
     })

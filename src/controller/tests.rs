@@ -245,9 +245,9 @@ pub(crate) struct Fixture {
 }
 impl Fixture {
     pub(crate) fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::installation::tests::private_directory();
         let path = root.path().join("state.db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::initialize(&path).unwrap();
         let output_root = root.path().join("logs");
         fs::create_dir(&output_root).unwrap();
         fs::set_permissions(&output_root, fs::Permissions::from_mode(0o700)).unwrap();

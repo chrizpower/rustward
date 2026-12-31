@@ -178,8 +178,20 @@ pub fn workload(context: &Context, id: &str, case: &str, record: &Record) -> Res
         json_file(&work.join("inputs.json"))? == inputs(),
         "wrapper input types or values differ",
     )?;
-    let stdout = fs::read(context.root.join("logs").join(id).join("stdout.log"))?;
-    let stderr = fs::read(context.root.join("logs").join(id).join("stderr.log"))?;
+    let stdout = fs::read(
+        context
+            .root
+            .join("state/output")
+            .join(id)
+            .join("stdout.log"),
+    )?;
+    let stderr = fs::read(
+        context
+            .root
+            .join("state/output")
+            .join(id)
+            .join("stderr.log"),
+    )?;
     require(
         stdout.len() as u64
             == record

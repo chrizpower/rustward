@@ -118,7 +118,7 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
     runtime = root / "runtimes" / fixture["runtime_id"]
     config = case / "rustward.toml"
     config.write_text(f"version=2\n[repository_sources]\noperations='{digest}'\n"
-                      "[storage]\nstate_database='state/state.db'\nlog_directory='logs'\n"
+                      "[storage]\nstate_directory='state'\n"
                       "[limits]\nactive_runs=2\n"
                       + ("[execution]\nsupervisor='native'\n" if supervisor == "native" else ""))
     (case / "tasks").mkdir()
@@ -145,7 +145,7 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
         status = wait_for(lambda: (s if (s := request("status", run_id=run_id))["phase"] == "Completed"
                                    else None), "Git run completion deadline", timeout=90)
         if status["result"] != expected:
-            error = case / "logs" / run_id / "stderr.log"
+            error = case / "state/output" / run_id / "stderr.log"
             diagnostic = error.read_text(errors="replace")[:4096] if error.exists() else ""
             with sqlite3.connect(case / "state/state.db") as db:
                 reasons = db.execute("SELECT launch_failure, repository_failure FROM launches "
@@ -250,7 +250,7 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
             complete(run_id, "Success")
             require((case / "work" / run_id / "observed").read_text() == checkout,
                     "Python tool read the wrong Git checkout")
-            require((case / "logs" / run_id / "stdout.log").read_text() == f"{package}|{mode}\n",
+            require((case / "state/output" / run_id / "stdout.log").read_text() == f"{package}|{mode}\n",
                     "Python tool loaded the wrong wheel or arguments")
             with sqlite3.connect(case / "state/state.db") as db:
                 row = db.execute("SELECT python_environment_version, repository_commit FROM launches "
@@ -333,7 +333,9 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
                 commit, diagnostic = db.execute(
                     "SELECT repository_commit, repository_diagnostic FROM launches WHERE run_id=?",
                     (failed,)).fetchone()
-            detail = json.loads(diagnostic)
+            document = json.loads(diagnostic)
+            require(document["version"] == 1, "Unexpected repository diagnostic version")
+            detail = document["value"]
             require(commit is None and detail["stage"] == "checkout_write"
                     and detail["reason"] == "no_space" and detail["errno"] == "ENOSPC"
                     and detail["storage"] == "checkout" and detail["cleanup"] == cleanup

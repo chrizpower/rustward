@@ -2,20 +2,20 @@ mod common;
 use common::validate;
 use std::{
     collections::BTreeMap,
-    path::Path,
     sync::{Arc, Barrier},
     thread,
 };
 
-use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::{Connection, params};
 use rustward::admission::{Admission, Cancellation, Error, RunPhase, RunResult, RunState, Store};
-use sha2::Sha256;
 use tempfile::TempDir;
 
 fn setup() -> (TempDir, Store) {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("state.db")).unwrap();
+    let directory = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let store = Store::initialize(directory.path().join("state.db")).unwrap();
     (directory, store)
 }
 
@@ -217,6 +217,7 @@ fn constraints_and_state_reads_reject_inconsistent_lifecycle_fields() {
                 .is_err()
         );
         assert_eq!(store.run_state(&run_id), Ok(Some(queued())));
+        let mut reader = Store::open(directory.path().join("state.db")).unwrap();
         connection
             .pragma_update(None, "ignore_check_constraints", true)
             .unwrap();
@@ -227,184 +228,13 @@ fn constraints_and_state_reads_reject_inconsistent_lifecycle_fields() {
             )
             .unwrap();
         assert_eq!(store.cancel_queued(&run_id), Err(Error::Storage));
-        let mut reader = Store::open(directory.path().join("state.db")).unwrap();
+        if phase != "completed" {
+            assert!(matches!(
+                Store::open(directory.path().join("state.db")),
+                Err(Error::Storage)
+            ));
+        }
         assert_eq!(reader.run_state(&run_id), Err(Error::Storage));
         assert_eq!(reader.issue_key(), Err(Error::Closed));
     }
-}
-
-fn version_one(path: &Path, with_run: bool) -> String {
-    let connection = Connection::open(path).unwrap();
-    connection
-        .execute_batch(include_str!("fixtures/admission-v1.sql"))
-        .unwrap();
-    let generation = [7u8; 32];
-    let secret = [9u8; 32];
-    connection
-        .execute(
-            "INSERT INTO issuer VALUES (1, ?1, ?2, 1, 0)",
-            params![generation.as_slice(), secret.as_slice()],
-        )
-        .unwrap();
-    let mut bytes = vec![1];
-    bytes.extend_from_slice(&generation);
-    bytes.extend_from_slice(&[11u8; 32]);
-    let mut mac = Hmac::<Sha256>::new_from_slice(&secret).unwrap();
-    mac.update(&bytes);
-    bytes.extend_from_slice(&mac.finalize().into_bytes());
-    let key = hex::encode(bytes);
-    if with_run {
-        connection.execute("INSERT INTO runs VALUES (7, 'legacy-run', 'synthetic-report', x'7b7d', zeroblob(32), zeroblob(32), '{\"name\":\"sample\"}', '[\"synthetic\"]', 'runtime-old', 'queued')", []).unwrap();
-        connection
-            .execute("UPDATE sqlite_sequence SET seq=25 WHERE name='runs'", [])
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO admissions VALUES (?1, ?2, 'legacy-run')",
-                params![
-                    key,
-                    hex::decode("a9dc0d353689888ac2da5f5528137d75a6362a3f125073ed3bdd4f6305b3576e")
-                        .unwrap()
-                ],
-            )
-            .unwrap();
-    }
-    key
-}
-
-fn stored_run(connection: &Connection) -> Vec<rusqlite::types::Value> {
-    connection
-        .query_row(
-            "SELECT sequence, run_id, task_id, task_snapshot, task_revision,
-                config_revision, submitted_inputs, arguments, runtime_id, phase FROM runs",
-            [],
-            |row| (0..10).map(|index| row.get(index)).collect(),
-        )
-        .unwrap()
-}
-
-#[test]
-fn migrates_version_one_without_changing_admission_or_run_data() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.db");
-    let key = version_one(&path, true);
-    let connection = Connection::open(&path).unwrap();
-    let original = stored_run(&connection);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
-            .unwrap(),
-        14
-    );
-    assert_eq!(store.run_state("legacy-run"), Ok(Some(queued())));
-    assert_eq!(
-        admit(&mut store, &key),
-        Ok(Admission::AlreadyAdmitted {
-            run_id: "legacy-run".into()
-        })
-    );
-    let migrated = stored_run(&connection);
-    assert_eq!(original, migrated);
-    let blobs: Vec<Vec<u8>> = connection.query_row(
-        "SELECT task_snapshot, task_revision, config_revision, generation, secret FROM runs, issuer",
-        [],
-        |row| (0..5).map(|index| row.get(index)).collect(),
-    ).unwrap();
-    assert_eq!(
-        blobs,
-        vec![
-            b"{}".to_vec(),
-            vec![0; 32],
-            vec![0; 32],
-            vec![7; 32],
-            vec![9; 32]
-        ]
-    );
-    let next = store.issue_key().unwrap();
-    assert_eq!(admit(&mut store, &next), Err(Error::QueueFull));
-    store.cancel_queued("legacy-run").unwrap();
-    assert!(matches!(
-        admit(&mut store, &next),
-        Ok(Admission::Admitted { .. })
-    ));
-    let sequence: i64 = connection
-        .query_row("SELECT max(sequence) FROM runs", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(sequence, 26);
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.run_state("legacy-run"), Ok(Some(cancelled())));
-}
-
-#[test]
-fn migrates_empty_version_one_and_preserves_deleted_sequence_numbers() {
-    for previous_sequence in [None, Some(25)] {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("state.db");
-        let key = version_one(&path, false);
-        let connection = Connection::open(&path).unwrap();
-        if let Some(sequence) = previous_sequence {
-            connection
-                .execute(
-                    "INSERT INTO sqlite_sequence VALUES ('runs', ?1)",
-                    [sequence],
-                )
-                .unwrap();
-        }
-        let mut store = Store::open(&path).unwrap();
-        assert!(matches!(
-            admit(&mut store, &key),
-            Ok(Admission::Admitted { .. })
-        ));
-        let sequence: i64 = connection
-            .query_row("SELECT sequence FROM runs", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(sequence, previous_sequence.unwrap_or(0) + 1);
-    }
-}
-
-#[test]
-fn failed_migration_rolls_back_table_replacement_and_version() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("state.db");
-    let key = version_one(&path, true);
-    let connection = Connection::open(&path).unwrap();
-    // The view makes table rename fail after the migration drops the old table.
-    connection
-        .execute_batch("CREATE VIEW synthetic_view AS SELECT run_id FROM runs")
-        .unwrap();
-    assert!(matches!(Store::open(&path), Err(Error::Storage)));
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
-            .unwrap(),
-        1
-    );
-    let rows: u32 = connection
-        .query_row(
-            "SELECT count(*) FROM runs WHERE sequence=7 AND phase='queued'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(rows, 1);
-    let scratch_tables: u32 = connection
-        .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name='runs_v2'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(scratch_tables, 0);
-    connection
-        .execute_batch("DROP VIEW synthetic_view")
-        .unwrap();
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(
-        admit(&mut store, &key),
-        Ok(Admission::AlreadyAdmitted {
-            run_id: "legacy-run".into()
-        })
-    );
 }

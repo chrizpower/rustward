@@ -1,8 +1,12 @@
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    Connection, TransactionBehavior,
+    backup::{Backup, StepResult},
+    params,
+};
 use serde::Serialize;
 use std::path::Path;
 
-use super::{Error, Store, random_bytes, storage, utc_ms};
+use super::{Error, Store, random_bytes, schema, storage};
 use crate::supervision::RunId;
 
 #[cfg(test)]
@@ -10,45 +14,61 @@ mod tests;
 
 const BATCH: i64 = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Decision {
-    Keep,
-    Cancel,
-    Interrupt,
-}
+mod restore;
+pub(crate) use restore::Decision;
 
-impl Decision {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Keep => "keep",
-            Self::Cancel => "cancel",
-            Self::Interrupt => "interrupt",
-        }
+fn check_database(db: &Connection) -> Result<(), Error> {
+    let result: String = db
+        .query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))
+        .map_err(storage)?;
+    if result == "ok" {
+        Ok(())
+    } else {
+        Err(Error::Storage)
     }
 }
 
-#[derive(Debug, Serialize)]
-pub(crate) struct RestoreReview {
-    run_id: String,
-    original_phase: String,
-    original_result: Option<String>,
-    decision: Option<String>,
-    note: Option<String>,
-    reviewed_at_ms: Option<i64>,
+fn inspect(path: &Path) -> Result<Connection, Error> {
+    schema::inspect(path, &crate::installation::identity(path)?)
 }
 
-pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<(), Error> {
-    let path = destination.to_str().ok_or(Error::InvalidInputs)?;
-    let db =
-        Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(storage)?;
-    db.execute("VACUUM INTO ?1", [path])
-        .map(|_| ())
-        .map_err(storage)
+pub(crate) fn snapshot(source: &Path, destination: &Path) -> Result<[u8; 32], Error> {
+    let identity = crate::installation::identity(source)?;
+    let source = schema::inspect(source, &identity)?;
+    let mut target = schema::writer(destination)?;
+    let backup = Backup::new(&source, &mut target).map_err(storage)?;
+    match backup.step(-1).map_err(storage)? {
+        StepResult::Done => Ok(identity),
+        StepResult::Locked | StepResult::Busy => Err(Error::Busy),
+        _ => Err(Error::Storage),
+    }
 }
 
-pub(crate) fn runtime_references(path: &Path) -> Result<Vec<String>, Error> {
-    let db =
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(storage)?;
+fn reference_database(path: &Path, backup: Option<&[u8; 32]>) -> Result<Connection, Error> {
+    let Some(identity) = backup else {
+        return inspect(path);
+    };
+    let db = schema::inspect(path, identity)?;
+    let sealed: bool = db
+        .query_row(
+            "SELECT phase='backup' FROM restore_control WHERE id=1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if !sealed {
+        return Err(Error::Storage);
+    }
+    Ok(db)
+}
+
+pub(crate) fn runtime_references(
+    path: &Path,
+    backup: Option<&[u8; 32]>,
+) -> Result<Vec<String>, Error> {
+    let db = reference_database(path, backup)?;
+    let db = db.unchecked_transaction().map_err(storage)?;
+    schema::verify_records(&db, false)?;
     let mut query = db
         .prepare(
             "SELECT DISTINCT runtime_id FROM runs LEFT JOIN launches USING(run_id)
@@ -68,10 +88,23 @@ pub(crate) struct RepositoryReferences {
     pub manifests: Vec<String>,
 }
 
-pub(crate) fn repository_references(path: &Path) -> Result<RepositoryReferences, Error> {
-    let db =
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(storage)?;
+pub(crate) fn checked_repository_references(
+    path: &Path,
+    backup: Option<&[u8; 32]>,
+) -> Result<RepositoryReferences, Error> {
+    let db = reference_database(path, backup)?;
     let db = db.unchecked_transaction().map_err(storage)?;
+    schema::verify_records(&db, false)?;
+    read_repository_references(&db)
+}
+
+pub(crate) fn repository_references(path: &Path) -> Result<RepositoryReferences, Error> {
+    let db = inspect(path)?;
+    let db = db.unchecked_transaction().map_err(storage)?;
+    read_repository_references(&db)
+}
+
+fn read_repository_references(db: &Connection) -> Result<RepositoryReferences, Error> {
     let select = |sql| {
         db.prepare(sql)
             .map_err(storage)?
@@ -84,6 +117,13 @@ pub(crate) fn repository_references(path: &Path) -> Result<RepositoryReferences,
         WHERE repository_policy IS NOT NULL AND (phase!='completed' OR review_required=1) ORDER BY repository_policy")?;
     let manifests=select("SELECT DISTINCT repository_manifest FROM runs JOIN launches USING(run_id)
         WHERE repository_manifest IS NOT NULL AND (phase!='completed' OR review_required=1) ORDER BY repository_manifest")?;
+    if policies
+        .iter()
+        .chain(&manifests)
+        .any(|value| !crate::config::repository::digest(value))
+    {
+        return Err(Error::Storage);
+    }
     Ok(RepositoryReferences {
         policies,
         manifests,
@@ -128,41 +168,65 @@ impl Store {
         })
     }
 
-    pub(crate) fn protected_output(&mut self) -> Result<Vec<(String, i64)>, Error> {
+    pub(crate) fn verify_output(
+        &mut self,
+        file_count: usize,
+        streams: impl Fn(&str) -> [Option<u64>; 2],
+    ) -> Result<(), Error> {
         self.perform(|db| {
             let mut query = db
                 .prepare(
-                    "SELECT run_id,log_bytes FROM launches JOIN runs USING(run_id)
-                 WHERE phase='completed' AND review_required=1 AND log_bytes>0",
+                    "SELECT run_id, log_bytes, phase='completed', output_evidence
+                 FROM launches JOIN runs USING(run_id)",
                 )
                 .map_err(storage)?;
-            query
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                .map_err(storage)?
-                .collect::<Result<_, _>>()
-                .map_err(storage)
+            let mut rows = query.query([]).map_err(storage)?;
+            let mut matched = 0;
+            while let Some(row) = rows.next().map_err(storage)? {
+                let id: String = row.get(0).map_err(storage)?;
+                let limit = u64::try_from(row.get::<_, i64>(1).map_err(storage)?)
+                    .map_err(|_| Error::Storage)?;
+                let completed: bool = row.get(2).map_err(storage)?;
+                let files = streams(&id);
+                matched += files.iter().flatten().count();
+                let bytes = files.map(Option::unwrap_or_default);
+                let total = bytes[0].checked_add(bytes[1]).ok_or(Error::Storage)?;
+                if total > limit || (completed && total != limit) {
+                    return Err(Error::OutputUnavailable);
+                }
+                if limit > 0
+                    && let Some(text) = row.get::<_, Option<String>>(3).map_err(storage)?
+                {
+                    let evidence: crate::capture::Evidence = super::documents::decode(&text)?;
+                    if bytes
+                        != [
+                            evidence.stdout.retained_bytes,
+                            evidence.stderr.retained_bytes,
+                        ]
+                    {
+                        return Err(Error::OutputUnavailable);
+                    }
+                }
+            }
+            if matched != file_count {
+                return Err(Error::OutputUnavailable);
+            }
+            Ok(())
         })
     }
 
     pub(crate) fn check_integrity(&mut self) -> Result<(), Error> {
         self.perform(|db| {
-            let result: String = db
-                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-                .map_err(storage)?;
-            if result == "ok" {
-                Ok(())
-            } else {
-                Err(Error::Storage)
-            }
+            check_database(db)?;
+            schema::verify_records(db, true)
         })
     }
 
-    pub(crate) fn restore_phase(&mut self) -> Result<Option<String>, Error> {
+    pub(crate) fn restore_phase(&mut self) -> Result<String, Error> {
         self.perform(|db| {
             db.query_row("SELECT phase FROM restore_control WHERE id=1", [], |row| {
                 row.get(0)
             })
-            .optional()
             .map_err(storage)
         })
     }
@@ -172,10 +236,18 @@ impl Store {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(storage)?;
+            if tx
+                .execute(
+                    "UPDATE restore_control SET phase='backup' WHERE phase='released'",
+                    [],
+                )
+                .map_err(storage)?
+                != 1
+            {
+                return Err(Error::InvalidTransition);
+            }
             tx.execute_batch(
-                "INSERT INTO restore_control VALUES (1,'backup')
-                 ON CONFLICT(id) DO UPDATE SET phase='backup';
-                 UPDATE issuer SET closed=1;
+                "UPDATE issuer SET closed=1;
                  UPDATE dispatch_control SET paused=1;",
             )
             .map_err(storage)?;
@@ -186,7 +258,7 @@ impl Store {
     pub(crate) fn begin_restore(
         &mut self,
         output_bytes: impl Fn(&str) -> u64,
-    ) -> Result<(), Error> {
+    ) -> Result<[u8; 32], Error> {
         self.perform(|db| {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -200,6 +272,14 @@ impl Store {
                 != 1
             {
                 return Err(Error::InvalidTransition);
+            }
+            let identity = random_bytes()?;
+            if tx
+                .execute("UPDATE installation SET identity=?1 WHERE id=1", [identity])
+                .map_err(storage)?
+                != 1
+            {
+                return Err(Error::Storage);
             }
             tx.execute(
                 "UPDATE issuer SET generation=?1,secret=?2,closed=1",
@@ -227,7 +307,9 @@ impl Store {
                 let bytes = i64::try_from(output_bytes(&id)).map_err(|_| Error::Storage)?;
                 if tx
                     .execute(
-                        "UPDATE launches SET log_bytes=?2 WHERE run_id=?1",
+                        "UPDATE restore_reviews SET output_bytes=?2
+                         WHERE run_id=?1 AND generation=(SELECT generation FROM issuer)
+                         AND ?2 <= (SELECT log_bytes FROM launches WHERE run_id=?1)",
                         params![id, bytes],
                     )
                     .map_err(storage)?
@@ -236,95 +318,16 @@ impl Store {
                     return Err(Error::Storage);
                 }
             }
-            tx.commit().map_err(storage)
-        })
-    }
-
-    pub(crate) fn restore_reviews(&mut self) -> Result<Vec<RestoreReview>, Error> {
-        self.perform(|db| {
-            let mut query = db
-                .prepare(
-                    "SELECT run_id,original_phase,original_result,decision,note,reviewed_at
-                 FROM restore_reviews JOIN issuer USING(generation) ORDER BY run_id",
-                )
-                .map_err(storage)?;
-            query
-                .query_map([], |row| {
-                    Ok(RestoreReview {
-                        run_id: row.get(0)?,
-                        original_phase: row.get(1)?,
-                        original_result: row.get(2)?,
-                        decision: row.get(3)?,
-                        note: row.get(4)?,
-                        reviewed_at_ms: row.get(5)?,
-                    })
-                })
-                .map_err(storage)?
-                .collect::<Result<_, _>>()
-                .map_err(storage)
-        })
-    }
-
-    pub(crate) fn decide_restore(
-        &mut self,
-        id: &RunId,
-        decision: Decision,
-        note: &str,
-    ) -> Result<(), Error> {
-        if note.trim().is_empty() || note.len() > 4096 {
-            return Err(Error::InvalidReview);
-        }
-        self.perform(|db| {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
-            let run = id.as_str();
-            let phase: Option<String> = tx.query_row(
-                "SELECT original_phase FROM restore_reviews JOIN issuer USING(generation)
-                 CROSS JOIN restore_control WHERE restore_control.phase='review' AND run_id=?1 AND decision IS NULL",
-                [run], |row| row.get(0)).optional().map_err(storage)?;
-            let now = utc_ms()?;
-            match (phase.as_deref(), decision) {
-                (Some("queued"), Decision::Keep) => {
-                    let snapshot: Vec<u8> = tx.query_row(
-                        "SELECT task_snapshot FROM runs WHERE run_id=?1 AND phase='queued'",
-                        [run], |row| row.get(0),
-                    ).map_err(storage)?;
-                    let saved: super::credential::Snapshot =
-                        serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
-                    if saved.resolve()?.is_some_and(|c| c.delivery == crate::config::Delivery::Stdin) {
-                        return Err(Error::InvalidTransition);
-                    }
-                }
-                (Some("queued"), Decision::Cancel) => {
-                    tx.execute("UPDATE runs SET phase='completed',result='cancellation',completed_at=?2
-                                WHERE run_id=?1 AND phase='queued'", params![run, now]).map_err(storage)?;
-                }
-                (Some("launching" | "running" | "cleaning_up"), Decision::Interrupt) => {
-                    if tx.execute("UPDATE launches SET cleanup_confirmed=1,review_required=1 WHERE run_id=?1", [run])
-                        .map_err(storage)? != 1 {
-                        return Err(Error::Storage);
-                    }
-                    tx.execute("UPDATE runs SET phase='completed',result='interruption',completed_at=?2
-                                WHERE run_id=?1", params![run, now]).map_err(storage)?;
-                }
-                _ => return Err(Error::InvalidTransition),
+            let generation=restore::review_generation(&tx)?;
+            tx.execute(
+                "UPDATE restore_reviews SET generation=?1 WHERE generation=(SELECT generation FROM issuer WHERE id=1)",
+                [generation],
+            ).map_err(storage)?;
+            if tx.execute("UPDATE issuer SET generation=?1 WHERE id=1",[generation]).map_err(storage)? != 1 {
+                return Err(Error::Storage);
             }
-            tx.execute("UPDATE restore_reviews SET decision=?2,note=?3,reviewed_at=?4
-                        WHERE run_id=?1 AND generation=(SELECT generation FROM issuer)",
-                params![run, decision.name(), note, now]).map_err(storage)?;
-            tx.commit().map_err(storage)
-        })
-    }
-
-    pub(crate) fn release_restore(&mut self) -> Result<(), Error> {
-        self.perform(|db| {
-            if db.execute(
-                "UPDATE restore_control SET phase='released' WHERE phase='review'
-                 AND NOT EXISTS (SELECT 1 FROM restore_reviews JOIN issuer USING(generation) WHERE decision IS NULL)",
-                [],
-            ).map_err(storage)? != 1 {
-                return Err(Error::InvalidTransition);
-            }
-            Ok(())
+            tx.commit().map_err(storage)?;
+            Ok(identity)
         })
     }
 }

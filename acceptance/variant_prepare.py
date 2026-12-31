@@ -10,7 +10,7 @@ from manifest import tree_manifest, source
 def prepare(root, original, tools, revision):
     metadata = json.loads((original / "fixture.json").read_text())
     if metadata["source_revision"] != revision: raise ValueError("source revision changed")
-    create_root(root, pwd.getpwnam("rustward"))
+    create_root(root, pwd.getpwnam("rustward"), service=False)
     shared = original / "runtimes" / metadata["runtime_id"]
     host_id = metadata["host_id"]
     shutil.copyfile(original / "hosts" / f"{host_id}.toml", root / "hosts" / f"{host_id}.toml")

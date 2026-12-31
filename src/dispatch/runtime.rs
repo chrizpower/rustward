@@ -90,6 +90,11 @@ impl Session {
         work: &WorkRoot,
     ) -> Result<PreparedPermit, PrepareError> {
         self.check_unstarted(&permit).map_err(PrepareError::State)?;
+        if permit.credential_denied {
+            self.reject_credential(permit)
+                .map_err(PrepareError::State)?;
+            return Err(PrepareError::State(Error::InvalidTransition));
+        }
         let checked = (|| {
             if work.path().starts_with(catalog.path()) || catalog.path().starts_with(work.path()) {
                 return Err(runtime::Error::WorkDirectory);

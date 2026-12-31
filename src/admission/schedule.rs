@@ -1,44 +1,11 @@
-#[cfg(any(target_os = "linux", test))]
 use chrono::{DateTime, Utc};
-#[cfg(any(target_os = "linux", test))]
 use croner::Cron;
-use rusqlite::Transaction;
-#[cfg(any(target_os = "linux", test))]
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
-#[cfg(any(target_os = "linux", test))]
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
-use super::{Error, storage};
-#[cfg(any(target_os = "linux", test))]
-use super::{Store, fingerprint, insert_run, revision};
-#[cfg(any(target_os = "linux", test))]
+use super::{Error, Store, fingerprint, insert_run, storage};
 use crate::config::Config;
 
-pub(super) fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction.execute_batch(
-        "CREATE TABLE schedule_state (
-             schedule_id TEXT PRIMARY KEY, active INTEGER NOT NULL,
-             paused INTEGER NOT NULL, checkpoint_ms INTEGER NOT NULL, revision BLOB NOT NULL
-         );
-         CREATE TABLE schedule_control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL);
-         INSERT INTO schedule_control VALUES (1,0);
-         CREATE TABLE occurrences (
-             schedule_id TEXT NOT NULL REFERENCES schedule_state(schedule_id), due_ms INTEGER NOT NULL,
-             revision BLOB NOT NULL, decision TEXT NOT NULL, run_id TEXT UNIQUE,
-             PRIMARY KEY(schedule_id,due_ms)
-         );
-         CREATE TABLE schedule_gaps (
-             id INTEGER PRIMARY KEY, schedule_id TEXT NOT NULL REFERENCES schedule_state(schedule_id),
-             after_ms INTEGER, through_ms INTEGER NOT NULL, reason TEXT NOT NULL, missed_count INTEGER,
-             UNIQUE(schedule_id,after_ms,through_ms,reason)
-         );
-         CREATE INDEX schedule_gap_history ON schedule_gaps(schedule_id,id);
-         CREATE INDEX runs_queued ON runs(sequence,run_id) WHERE phase='queued';
-         PRAGMA user_version=8;"
-    ).map_err(storage)
-}
-
-#[cfg(any(target_os = "linux", test))]
 fn gap(
     transaction: &Transaction<'_>,
     id: &str,
@@ -55,14 +22,13 @@ fn gap(
     Ok(inserted != 0)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn missed(matcher: &Cron, after: i64, through: i64) -> Result<Option<u32>, Error> {
     // Keep outage evaluation bounded even after long downtime.
-    if through - after > 24 * 60 * 60_000 {
+    if through.checked_sub(after).ok_or(Error::Storage)? > 24 * 60 * 60_000 {
         return Ok(None);
     }
     let mut count = 0;
-    for minute in ((after + 60_000)..=through).step_by(60_000) {
+    for minute in ((after.checked_add(60_000).ok_or(Error::Storage)?)..=through).step_by(60_000) {
         let time = DateTime::<Utc>::from_timestamp_millis(minute).ok_or(Error::Storage)?;
         count += u32::from(
             matcher
@@ -73,7 +39,6 @@ fn missed(matcher: &Cron, after: i64, through: i64) -> Result<Option<u32>, Error
     Ok(Some(count))
 }
 
-#[cfg(any(target_os = "linux", test))]
 #[derive(Serialize)]
 pub(crate) struct Occurrence {
     due_ms: i64,
@@ -83,7 +48,6 @@ pub(crate) struct Occurrence {
     run_number: Option<String>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 #[derive(Serialize)]
 pub(crate) struct Gap {
     id: i64,
@@ -93,14 +57,8 @@ pub(crate) struct Gap {
     missed_count: Option<u32>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 impl Store {
-    pub(crate) fn activate_schedules(
-        &mut self,
-        config: &Config,
-        matchers: &[(Cron, Vec<u8>)],
-        now: i64,
-    ) -> Result<(), Error> {
+    pub(crate) fn activate_schedules(&mut self, config: &Config, now: i64) -> Result<(), Error> {
         #[cfg(target_os = "linux")]
         let telemetry = self.safety.telemetry().cloned();
         #[cfg(target_os = "linux")]
@@ -132,7 +90,7 @@ impl Store {
                     .map_err(storage)?;
                 }
             }
-            for (schedule, (matcher, revision)) in config.schedules().iter().zip(matchers) {
+            for (schedule, (matcher, revision)) in config.schedules_with_rules() {
                 let id = schedule.id();
                 let previous: Option<(bool, i64, Vec<u8>)> = tx
                     .query_row(
@@ -177,7 +135,6 @@ impl Store {
     pub(crate) fn evaluate_schedules(
         &mut self,
         config: &Config,
-        matchers: &[(Cron, Vec<u8>)],
         runtime_id: &str,
         minute: i64,
         clock_changed: bool,
@@ -190,18 +147,18 @@ impl Store {
         self.perform(|connection| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             let (closed, limit): (bool, u32) = tx.query_row(
-                "SELECT closed,queue_limit FROM issuer WHERE id=1", [],
+                "SELECT closed OR NOT EXISTS(SELECT 1 FROM restore_control WHERE phase='released'),queue_limit FROM issuer WHERE id=1", [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             ).map_err(storage)?;
             let paused: bool = tx.query_row("SELECT paused FROM schedule_control WHERE id=1", [], |row| row.get(0)).map_err(storage)?;
             let time = DateTime::<Utc>::from_timestamp_millis(minute).ok_or(Error::Storage)?;
-            for (schedule, (matcher, revision)) in config.schedules().iter().zip(matchers) {
+            for (schedule, (matcher, revision)) in config.schedules_with_rules() {
                 let id = schedule.id();
                 let (checkpoint, schedule_paused): (i64, bool) = tx.query_row(
                     "SELECT checkpoint_ms,paused FROM schedule_state WHERE schedule_id=?1 AND active=1",
                     [id], |row| Ok((row.get(0)?, row.get(1)?)),
                 ).map_err(storage)?;
-                if clock_changed || minute - checkpoint > 60_000 {
+                if clock_changed || minute.checked_sub(checkpoint).ok_or(Error::Storage)? > 60_000 {
                     let reason = if clock_changed { "clock_change" } else { "evaluation_gap" };
                     let count = if clock_changed { None } else { missed(matcher, checkpoint, minute)? };
                     let _inserted = gap(&tx, id, Some(checkpoint.min(minute)), checkpoint.max(minute), reason, count)?;
@@ -259,7 +216,7 @@ impl Store {
     }
 
     pub(crate) fn pause_schedule(&mut self, id: Option<&str>, paused: bool) -> Result<(), Error> {
-        self.perform(|connection| {
+        self.write(|connection| {
             let changed = if let Some(id) = id {
                 connection.execute(
                     "UPDATE schedule_state SET paused=?2 WHERE schedule_id=?1 AND active=1",
@@ -311,21 +268,6 @@ impl Store {
                 "occurrences":occurrences,"gaps":gaps}))
         })
     }
-}
-
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn matchers(config: &Config) -> Vec<(Cron, Vec<u8>)> {
-    config
-        .schedules()
-        .iter()
-        .map(|schedule| {
-            let encoded = serde_json::to_vec(schedule).expect("validated schedule");
-            (
-                schedule.matcher(),
-                revision(b"rustward-schedule-v1", &encoded),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

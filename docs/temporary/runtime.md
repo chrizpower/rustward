@@ -261,7 +261,9 @@ each backup you intend to restore:
 rustward state runtime-references /absolute/path/to/state.db
 ```
 
-The command takes the offline database lock and prints a JSON array of distinct
+Use the path to `state.db` in each installation or backup. The command takes
+the maintenance lock for an installation. For a backup it checks the database
+against the manifest and reads the sealed copy. It prints a JSON array of distinct
 runtime IDs for queued runs, active runs, and unresolved reviews. Keep every
 reported runtime and its host manifest. Also keep every runtime selected by a
 service startup configuration or rollback procedure. If any inspection fails or

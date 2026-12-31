@@ -11,8 +11,12 @@ use rustward::{
 
 #[test]
 fn storage_failure_closes_connected_admission_and_dispatch_without_a_write() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
     let path = root.path().join("state.db");
+    Store::initialize(root.path().join("state.db")).unwrap();
     let safety = Safety::default();
     let mut store = Store::open_with_safety(&path, safety.clone()).unwrap();
     let mut peer = Store::open_with_safety(&path, safety.clone()).unwrap();
@@ -47,7 +51,11 @@ fn storage_failure_closes_connected_admission_and_dispatch_without_a_write() {
 
 #[test]
 fn failure_gate_is_shared_and_cannot_be_cleared_by_reopening() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    Store::initialize(root.path().join("state.db")).unwrap();
     let safety = Safety::default();
     assert!(matches!(
         Store::open_with_safety(root.path().join("missing/state.db"), safety.clone()),

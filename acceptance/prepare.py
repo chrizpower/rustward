@@ -43,8 +43,7 @@ def configuration(root, runtime, remote=False, directory="configuration"):
     (definitions / "tasks").mkdir(mode=0o755)
     (definitions / "schedules").mkdir(mode=0o755)
     write(definitions / "rustward.toml", "version=2\n[storage]\n"
-          f"state_database={json.dumps(str(root / 'state/state.db'))}\n"
-          f"log_directory={json.dumps(str(root / 'logs'))}\n")
+          f"state_directory={json.dumps(str(root / 'state'))}\n")
     tasks = [("local-playbook", "playbook.py", None), ("ordinary", "ordinary.py", "complete"),
              ("recovery", "ordinary.py", "hold")]
     if remote:
@@ -77,14 +76,24 @@ def configuration(root, runtime, remote=False, directory="configuration"):
               "{id='enabled',type='boolean',required=true}]\n")
 
 
-def create_root(root, account):
+def provision_state(directory, account, target=None):
+    marker = directory / "new-installation"
+    with marker.open("xb") as stream:
+        stream.write(os.fsencode(target or directory) + b"\n")
+        os.fchmod(stream.fileno(), 0o600)
+        os.fchown(stream.fileno(), account.pw_uid, account.pw_gid)
+
+
+def create_root(root, account, *, service=True):
     root.mkdir(mode=0o755)
     for name in ("runtimes", "hosts"):
         (root / name).mkdir(mode=0o755)
-    for name in ("work", "logs", "state", "evidence"):
+    for name in ("work", "state", "evidence"):
         path = root / name
         path.mkdir(mode=0o700)
         os.chown(path, account.pw_uid, account.pw_gid)
+    if service:
+        provision_state(root / "state", account)
 
 
 def prepare_shared(root, source_root, user, revision):
@@ -98,7 +107,7 @@ def prepare_shared(root, source_root, user, revision):
     fixture = json.loads((source_root / "fixture.json").read_text())
     if fixture["source_revision"] != revision or fixture["execution_uid"] != account.pw_uid:
         raise ValueError("shared fixture selection changed")
-    create_root(root, account)
+    create_root(root, account, service=False)
     configuration(root, source_root / "runtimes" / fixture["runtime_id"], remote=True)
     fixture["catalog_root"] = str(source_root)
     write(root / "fixture.json", json.dumps(fixture, indent=2) + "\n")
@@ -115,7 +124,7 @@ def prepare(root, tools, user, revision, remote=False):
     account = pwd.getpwnam(user)
     if account.pw_uid == 0:
         raise ValueError("execution user must be non-root")
-    create_root(root, account)
+    create_root(root, account, service=False)
     stage = root / "staging"
     stage.mkdir(mode=0o755)
     (stage / "bin").mkdir(mode=0o755)

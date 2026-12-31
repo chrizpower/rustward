@@ -26,15 +26,17 @@ pub fn web_preview(args: impl Iterator<Item = OsString>) -> Result<(), String> {
 
 fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn std::error::Error>> {
     let stop = install_stop()?;
-    let root = tempfile::tempdir()?;
+    let root = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()?;
     let path = root.path();
-    for name in ["logs", "tasks", "schedules"] {
+    for name in ["state", "tasks", "schedules"] {
         fs::create_dir(path.join(name))?;
     }
-    fs::set_permissions(path.join("logs"), fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(path.join("state"), fs::Permissions::from_mode(0o700))?;
     fs::write(
         path.join("rustward.toml"),
-        "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+        "version=2\n[storage]\nstate_directory='state'\n",
     )?;
     for (id, label) in [
         ("ordinary", "Example task"),
@@ -68,8 +70,10 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
         "task='ordinary'\ncron='0 0 * * *'\n[inputs]\nname='scheduled'\n",
     )?;
     let config = config::load(path.join("rustward.toml"))?;
-    let output_root = WorkRoot::open(path.join("logs")).map_err(|error| format!("{error:?}"))?;
-    let db = path.join("state.db");
+    let db = config.service().storage.state_database();
+    Store::initialize(&db).map_err(state_error)?;
+    let output_root = WorkRoot::open(config.service().storage.log_directory())
+        .map_err(|error| format!("{error:?}"))?;
     let telemetry = pilot.then(Telemetry::stderr).transpose()?;
     let safety = telemetry
         .clone()
@@ -80,7 +84,7 @@ fn run_preview(port: u16, container: bool, pilot: bool) -> Result<(), Box<dyn st
     if pilot {
         let past = schedule::minute(admission::utc_ms().map_err(state_error)?) - 2 * 86_400_000;
         store
-            .activate_schedules(&config, &admission::schedule::matchers(&config), past)
+            .activate_schedules(&config, past)
             .map_err(state_error)?;
     }
     let mut service =

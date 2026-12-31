@@ -51,6 +51,7 @@ impl Supervisor for StopFake {
         self.stops
             .push((run.as_str().into(), expected.clone(), mode));
         if std::env::var_os("RUSTWARD_STOP_CRASH").is_some() {
+            let db = Connection::open(self.launch.path.with_extension("events")).unwrap();
             db.execute_batch("CREATE TABLE IF NOT EXISTS synthetic_stops(run_id TEXT)")
                 .unwrap();
             db.execute("INSERT INTO synthetic_stops VALUES(?1)", [run.as_str()])
@@ -455,16 +456,16 @@ fn process_exit_during_stop_keeps_result_slot_and_admission() {
     );
     assert_eq!(recovered.finish(&id, 0), Err(Error::InvalidTransition));
     assert_eq!(
-        fixture
-            .db()
+        Connection::open(fixture.path.with_extension("events"))
+            .unwrap()
             .query_row("SELECT count(*) FROM synthetic_stops", [], |r| r
                 .get::<_, i64>(0))
             .unwrap(),
         1
     );
     assert_eq!(
-        fixture
-            .db()
+        Connection::open(fixture.path.with_extension("events"))
+            .unwrap()
             .query_row("SELECT count(*) FROM synthetic_starts", [], |r| r
                 .get::<_, i64>(0))
             .unwrap(),
@@ -526,37 +527,6 @@ fn failed_observation_write_keeps_identity_for_emergency_stopping() {
     fake.observation = Observation::Missing;
     session.poll(&mut fake, Instant::now()).unwrap();
     assert_eq!(fake.stops[0].1, identity());
-}
-
-#[test]
-fn legacy_queued_snapshot_keeps_no_timeout_and_thirty_second_grace_period() {
-    let mut fixture = Fixture::new();
-    let (_, id) = fixture.admit();
-    let db = fixture.db();
-    let bytes: Vec<u8> = db
-        .query_row("SELECT task_snapshot FROM runs", [], |r| r.get(0))
-        .unwrap();
-    let mut legacy: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    legacy.as_object_mut().unwrap().remove("timeout_seconds");
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("cleanup_grace_seconds");
-    db.execute(
-        "UPDATE runs SET task_snapshot=?1",
-        [serde_json::to_vec(&legacy).unwrap()],
-    )
-    .unwrap();
-    let mut session = fixture.session(Limits::default());
-    let permit = claim(&mut session);
-    assert_eq!(permit.launch().cleanup_grace, Duration::from_secs(30));
-    let mut fake = StopFake::new(&fixture.path);
-    launch(&mut session, permit, &mut fake);
-    session
-        .poll(&mut fake, Instant::now() + Duration::from_secs(7200))
-        .unwrap();
-    assert!(fake.stops.is_empty());
-    assert_eq!(session.run_state(&id).unwrap().unwrap().result, None);
 }
 
 #[path = "stopping/retries.rs"]

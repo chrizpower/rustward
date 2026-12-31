@@ -35,8 +35,7 @@ fn configuration_requires_a_proxy_and_does_not_echo_invalid_values() {
         fs::create_dir(root.path().join(name)).unwrap();
     }
     let path = root.path().join("rustward.toml");
-    let settings =
-        "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n[telemetry]\n";
+    let settings = "version=2\n[storage]\nstate_directory='state'\n[telemetry]\n";
     let open = || {
         let options = Options {
             config: path.clone(),
@@ -61,7 +60,7 @@ fn configuration_requires_a_proxy_and_does_not_echo_invalid_values() {
     };
     fs::write(&path, format!("{settings}metrics = true\n")).unwrap();
     assert_eq!(open(), "Metrics require a private web proxy");
-    assert!(!root.path().join("state.db").exists());
+    assert!(!root.path().join("state/state.db").exists());
     fs::write(&path, format!("{settings}metrics = 'synthetic secret'\n")).unwrap();
     assert_eq!(open(), "Invalid configuration");
 }

@@ -1,15 +1,15 @@
 use super::*;
-use crate::admission::{schedule::matchers, utc_ms};
+use crate::admission::utc_ms;
 use crate::config::Config;
 
 fn data() -> (tempfile::TempDir, Config, Store) {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::installation::tests::private_directory();
     let path = root.path();
     std::fs::create_dir(path.join("tasks")).unwrap();
     std::fs::create_dir(path.join("schedules")).unwrap();
     std::fs::write(
         path.join("rustward.toml"),
-        "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+        "version=2\n[storage]\nstate_directory='state'\n",
     )
     .unwrap();
     for i in 0..26 {
@@ -24,24 +24,23 @@ fn data() -> (tempfile::TempDir, Config, Store) {
         .unwrap();
     }
     let config = config::load(path.join("rustward.toml")).unwrap();
-    let mut store = Store::open(path.join("state.db")).unwrap();
+    let mut store = Store::initialize(path.join("state.db")).unwrap();
     let now = utc_ms().unwrap();
-    store
-        .activate_schedules(&config, &matchers(&config), now - 60_000)
-        .unwrap();
+    store.activate_schedules(&config, now - 60_000).unwrap();
     store.perform(|db| {
         db.execute_batch(r#"
+        INSERT INTO task_revisions VALUES(zeroblob(32),'t01','{"version":1,"value":{}}'),(CAST(zeroblob(31)||X'01' AS BLOB),'t02','{"version":1,"value":{}}');
         WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<30)
-        INSERT INTO runs(sequence,run_id,task_id,task_snapshot,task_revision,config_revision,
+        INSERT INTO runs(sequence,run_id,task_id,task_label,task_revision,config_revision,
             submitted_inputs,arguments,runtime_id,admitted_at,phase,result,dispatched,dispatched_at,completed_at)
         SELECT n, printf('%064x',n), CASE WHEN n<4 THEN 't01' ELSE 't02' END,
-            CAST('{"label":"Retained label État"}' AS BLOB), X'00', X'00','{}','[]','runtime',n,
+            'Retained label État', CASE WHEN n<4 THEN zeroblob(32) ELSE CAST(zeroblob(31)||X'01' AS BLOB) END, zeroblob(32),'{"version":1,"value":{}}','{"version":1,"value":[]}','runtime',n,
             CASE WHEN n<4 THEN 'completed' WHEN n=4 THEN 'running' ELSE 'queued' END,
             CASE n WHEN 1 THEN 'failure' WHEN 2 THEN 'interruption' WHEN 3 THEN 'timeout' END,
             n<=4,CASE WHEN n<=4 THEN n+1 END,CASE WHEN n<4 THEN 100+n*10 END FROM numbers;
         INSERT INTO launches(run_id,start_state,cleanup_confirmed,review_required,log_bytes)
             VALUES(printf('%064x',2),'uncertain',1,1,0);
-        INSERT INTO occurrences VALUES('s01',100,X'00','admitted',printf('%064x',1));
+        INSERT INTO occurrences VALUES('s01',100,zeroblob(32),'admitted',printf('%064x',1));
         "#).unwrap();
         Ok(())
     }).unwrap();
@@ -138,9 +137,7 @@ fn invalid_pages_do_not_close_the_store() {
 #[test]
 fn task_pages_use_the_last_admitted_run_even_when_it_has_no_result() {
     let (_root, config, mut store) = data();
-    let schedules = matchers(&config);
-    let mut list =
-        |filters| page::tasks(&mut store, &config, &schedules, "", request(filters)).unwrap();
+    let mut list = |filters| page::tasks(&mut store, &config, "", request(filters)).unwrap();
     let all = list(json!({"sort":"last","desc":true}));
     assert_eq!(all["total"], 26);
     assert_eq!(all["items"][0]["last_run"]["sequence"], 30);
@@ -167,7 +164,7 @@ fn schedule_filters_distinguish_individual_pauses_skips_and_recent_missed_occurr
     store
         .perform(|db| {
             db.execute(
-                "INSERT INTO occurrences VALUES('s00',?1,X'00','paused',NULL)",
+                "INSERT INTO occurrences VALUES('s00',?1,zeroblob(32),'paused',NULL)",
                 [now],
             )
             .unwrap();
@@ -181,10 +178,8 @@ fn schedule_filters_distinguish_individual_pauses_skips_and_recent_missed_occurr
             Ok(())
         })
         .unwrap();
-    let schedules = matchers(&config);
-    let mut list = |filters| {
-        page::schedules(&mut store, &config, &schedules, "", None, request(filters)).unwrap()
-    };
+    let mut list =
+        |filters| page::schedules(&mut store, &config, "", None, request(filters)).unwrap();
     assert_eq!(list(json!({"state":"enabled","q":"REPORT"}))["total"], 25);
     assert_eq!(list(json!({"state":"paused"}))["total"], 1);
     let skipped = list(json!({"state":"skipped","task":"t01","sort":"last"}));
@@ -200,8 +195,7 @@ fn schedule_filters_distinguish_individual_pauses_skips_and_recent_missed_occurr
     );
     assert_eq!(list(json!({"until_ms":now}))["total"], 0);
     assert_eq!(list(json!({"offset":25}))["items"][0]["id"], "s25");
-    let legacy =
-        page::schedules(&mut store, &config, &schedules, "s23", Some("t01"), None).unwrap();
+    let legacy = page::schedules(&mut store, &config, "s23", Some("t01"), None).unwrap();
     assert_eq!(legacy.as_array().unwrap().len(), 2);
     assert!(legacy[0].get("gap").is_none());
 }

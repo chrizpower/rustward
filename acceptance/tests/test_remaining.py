@@ -55,7 +55,6 @@ class RemainingTests(unittest.TestCase):
     def test_storage_fault_mount_is_limited_to_the_case_logs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'logs').mkdir()
             account = SimpleNamespace(pw_uid=1000, pw_gid=1000)
             with patch.object(scenario_inside, 'checked') as mount:
                 scenario_inside.prepare_storage(root, account)

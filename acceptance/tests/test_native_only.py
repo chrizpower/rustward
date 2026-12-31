@@ -38,6 +38,9 @@ class NativeOnlyTests(unittest.TestCase):
                 runtime, _ = native_only.prepare(root, tools, pwd.getpwuid(os.getuid()))
             service = tomllib.loads((root / "rustward.toml").read_text())
             self.assertEqual(service["execution"]["supervisor"], "native")
+            marker = root / "state/new-installation"
+            self.assertEqual(marker.read_bytes(), b"/state\n")
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
             tasks = root / "tasks"
             ordinary = tomllib.loads((tasks / "ordinary.toml").read_text())
             protected = tomllib.loads((tasks / "protected.toml").read_text())

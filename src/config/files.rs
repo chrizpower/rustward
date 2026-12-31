@@ -4,7 +4,12 @@ use rustix::fs::{CWD, Dir, Mode, OFlags};
 #[cfg(target_os = "linux")]
 use rustix::fs::{ResolveFlags, openat2};
 
-use super::{Config, Schedule, Service, TaskDefinition, valid_id, validate_tasks};
+#[cfg(target_os = "linux")]
+use crate::installation::separate_directories;
+
+use super::{
+    Config, Schedule, Service, TaskDefinition, service::normalized_path, valid_id, validate_tasks,
+};
 
 const FILE_BYTES: u64 = 1024 * 1024;
 const SET_BYTES: usize = 16 * 1024 * 1024;
@@ -23,10 +28,10 @@ struct Candidate {
     bytes: usize,
 }
 
-/// Load a complete version 2 configuration. Keep the files unchanged during
-/// loading. Two matching reads detect observed edits, but are not a filesystem snapshot.
 pub(crate) const SERVICE_FILENAME_ERROR: &str = "service file must be named rustward.toml";
 
+/// Load a complete version 2 configuration. Keep the files unchanged during
+/// loading. Two matching reads detect observed edits, but are not a filesystem snapshot.
 pub fn load(path: impl AsRef<Path>) -> Result<Config, String> {
     load_checked(path.as_ref(), || {})
 }
@@ -38,12 +43,13 @@ fn load_checked(path: &Path, between_reads: impl FnOnce()) -> Result<Config, Str
     let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
     let parent = absolute.parent().unwrap();
     let directory = open(CWD, parent)?;
-    let first = collect(&directory, parent)?;
+    let base = normalized_path(parent);
+    let first = collect(&directory, &base)?;
     between_reads();
-    if first != collect(&directory, parent)? {
+    if first != collect(&directory, &base)? {
         return Err("configuration changed during loading; keep files unchanged and retry".into());
     }
-    let service = Service::parse(&first.service, absolute.parent().unwrap())?;
+    let service = Service::parse(&first.service, &base)?;
     let tasks = first
         .tasks
         .into_iter()
@@ -63,27 +69,45 @@ fn load_checked(path: &Path, between_reads: impl FnOnce()) -> Result<Config, Str
         .collect::<Result<Vec<_>, String>>()?;
     validate_tasks(&tasks)?;
     service.credentials.validate(&tasks)?;
-    let mut config = Config {
-        tasks,
-        schedules: Vec::new(),
-        service,
-    };
+    let mut schedules = Vec::new();
     for (id, source) in first.schedules {
         let mut schedule: Schedule =
             toml::from_str(&source).map_err(|e| format!("schedule {id}: {e}"))?;
         schedule.id = id;
         schedule.validate_cron()?;
-        config
-            .arguments(&schedule.task, &schedule.inputs)
+        let task = tasks
+            .binary_search_by_key(&schedule.task.as_str(), |task| task.id.as_str())
+            .map_err(|_| {
+                format!(
+                    "schedule {}: task {}: unknown task ID",
+                    schedule.id, schedule.task
+                )
+            })?;
+        tasks[task]
+            .validate_submitted_inputs(&schedule.inputs)
             .map_err(|e| format!("schedule {}: {e}", schedule.id))?;
-        config.schedules.push(schedule);
+        schedules.push(schedule);
     }
-    Ok(config)
+    let revisions = super::revisions::Revisions::new(&tasks, &schedules);
+    Ok(Config {
+        tasks,
+        schedules,
+        service,
+        revisions,
+    })
 }
 
 fn open(parent: impl AsFd, path: &Path) -> Result<File, String> {
-    // Reject symlinks in every path component during the open.
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    open_without_symlinks(parent, path, OFlags::RDONLY | OFlags::NONBLOCK)
+        .map_err(|e| format!("cannot open {} without symlinks: {e}", path.display()))
+}
+
+fn open_without_symlinks(
+    parent: impl AsFd,
+    path: &Path,
+    flags: OFlags,
+) -> rustix::io::Result<File> {
+    let flags = flags | OFlags::CLOEXEC;
     #[cfg(target_os = "linux")]
     let file = openat2(
         parent,
@@ -95,7 +119,28 @@ fn open(parent: impl AsFd, path: &Path) -> Result<File, String> {
     #[cfg(target_os = "macos")]
     let file = rustix::fs::openat(parent, path, flags | OFlags::NOFOLLOW_ANY, Mode::empty());
     file.map(File::from)
-        .map_err(|e| format!("cannot open {} without symlinks: {e}", path.display()))
+}
+
+fn state_directory(path: &Path) -> Result<Option<File>, String> {
+    #[cfg(target_os = "linux")]
+    let flags = OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let flags = OFlags::RDONLY;
+    match open_without_symlinks(CWD, path, flags | OFlags::DIRECTORY) {
+        Ok(file) => Ok(Some(file)),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::ACCESS) => Ok(None),
+        Err(e) => Err(format!(
+            "Cannot verify the application-state directory without symlinks: {e}"
+        )),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn separate_directories(state: &File, directory: &File) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let a = state.metadata()?;
+    let b = directory.metadata()?;
+    Ok(a.dev() != b.dev() || a.ino() != b.ino())
 }
 
 fn read(file: File, label: &str, total: &mut usize) -> Result<String, String> {
@@ -121,6 +166,7 @@ fn collect(directory: &File, parent: &Path) -> Result<Candidate, String> {
         &mut candidate.bytes,
     )?;
     let service = Service::parse(&candidate.service, parent)?;
+    let state = state_directory(&service.storage.state_directory)?;
     for (scope, root) in [
         ("tasks", &service.definitions.tasks),
         ("schedules", &service.definitions.schedules),
@@ -145,7 +191,7 @@ fn collect(directory: &File, parent: &Path) -> Result<Candidate, String> {
             }
             _ => open(CWD, root)?,
         };
-        walk(root, "", scope, 0, &mut candidate)?;
+        walk(root, state.as_ref(), "", scope, 0, &mut candidate)?;
     }
     candidate.folders.sort();
     Ok(candidate)
@@ -153,11 +199,19 @@ fn collect(directory: &File, parent: &Path) -> Result<Candidate, String> {
 
 fn walk(
     directory: File,
+    state: Option<&File>,
     prefix: &str,
     scope: &str,
     depth: usize,
     candidate: &mut Candidate,
 ) -> Result<(), String> {
+    if let Some(state) = state
+        && !separate_directories(state, &directory).map_err(|e| e.to_string())?
+    {
+        return Err(format!(
+            "Keep definitions.{scope} and application state in distinct directories on one mount or on separate filesystems"
+        ));
+    }
     if !directory.metadata().map_err(|e| e.to_string())?.is_dir() {
         return Err(format!("{scope}/{prefix}: expected a directory"));
     }
@@ -186,7 +240,14 @@ fn walk(
                 return Err("configuration folder depth limit exceeded".into());
             }
             candidate.folders.push(format!("{scope}/{relative}"));
-            walk(file, &format!("{relative}/"), scope, depth + 1, candidate)?;
+            walk(
+                file,
+                state,
+                &format!("{relative}/"),
+                scope,
+                depth + 1,
+                candidate,
+            )?;
         } else {
             let stem = name
                 .strip_suffix(".toml")

@@ -14,8 +14,7 @@ pub use preview::web_preview;
 
 use std::{
     ffi::OsString,
-    fs, io,
-    os::unix::fs::MetadataExt,
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -26,6 +25,8 @@ use std::{
 
 use rustix::process::{Signal, geteuid};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::fs;
 
 use crate::{
     admission::{self, Store},
@@ -96,7 +97,7 @@ impl Options {
                 .map_err(|error| format!("host catalog: {error:?}"))?,
             work: WorkRoot::open(&self.work_directory)
                 .map_err(|error| format!("work root: {error:?}"))?,
-            logs: WorkRoot::open(&config.service().storage.log_directory)
+            logs: WorkRoot::open(config.service().storage.log_directory())
                 .map_err(|error| format!("output root: {error:?}"))?,
         };
         let runtime = roots
@@ -182,8 +183,23 @@ fn open<S: Supervisor + Clone + Send + 'static>(
     if settings.telemetry.metrics && options.web.is_none() {
         return Err("Metrics require a private web proxy".to_owned());
     }
-    let path = &settings.storage.state_database;
-    check_database(path)?;
+    let root = &settings.storage.state_directory;
+    for outside in [
+        &options.work_directory,
+        &options.runtime_catalog,
+        &options.host_catalog,
+        &options.runtime_catalog.with_file_name("task-repositories"),
+        &options
+            .runtime_catalog
+            .with_file_name("python-environments"),
+    ] {
+        settings
+            .storage
+            .check_separate("work and catalogs", outside)?;
+    }
+    crate::installation::check_work(root, &options.work_directory)?;
+    let owner = crate::installation::prepare(root)?;
+    let path = &settings.storage.state_database();
     crate::dispatch::owner::check_path(path, settings.execution.supervisor).map_err(state_error)?;
     let roots = options.roots(&config, protection)?;
     if settings.telemetry.metrics {
@@ -204,17 +220,17 @@ fn open<S: Supervisor + Clone + Send + 'static>(
                 .transpose()?,
         )
         .map_err(|error| format!("Email worker: {error}"))?;
-    let safety = Safety::observed(telemetry.clone());
+    let safety = Safety::observed(telemetry.clone()).prepared(owner);
     let mut controller = open_controller(path, roots, limits, settings, safety.clone())?;
     controller.checkout_pressure(crate::repository::Pressure {
         high: settings.limits.checkout_cleanup_start_percent,
         low: settings.limits.checkout_cleanup_stop_percent,
     });
-    let store = Store::open_with_safety(path, safety.clone()).map_err(state_error)?;
+    let store = Store::open_for_owner(path, safety.clone()).map_err(state_error)?;
     let web = options
         .web
         .map(|options| {
-            let output_root = WorkRoot::open(&settings.storage.log_directory)
+            let output_root = WorkRoot::open(settings.storage.log_directory())
                 .map_err(|error| format!("web output root: {error:?}"))?;
             let metrics = settings.telemetry.metrics.then(|| telemetry.clone());
             web::Web::bind(options, output_root, metrics)
@@ -265,19 +281,10 @@ fn run<S: Supervisor + Clone + Send + 'static>(
     }
 }
 
-fn check_database(path: &Path) -> Result<(), String> {
-    let directory = path.parent().ok_or("missing state directory")?;
-    WorkRoot::open(directory).map_err(|error| format!("state directory: {error:?}"))?;
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && meta.uid() == geteuid().as_raw() && meta.nlink() == 1 => {
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        _ => Err("invalid state database file".into()),
-    }
-}
-
 fn state_error(error: admission::Error) -> String {
+    if let admission::Error::RestoreRefused(message) = error {
+        return message.to_owned();
+    }
     if let admission::Error::RecoveryRequires(kind) = error {
         return format!(
             "Restart with supervisor {} to recover unfinished runs, then retry",
@@ -290,7 +297,6 @@ fn state_error(error: admission::Error) -> String {
 struct Service<S: Supervisor + Clone + Send + 'static> {
     config: Config,
     config_path: Option<PathBuf>,
-    matchers: Vec<(croner::Cron, Vec<u8>)>,
     clock: schedule::Clock,
     next_retention: Instant,
     runtime_id: String,
@@ -314,8 +320,7 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
     ) -> Result<Self, admission::Error> {
         store.set_queue_limit(config.service().limits.queued_runs)?;
         let now = schedule::minute(admission::utc_ms()?);
-        let matchers = admission::schedule::matchers(&config);
-        store.activate_schedules(&config, &matchers, now)?;
+        store.activate_schedules(&config, now)?;
         let paused =
             crate::dispatch::owner::activate(&mut store, config.service().execution.supervisor)?;
         if let Some(telemetry) = safety.telemetry() {
@@ -324,7 +329,6 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
         Ok(Self {
             config,
             config_path: None,
-            matchers,
             clock: schedule::Clock::new(now),
             next_retention: Instant::now(),
             runtime_id,
@@ -472,7 +476,7 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
     }
 
     fn evaluate_schedules(&mut self) -> Result<(), admission::Error> {
-        if self.matchers.is_empty() {
+        if self.config.schedules().is_empty() {
             return Ok(());
         }
         self.evaluate_schedules_at(admission::utc_ms()?, Instant::now())
@@ -484,13 +488,8 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
         monotonic: Instant,
     ) -> Result<(), admission::Error> {
         if let Some((minute, changed)) = self.clock.sample(wall, monotonic) {
-            self.store.evaluate_schedules(
-                &self.config,
-                &self.matchers,
-                &self.runtime_id,
-                minute,
-                changed,
-            )?;
+            self.store
+                .evaluate_schedules(&self.config, &self.runtime_id, minute, changed)?;
             self.clock.evaluated(minute);
         }
         Ok(())
@@ -528,14 +527,12 @@ impl<S: Supervisor + Clone + Send + 'static> Service<S> {
             );
             return Err(Error::InvalidConfiguration);
         }
-        let matchers = admission::schedule::matchers(&candidate);
         let now = schedule::minute(admission::utc_ms()?);
-        self.store.activate_schedules(&candidate, &matchers, now)?;
+        self.store.activate_schedules(&candidate, now)?;
         let result =
             json!({"tasks":candidate.task_count(),"schedules":candidate.schedules().len()});
         self.config = candidate;
         self.event(Event::new("configuration_accepted", "configuration").reason("reload"));
-        self.matchers = matchers;
         self.clock = schedule::Clock::new(now);
         Ok(result)
     }

@@ -1,21 +1,21 @@
 use std::{
     collections::BTreeMap,
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use hmac::{Hmac, KeyInit, Mac};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use toml::Value;
 
 use crate::config::Config;
 
-#[cfg(target_os = "linux")]
-pub(crate) mod credential;
+pub(crate) mod documents;
 #[cfg(target_os = "linux")]
 pub(crate) mod maintenance;
 mod manual;
+#[cfg(any(target_os = "linux", test))]
 pub(crate) mod schedule;
 mod schema;
 
@@ -49,6 +49,8 @@ pub enum Error {
     InvalidLimits,
     OwnerBusy,
     RecoveryRequires(crate::config::SupervisorKind),
+    #[cfg(target_os = "linux")]
+    RestoreRefused(&'static str),
     InvalidReview,
     ReviewChanged,
     NotCompleted,
@@ -152,13 +154,6 @@ pub(crate) fn storage(error: rusqlite::Error) -> Error {
     }
 }
 
-fn revision(prefix: &[u8], bytes: &[u8]) -> Vec<u8> {
-    let mut hash = Sha256::new();
-    hash.update(prefix);
-    hash.update(bytes);
-    hash.finalize().to_vec()
-}
-
 fn put_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), Error> {
     if bytes.len() + 8 + text.len() > 65536 {
         return Err(Error::TooLarge);
@@ -236,143 +231,60 @@ impl Store {
         result
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_for_owner(
+        path: &Path,
+        safety: crate::safety::Safety,
+    ) -> Result<Self, Error> {
+        let mut store = Self::open_maintenance(path).inspect_err(|e| {
+            if *e == Error::Storage {
+                safety.state_failed();
+            }
+        })?;
+        store.safety = safety;
+        Ok(store)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn verify_recovery(
+        db: &Connection,
+        visit: impl FnMut(&str, &crate::config::TaskDefinition) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        schema::verify_records_with(db, false, visit)
+    }
+
+    #[doc(hidden)]
+    pub fn initialize(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let path = path.as_ref();
+        #[cfg(target_os = "linux")]
+        crate::installation::initialize_fixture(path)?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            use std::{fs::File, io::Write, os::unix::fs::OpenOptionsExt};
+            let id = random_bytes()?;
+            File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path.with_extension("installation"))
+                .and_then(|mut file| file.write_all(&id))
+                .map_err(|_| Error::Storage)?;
+            Self::create_bound(path, &id)?;
+        }
+        Self::open(path)
+    }
+
     fn open_inner(path: &Path, safety: crate::safety::Safety) -> Result<Self, Error> {
-        if path.as_os_str().is_empty() || path == Path::new(":memory:") {
-            return Err(Error::Storage);
-        }
-        let mut connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(storage)?;
-        connection
-            .busy_timeout(Duration::from_secs(5))
-            .map_err(storage)?;
-        connection
-            .pragma_update(None, "journal_mode", "DELETE")
-            .map_err(storage)?;
-        connection
-            .pragma_update(None, "synchronous", "FULL")
-            .map_err(storage)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage)?;
-        let version: i64 = transaction
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(storage)?;
-        if version == 0 {
-            transaction.execute_batch(
-                "CREATE TABLE issuer (id INTEGER PRIMARY KEY CHECK(id=1), generation BLOB NOT NULL, secret BLOB NOT NULL,
-                 queue_limit INTEGER NOT NULL CHECK(queue_limit>=0), closed INTEGER NOT NULL);
-                 CREATE TABLE runs (sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL UNIQUE,
-                 task_id TEXT NOT NULL, task_snapshot BLOB NOT NULL, task_revision BLOB NOT NULL,
-                 config_revision BLOB NOT NULL, submitted_inputs TEXT NOT NULL, arguments TEXT NOT NULL,
-                 runtime_id TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase='queued'));
-                 CREATE TABLE admissions (request_key TEXT PRIMARY KEY, fingerprint BLOB NOT NULL, run_id TEXT NOT NULL UNIQUE);
-                 PRAGMA user_version=1;"
-            ).map_err(storage)?;
-            transaction
-                .execute(
-                    "INSERT INTO issuer VALUES (1, ?1, ?2, 100, 0)",
-                    params![random_bytes()?.as_slice(), random_bytes()?.as_slice()],
-                )
-                .map_err(storage)?;
-        } else if !(1..=14).contains(&version) {
-            return Err(Error::UnsupportedSchema);
-        }
-        if version == 0 || version == 1 {
-            transaction
-                .execute_batch(
-                    "CREATE TABLE runs_v2 (
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-                    run_id TEXT NOT NULL UNIQUE,
-                    task_id TEXT NOT NULL,
-                    task_snapshot BLOB NOT NULL,
-                    task_revision BLOB NOT NULL,
-                    config_revision BLOB NOT NULL,
-                    submitted_inputs TEXT NOT NULL,
-                    arguments TEXT NOT NULL,
-                    runtime_id TEXT NOT NULL,
-                    phase TEXT NOT NULL,
-                    result TEXT,
-                    CHECK ((phase='queued' AND result IS NULL) OR
-                           (phase='completed' AND result IS NOT NULL AND result='cancellation'))
-                 );
-                 INSERT INTO runs_v2 SELECT *, NULL FROM runs;
-                 INSERT INTO sqlite_sequence (name, seq)
-                    SELECT 'runs_v2', seq FROM sqlite_sequence WHERE name='runs'
-                    AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='runs_v2');
-                 UPDATE sqlite_sequence SET seq=max(seq, COALESCE(
-                    (SELECT seq FROM sqlite_sequence WHERE name='runs'), 0))
-                    WHERE name='runs_v2';
-                 DROP TABLE runs;
-                 ALTER TABLE runs_v2 RENAME TO runs;
-                 PRAGMA user_version=2;",
-                )
-                .map_err(storage)?;
-        }
-        if version < 3 {
-            schema::migrate(&transaction)?;
-        }
-        if version < 4 {
-            schema::migrate_stopping(&transaction)?;
-        }
-        if version < 5 {
-            schema::migrate_review(&transaction)?;
-        }
-        if version < 6 {
-            schema::migrate_runtime(&transaction)?;
-        }
-        if version < 7 {
-            schema::migrate_controller(&transaction)?;
-        }
-        if version < 8 {
-            schedule::migrate(&transaction)?;
-        }
-        if version < 9 {
-            schema::migrate_maintenance(&transaction)?;
-        }
-        if version < 10 {
-            schema::migrate_admission_time(&transaction)?;
-        }
-        if version < 11 {
-            transaction
-                .execute_batch(
-                    "ALTER TABLE runs ADD COLUMN repository_policy TEXT;
-                ALTER TABLE launches ADD COLUMN repository_commit TEXT;
-                ALTER TABLE launches ADD COLUMN repository_manifest TEXT;
-                ALTER TABLE launches ADD COLUMN repository_failure TEXT;
-                PRAGMA user_version=11;",
-                )
-                .map_err(storage)?;
-        }
-        if version < 12 {
-            transaction
-                .execute_batch(
-                    "ALTER TABLE launches ADD COLUMN python_environment_version TEXT;
-                 PRAGMA user_version=12;",
-                )
-                .map_err(storage)?;
-        }
-        if version < 13 {
-            transaction
-                .execute_batch(
-                    "ALTER TABLE launches ADD COLUMN repository_diagnostic TEXT;
-                PRAGMA user_version=13;",
-                )
-                .map_err(storage)?;
-        }
-        if version < 14 {
-            schema::supervisor(&transaction)?;
-        }
-        transaction.commit().map_err(storage)?;
-        Ok(Self {
-            connection,
-            failed: false,
-            safety,
-        })
+        #[cfg(target_os = "linux")]
+        let id = crate::installation::identity(path)?;
+        #[cfg(not(target_os = "linux"))]
+        let id: [u8; 32] = std::fs::read(path.with_extension("installation"))
+            .map_err(|_| Error::Storage)?
+            .try_into()
+            .map_err(|_| Error::Storage)?;
+        let mut store = Self::open_bound(path, &id)?;
+        store.safety = safety;
+        Ok(store)
     }
 
     pub(crate) fn perform<T>(
@@ -427,20 +339,53 @@ impl Store {
         })
     }
 
-    pub fn set_queue_limit(&mut self, limit: u32) -> Result<(), Error> {
-        self.perform(|connection| {
-            connection
-                .execute("UPDATE issuer SET queue_limit=?1 WHERE id=1", [limit])
+    pub(crate) fn write<T>(
+        &mut self,
+        operation: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.perform(|db| {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(storage)?;
+            let result = operation(&tx)?;
+            tx.commit().map_err(storage)?;
+            Ok(result)
+        })
+    }
+
+    pub fn set_queue_limit(&mut self, limit: u32) -> Result<(), Error> {
+        self.write(|tx| {
+            if tx
+                .execute("UPDATE issuer SET queue_limit=?1 WHERE id=1", [limit])
+                .map_err(storage)?
+                != 1
+            {
+                return Err(Error::Storage);
+            }
             Ok(())
         })
     }
 
     pub fn set_closed(&mut self, closed: bool) -> Result<(), Error> {
-        self.perform(|connection| {
-            connection
+        self.write(|tx| {
+            if !closed
+                && !tx
+                    .query_row(
+                        "SELECT phase='released' FROM restore_control WHERE id=1",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(storage)?
+            {
+                return Err(Error::Closed);
+            }
+            if tx
                 .execute("UPDATE issuer SET closed=?1 WHERE id=1", [closed])
-                .map_err(storage)?;
+                .map_err(storage)?
+                != 1
+            {
+                return Err(Error::Storage);
+            }
             Ok(())
         })
     }
@@ -518,11 +463,14 @@ fn insert_run(
         return Err(Error::InvalidRuntime);
     }
     let arguments = config
-        .arguments(task_id, submitted_inputs)
-        .map_err(|_| Error::InvalidInputs)?;
-    let (task_snapshot, definitions_snapshot) = config.admission_snapshot(task_id);
-    let arguments = serde_json::to_string(&arguments).unwrap();
-    if task_snapshot.len() + arguments.len() > 1024 * 1024 {
+        .bounded_arguments(task_id, submitted_inputs, documents::LIMIT)
+        .map_err(|_| Error::InvalidInputs)?
+        .ok_or(Error::TooLarge)?;
+    let (label, instructions, task_revision, config_revision) = config.admission_snapshot(task_id);
+    let arguments = documents::encode(arguments)?;
+    let inputs = documents::encode(submitted_inputs)?;
+    let definition = format!(r#"{{"version":1,"value":{instructions}}}"#);
+    if instructions.len() + label.len() + arguments.len() > documents::LIMIT {
         return Err(Error::TooLarge);
     }
     let count: u32 = transaction
@@ -535,19 +483,37 @@ fn insert_run(
     if count >= limit {
         return Err(Error::QueueFull);
     }
-    let run_id = hex::encode(random_bytes()?);
-    transaction.execute(
-        "INSERT INTO runs (run_id, task_id, task_snapshot, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase, admitted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)",
-        params![run_id, task_id, task_snapshot, revision(b"rustward-definition-v1", &task_snapshot), revision(b"rustward-configuration-v2", &definitions_snapshot), serde_json::to_string(submitted_inputs).unwrap(), arguments, runtime_id, utc_ms()?]
-    ).map_err(storage)?;
-    if let Some(policy) = config.repository_policy(task_id) {
-        transaction
-            .execute(
-                "UPDATE runs SET repository_policy=?1 WHERE run_id=?2",
-                params![policy, run_id],
+    let inserted = transaction
+        .execute(
+            "INSERT INTO task_revisions VALUES(?1,?2,?3) ON CONFLICT(task_revision) DO NOTHING",
+            params![task_revision, task_id, definition],
+        )
+        .map_err(storage)?;
+    if inserted == 0 {
+        let saved: String = transaction
+            .query_row(
+                "SELECT instructions FROM task_revisions WHERE task_revision=?1 AND task_id=?2",
+                params![task_revision, task_id],
+                |row| row.get(0),
             )
             .map_err(storage)?;
+        if saved != definition {
+            documents::unique(transaction, &saved)?;
+            if documents::decode::<serde_json::Value>(&saved)?
+                != documents::decode::<serde_json::Value>(&definition)?
+            {
+                return Err(Error::Storage);
+            }
+        }
+    }
+    let run_id = hex::encode(random_bytes()?);
+    let changed=transaction.execute(
+        "INSERT INTO runs (run_id,task_id,task_label,task_revision,config_revision,submitted_inputs,arguments,runtime_id,phase,admitted_at,repository_policy)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10)",
+        params![run_id,task_id,label,task_revision,config_revision,inputs,arguments,runtime_id,utc_ms()?,config.repository_policy(task_id)]
+    ).map_err(storage)?;
+    if changed != 1 {
+        return Err(Error::Storage);
     }
     Ok(run_id)
 }

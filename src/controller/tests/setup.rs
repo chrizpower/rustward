@@ -10,7 +10,7 @@ fn open_binds_distinct_roots_and_a_matching_non_root_account() {
         assert_eq!(current_user(), Err(ControllerError::Context));
         return;
     }
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::installation::tests::private_directory();
     let root = |name: &str| {
         let path = directory.path().join(name);
         fs::create_dir(&path).unwrap();
@@ -45,6 +45,7 @@ fn open_binds_distinct_roots_and_a_matching_non_root_account() {
     };
     assert!(matches!(open(uid + 1), Err(ControllerError::Context)));
     assert!(!db.exists());
+    Store::initialize(&db).unwrap();
     let mut controller = open(uid).unwrap();
     assert!(matches!(
         controller.start_next(),

@@ -6,6 +6,7 @@ from secrets import token_hex
 import subprocess
 import time
 
+import dual
 from pilot_alerts import stop
 from prepare import create_root
 from service_case import control, require, wait_for
@@ -14,10 +15,10 @@ from ssh_credentials import encrypt, scan
 
 def check_running_events(log, failed, pending, cancelled, denied):
     records = [json.loads(line) for line in log.read_text().splitlines() if line.startswith('{"timestamp_ms":')]
-    for identity in (failed, pending, cancelled, denied):
+    for identity in (failed, pending, cancelled, *denied):
         events = {record["event"] for record in records if record.get("run_id") == identity}
         require("dispatch_committed" in events, f"Missing dispatch event for {identity}")
-        if identity == denied:
+        if identity in denied:
             require("credential_access_denied" in events, "Missing credential denial event")
         if identity == cancelled:
             require("run_observed_running" in events, "Missing Running event for active program")
@@ -32,7 +33,10 @@ def run(root, tools, account, fixture, user_command):
     create_root(case, account)
     runtime = root / "runtimes" / fixture["runtime_id"]
     config = case / "rustward.toml"
-    config.write_text("version=2\n[storage]\nstate_database='state/state.db'\nlog_directory='logs'\n")
+    supervisor = fixture["supervisor"]
+    service_settings = f"version=2\n[execution]\nsupervisor='{supervisor}'\n[storage]\n"
+    settings = service_settings + "state_directory='state'\n"
+    config.write_text(settings)
     (case / "tasks").mkdir()
     (case / "schedules").mkdir()
     vault_file = case / "fixture.vault"
@@ -95,11 +99,13 @@ def run(root, tools, account, fixture, user_command):
 
     with ExitStack() as stack:
         log = stack.enter_context((case / "service.log").open("w"))
+        enter = stack.enter_context(dual.delegation(account, "credentials")) if supervisor == "native" else None
 
         def start():
-            process = subprocess.Popen(user_command(account, [executable, "serve", config, service,
+            args = user_command(account, [executable, "serve", config, service,
                 root / "runtimes", root / "hosts", case / "work", fixture["runtime_id"],
-                fixture["preparation_uid"]]), stdout=log, stderr=log)
+                fixture["preparation_uid"]])
+            process = subprocess.Popen(enter(args) if enter else args, stdout=log, stderr=log)
             stack.callback(stop, process)
             wait_for(lambda: request("service_status", startup=True), "Credential daemon startup deadline")
             return process
@@ -113,7 +119,6 @@ def run(root, tools, account, fixture, user_command):
         completed(queued, "Success")
         shared = policy.parent / ".shared" / source.name
         shared.parent.mkdir(exist_ok=True)
-        settings = config.read_text()
         definition = (case / "tasks/credential-probe.toml").read_text()
         for delivery in ("file", "stdin"):
             probe = definition.replace("delivery='file'", f"delivery='{delivery}'")
@@ -136,10 +141,12 @@ def run(root, tools, account, fixture, user_command):
         config.write_text(settings + f"[credentials.{name}]\ntasks=['shared-stdin']\n")
         request("reload")
         request("resume")
-        require(not (completed(denied, "Failure") / "started").exists(), "Revoked shared task started")
-        completed(admit("shared-stdin"), "Success")
-        shared.unlink()
-        (case / "tasks/shared-file.toml").unlink()
+        require(not completed(denied, "Failure").exists(), "Revoked shared run entered preparation")
+        later = admit("shared-stdin")
+        completed(later, "Success")
+        revisions = dual.rows(case, "SELECT task_revision,config_revision FROM runs WHERE task_id='shared-stdin'")
+        require(len(revisions) == 2 and revisions[0] == revisions[1],
+                "Rotation or an access list edit changed a revision")
         (case / "tasks/shared-stdin.toml").unlink()
         config.write_text(settings)
         request("reload")
@@ -186,7 +193,8 @@ def run(root, tools, account, fixture, user_command):
             subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=15)
             pending = admit()
             request("resume")
-            credential = Path(f"/run/user/{account.pw_uid}/rustward-credentials-{pending}/{name}")
+            credential = (Path("/run/rustward/credentials") / pending / name if enter else
+                          Path(f"/run/user/{account.pw_uid}/rustward-credentials-{pending}/{name}"))
             wait_for(credential.is_file, "Credential setup synchronization deadline")
             until = time.monotonic() + 1
             while True:
@@ -207,9 +215,11 @@ def run(root, tools, account, fixture, user_command):
             subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=15)
 
         task()
+        config.write_text(settings + f"[credentials.{name}]\ntasks=['shared-file']\n")
         request("reload")
         request("pause")
         queued = admit()
+        shared_queued = admit("shared-file")
         task(reference="revoked")
         request("reload")
         revoked_source = policy / "revoked.cred"
@@ -217,28 +227,35 @@ def run(root, tools, account, fixture, user_command):
         revoked = admit()
         request("shutdown")
         require(process.wait(timeout=30) == 0, "Credential daemon shutdown failed")
-        backup = case / "state/backup"
-        restored = case / "state/restored"
+        backup = case / "evidence/backup"
+        restored = case / "evidence/restored"
         state("backup", config, backup)
         state("restore", backup, restored)
         state("decide", restored, queued, "keep", "Synthetic credential probe is safe to run.")
+        state("decide", restored, shared_queued, "keep", "Check shared access after restore.")
         state("decide", restored, revoked, "keep", "Check revoked credential after restore.")
         revoked_source.unlink()
         state("release", restored)
-        config.write_text(f"version=2\n[storage]\nstate_database='{restored}/state.db'\n"
-                          f"log_directory='{restored}/logs'\n")
+        config.write_text(service_settings + f"state_directory='{restored}'\n")
+        (case / "tasks/shared-file.toml").write_text(definition)
         seal(rotate())
+        encrypt(account, shared, name, markers[-1])
         process = start()
         request("resume")
         completed(queued, "Success")
+        require(not completed(shared_queued, "Failure").exists(), "Revoked shared run entered preparation")
         require(not (completed(revoked, "Failure") / "started").exists(), "The program started after credential revocation on restore")
         request("shutdown")
         require(process.wait(timeout=30) == 0, "Restored credential daemon shutdown failed")
-    check_running_events(case / "service.log", failed, pending, cancelled, denied)
+        shared.unlink()
+    check_running_events(case / "service.log", failed, pending, cancelled, (denied, shared_queued))
+    require(all(row[1] == supervisor for row in dual.launches(case)), "Unexpected credential supervisor")
     for marker in markers:
         require(scan([case], marker)["status"] == "passed", "Synthetic password found in retained evidence")
     (root / "evidence/credentials.json").write_text(json.dumps({
         "status": "passed", "provider": fixture["credential_provider"], "physical_tpm": False,
+        "supervisor": supervisor, "shared_rotation": readers, "shared_after_rotation": later,
+        "denied_after_reload": denied, "denied_after_restore": shared_queued,
     }) + "\n")
 
 
@@ -279,7 +296,7 @@ def reject_remote_credentials(root, tools, account, fixture, user_command):
                 wait_for(lambda: request("status", run_id=identity)["phase"] == "Completed",
                          "SSH failure test completion deadline")
                 require(request("status", run_id=identity)["result"] == "Failure", "Expected playbook failure")
-                output_directory = case / "logs" / identity
+                output_directory = case / "state/output" / identity
                 output = (output_directory / "stdout.log").read_bytes() + (output_directory / "stderr.log").read_bytes()
                 require(expected in output.lower(), "Playbook failed for an unexpected reason")
                 directory = Path(f"/run/user/{account.pw_uid}/rustward-credentials-{identity}")

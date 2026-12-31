@@ -273,14 +273,14 @@ fn intent_and_reply_write_failures_preserve_recovery_evidence() {
 fn retained_snapshots_are_used_without_current_definitions() {
     let mut fixture = Fixture::new();
     let (key, run) = fixture.admit();
-    let original:(Vec<u8>,Vec<u8>,Vec<u8>)=fixture.db().query_row("SELECT task_snapshot,config_revision,fingerprint FROM runs JOIN admissions USING(run_id)",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    let original:(Vec<u8>,Vec<u8>,Vec<u8>)=fixture.db().query_row("SELECT task_snapshot,config_revision,fingerprint FROM run_details JOIN admissions USING(run_id)",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     let mut session = fixture.session(Limits::default());
     let permit = claim(&mut session);
     assert_eq!(permit.launch().run_id.as_str(), run);
     assert_eq!(permit.runtime_id(), "runtime-1");
     let mut fake = Fake::new(&fixture.path);
     start(&mut session, permit, &mut fake).unwrap();
-    let retained:(Vec<u8>,Vec<u8>,Vec<u8>)=fixture.db().query_row("SELECT task_snapshot,config_revision,fingerprint FROM runs JOIN admissions USING(run_id)",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    let retained:(Vec<u8>,Vec<u8>,Vec<u8>)=fixture.db().query_row("SELECT task_snapshot,config_revision,fingerprint FROM run_details JOIN admissions USING(run_id)",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_eq!(retained, original);
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("tasks")).unwrap();
@@ -327,8 +327,8 @@ fn process_exit_at_launch_boundaries_never_repeats_a_start() {
     for mode in ["before", "intent", "reply", "recorded"] {
         let mut fixture = Fixture::new();
         let (_, run) = fixture.admit();
-        fixture
-            .db()
+        Connection::open(fixture.path.with_extension("events"))
+            .unwrap()
             .execute_batch("CREATE TABLE synthetic_starts (run_id TEXT)")
             .unwrap();
         assert!(
@@ -354,8 +354,8 @@ fn process_exit_at_launch_boundaries_never_repeats_a_start() {
                 Some(RunResult::Interruption)
             );
         }
-        let starts: u32 = fixture
-            .db()
+        let starts: u32 = Connection::open(fixture.path.with_extension("events"))
+            .unwrap()
             .query_row("SELECT count(*) FROM synthetic_starts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(starts, u32::from(mode == "reply" || mode == "recorded"));
@@ -395,7 +395,7 @@ fn evidence_and_completion_failures_roll_back_and_close_the_handle() {
                 drop(session);
                 assert!(matches!(
                     Session::open(&fixture.path, Limits::default()),
-                    Err(Error::Storage)
+                    Err(Error::UnsupportedSchema)
                 ));
             } else {
                 let result = if operation == "finish" {
@@ -526,4 +526,39 @@ fn claim_uses_only_the_admitted_credential_name() {
         credential.source(),
         "/etc/rustward/credentials/synthetic-report/sample.cred"
     );
+}
+
+#[test]
+fn missing_oldest_definition_blocks_fifo_instead_of_skipping_the_run() {
+    let mut fixture = Fixture::new();
+    let (_, oldest) = fixture.admit();
+    let key = fixture.store.issue_key().unwrap();
+    let edited = common::validate(
+        &include_str!("../../examples/tasks/synthetic-report.toml").replace("--name", "--other"),
+    )
+    .unwrap();
+    fixture
+        .store
+        .admit(
+            &key,
+            &edited,
+            "synthetic-report",
+            &BTreeMap::from([("name".into(), "sample".into())]),
+            "runtime-1",
+        )
+        .unwrap();
+    let mut session = fixture.session(Limits::default());
+    let db = fixture.db();
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    assert_eq!(db.execute("DELETE FROM task_revisions WHERE task_revision=(SELECT task_revision FROM runs WHERE run_id=?1)",[oldest]).unwrap(),1);
+    assert!(matches!(session.claim_next(), Err(Error::Storage)));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runs WHERE phase='queued'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap(),
+        2
+    );
+    drop(session);
+    assert!(Session::open(&fixture.path, Limits::default()).is_err());
 }

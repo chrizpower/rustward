@@ -9,8 +9,6 @@ use std::{
 use crate::telemetry::Event;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-use serde::Deserialize;
-
 use crate::{
     admission::{Error, RunState, Store, storage, utc_ms},
     supervision::{Launch, Output, RunId, StartOutcome, Supervisor},
@@ -110,25 +108,6 @@ pub struct Session {
     pub(crate) checkouts: Arc<crate::repository::Protection>,
 }
 
-#[derive(Deserialize)]
-struct TaskSnapshot {
-    #[serde(default)]
-    id: String,
-    #[serde(flatten)]
-    credential: crate::admission::credential::Snapshot,
-    executable: String,
-    python_environment: Option<String>,
-    working_directory: Option<String>,
-    repository: Option<crate::config::Repository>,
-    #[serde(default)]
-    timeout_seconds: Option<u32>,
-    #[serde(default = "legacy_grace_period")]
-    cleanup_grace_seconds: u32,
-}
-fn legacy_grace_period() -> u32 {
-    30
-}
-
 impl Session {
     pub(crate) fn control_records(
         &mut self,
@@ -154,7 +133,7 @@ impl Session {
     }
 
     pub fn set_paused(&mut self, paused: bool) -> Result<(), Error> {
-        self.store.perform(|connection| {
+        self.store.write(|connection| {
             let changed = connection
                 .execute("UPDATE dispatch_control SET paused=?1 WHERE id=1", [paused])
                 .map_err(storage)?;
@@ -214,11 +193,13 @@ impl Session {
             if bytes_to_free > 0 && remove_output.is_none() {
                 return Ok(Claim::Blocked(Block::LogCapacity));
             }
-            type QueuedRun = (String, Vec<u8>, String, String, Option<String>);
-            let row: Option<QueuedRun> = transaction.query_row(
-                "SELECT run_id, task_snapshot, arguments, runtime_id,repository_policy FROM runs WHERE phase='queued' ORDER BY sequence LIMIT 1",
-                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?))).optional().map_err(storage)?;
-            let Some((run_id, snapshot_bytes, arguments, runtime_id,policy)) = row else { return Ok(Claim::Blocked(Block::Empty)); };
+            let row: Option<(String, String, Option<String>)> = transaction.query_row(
+                "SELECT run_id,runtime_id,repository_policy FROM runs WHERE phase='queued' ORDER BY sequence LIMIT 1",
+                [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(storage)?;
+            let Some((run_id, runtime_id,policy)) = row else {
+                return Ok(Claim::Blocked(Block::Empty));
+            };
+            let (task,arguments)=crate::admission::documents::verify_run(&transaction,&run_id)?;
             if let Some(remove_output) = remove_output
                 && bytes_to_free > 0
                 && !retention::reclaim(&transaction, bytes_to_free, remove_output)?
@@ -228,13 +209,11 @@ impl Session {
             if self.safety.failed() {
                 return Err(Error::Closed);
             }
-            let task: TaskSnapshot = serde_json::from_slice(&snapshot_bytes).map_err(|_| Error::Storage)?;
             let now = Instant::now();
-            let active = stopping::ActiveRun::new(now, task.timeout_seconds, task.cleanup_grace_seconds)?;
+            let active = stopping::ActiveRun::new(now, Some(task.timeout_seconds), task.cleanup_grace_seconds)?;
             let deadline = active.deadline;
             timing = Some((run_id.clone(), active));
-            let arguments: Vec<String> = serde_json::from_str(&arguments).map_err(|_| Error::Storage)?;
-            let (credential_file, pipe, credential_denied) = match task.credential.resolve()? {
+            let (credential_file, pipe, credential_denied) = match task.credential {
                 None => (None, None, false),
                 Some(credential) if credential.scope == crate::config::Scope::Shared
                     && !credentials.permits(&credential.name, &task.id) => (None, None, true),
@@ -310,7 +289,7 @@ impl Session {
             self.decide_stop(run_id, StopReason::Timeout)?;
             return Err(Error::Closed);
         }
-        self.store.perform(|connection| {
+        self.store.write(|connection| {
             let review: bool = connection
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM launches WHERE review_required=1)",
@@ -350,7 +329,7 @@ impl Session {
                 if !identity.valid() {
                     return Err(Error::Storage);
                 }
-                self.store.perform(|db| {
+                self.store.write(|db| {
                     let changed=db.execute("UPDATE launches SET invocation=?2,control_group=?3,start_possible=1 WHERE run_id=?1 AND start_possible=0 AND invocation IS NULL AND start_state='intent'", params![run_id,identity.invocation.as_slice(),identity.control_group]).map_err(storage)?;
                     if changed!=1 {return Err(Error::Storage);}
                     Ok(())
@@ -360,7 +339,7 @@ impl Session {
                     .ok_or(Error::InvalidTransition)?
                     .identity = Some(identity);
             } else {
-                self.store.perform(|db| {
+                self.store.write(|db| {
                     let changed=db.execute("UPDATE launches SET start_possible=1 WHERE run_id=?1 AND start_possible=0 AND start_state='intent'", [run_id]).map_err(storage)?;
                     if changed!=1 {return Err(Error::Storage);}
                     Ok(())

@@ -206,6 +206,14 @@ test('keyboard submission respects dispatch pause and shows the run in Queue', a
     await page.getByText('Submitted inputs', { exact: true }).click();
     await expect(page.locator('details pre').getByText(/"name":\s*"sample"/)).toBeVisible();
     await page.goBack();
+    await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
+    await expect(page.getByText('Dispatch paused. Queued runs will wait.', { exact: true })).toBeVisible();
+    const history = page.getByRole('table', { name: 'Run history' });
+    await expect(history.getByText('Queued', { exact: true })).toBeVisible();
+    await expect(history.getByText('Example task', { exact: true })).toBeVisible();
+    await history.getByRole('link', { name: /^View run / }).press('Enter');
+    await expect(page).toHaveURL(run);
+    await queue.press('Enter');
   }
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
@@ -289,8 +297,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('link', { name: 'Runs', exact: true }).press('Enter');
     await expect(page.getByRole('table', { name: 'Run history' }).getByText('Review required')).toBeVisible();
     await checkView('Runs');
+    await expect(page.getByRole('table', { name: 'Run history' })).toContainText('Run interruption example');
     await page.getByRole('link', { name: 'Review', exact: true }).press('Enter');
     await checkView('Review external work');
+    await expect(page.getByRole('main')).toContainText('Run interruption example');
     await page.getByText('Review evidence').click();
     await expect(page.locator('details time[title$=" UTC"]')).toHaveCount(2);
     await checkView('Review external work');

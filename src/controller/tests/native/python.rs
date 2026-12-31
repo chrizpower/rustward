@@ -111,7 +111,9 @@ fn dispatch_pins_the_shared_environment_across_activation_and_restart() {
     let config_path = root.join("rustward.toml");
     fs::write(
         &config_path,
-        format!("version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n[repository_sources]\nops='{policy}'\n"),
+        format!(
+            "version=2\n[storage]\nstate_directory='state'\n[repository_sources]\nops='{policy}'\n"
+        ),
     )
     .unwrap();
     for task in ["first", "second"] {

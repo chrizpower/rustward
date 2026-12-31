@@ -65,8 +65,9 @@ fn cleanup_progress_limits_reason_changes_and_reminders_per_run() {
 #[test]
 fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
     let (telemetry, records) = capture_records();
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::installation::tests::private_directory();
     let path = root.path().join("state.db");
+    Store::initialize(&path).unwrap();
     let mut store = Store::open_with_safety(&path, Safety::observed(telemetry.clone())).unwrap();
     telemetry.seed_queue(store.queue_depth());
     telemetry.state(0, State::Idle);
@@ -142,6 +143,7 @@ fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
     }
 
     drop(store);
+    db.execute_batch("DROP TRIGGER reject_insert").unwrap();
     let restarted = Telemetry::start(|_| Ok(())).unwrap();
     let mut store = Store::open_with_safety(&path, Safety::observed(restarted.clone())).unwrap();
     restarted.seed_queue(store.queue_depth());
@@ -164,26 +166,24 @@ fn admission_and_cancel_count_commits_only_and_leave_secrets_out() {
 #[test]
 fn schedule_counts_only_committed_occurrences_and_known_gaps() {
     let telemetry = Telemetry::start(|_| Ok(())).unwrap();
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::installation::tests::private_directory();
+    Store::initialize(root.path().join("db")).unwrap();
     let mut store =
         Store::open_with_safety(root.path().join("db"), Safety::observed(telemetry.clone()))
             .unwrap();
     telemetry.seed_queue(store.queue_depth());
     telemetry.state(0, State::Idle);
     let config = config::load("examples/rustward.toml").unwrap();
-    let matchers = admission::schedule::matchers(&config);
     let due = 2 * 60 * 60_000;
+    store.activate_schedules(&config, due - 60_000).unwrap();
     store
-        .activate_schedules(&config, &matchers, due - 60_000)
+        .evaluate_schedules(&config, "runtime", due, false)
         .unwrap();
     store
-        .evaluate_schedules(&config, &matchers, "runtime", due, false)
+        .evaluate_schedules(&config, "runtime", due, false)
         .unwrap();
     store
-        .evaluate_schedules(&config, &matchers, "runtime", due, false)
-        .unwrap();
-    store
-        .evaluate_schedules(&config, &matchers, "runtime", due + 120_000, true)
+        .evaluate_schedules(&config, "runtime", due + 120_000, true)
         .unwrap();
     assert!(
         telemetry
@@ -198,10 +198,10 @@ fn schedule_counts_only_committed_occurrences_and_known_gaps() {
     );
     let soon = due + 23 * 60 * 60_000;
     store
-        .evaluate_schedules(&config, &matchers, "runtime", soon, false)
+        .evaluate_schedules(&config, "runtime", soon, false)
         .unwrap();
     store
-        .evaluate_schedules(&config, &matchers, "runtime", due + 24 * 60 * 60_000, false)
+        .evaluate_schedules(&config, "runtime", due + 24 * 60 * 60_000, false)
         .unwrap();
     assert!(
         telemetry

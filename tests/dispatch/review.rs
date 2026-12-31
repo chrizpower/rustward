@@ -451,3 +451,35 @@ fn pending_pages_preserve_order_when_an_earlier_review_is_acknowledged() {
         ids[1..]
     );
 }
+
+#[test]
+fn completed_launch_cannot_lose_its_review_or_definition() {
+    let mut fixture = Fixture::new();
+    let (session, id, review) = completed_review(&mut fixture);
+    let db = fixture.db();
+    assert!(
+        db.execute("DELETE FROM launches WHERE run_id=?1", [&id])
+            .is_err()
+    );
+    drop(session);
+    let mut session = fixture.session(Limits::default());
+    blocked(&mut session, Block::ReviewRequired);
+    fixture
+        .store
+        .acknowledge(
+            &new_acknowledgement_id().unwrap(),
+            &review,
+            "Checked synthetic work",
+        )
+        .unwrap();
+    db.execute("DELETE FROM launches WHERE run_id=?1", [&id])
+        .unwrap();
+    db.execute("DELETE FROM runs WHERE run_id=?1", [&id])
+        .unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM task_revisions", [], |r| r
+            .get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+}

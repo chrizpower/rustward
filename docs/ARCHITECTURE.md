@@ -1,44 +1,59 @@
 # Rustward architecture
 
-One local Rust service runs generic commands for one trusted administrator.
+One Rust service runs generic commands for one trusted administrator.
 Local control and the embedded Svelte console share admission, dispatch,
 cancellation, review and recovery. The service evaluates UTC schedules,
-reloads configuration on request and drains active runs on planned shutdown.
-Vite builds the console during the Linux build.
+reloads on request and drains active runs on planned shutdown. Vite builds
+the console during the Linux build.
 
-Rustward expires completed runs, output and writable run directories in batches.
-Offline backup includes SQLite and retained output. Restore creates
-a new state directory. The administrator must review unfinished runs and
-release the restored state before execution.
-
-Systemd collects structured service logs from standard error. The private
-proxy exposes read-only metrics, health and readiness from bounded in-process
+Rustward expires completed runs, output and work directories in batches.
+Systemd collects structured logs from standard error. The private proxy
+exposes read-only metrics, health and readiness from bounded in-process
 measurements. [Gravity](GRAVITY.md) owns the accepted constraints.
+
+## Application state
+
+Before activation, Rustward checks the private state directory, installation
+binding, SQLite identity, schema, baseline history and execution records.
+A one-use file authorizes [first use](../README.md#start-and-control-the-service).
+The service holds the maintenance lock from preparation through stopping,
+including outstanding permits. Offline commands use the same lock.
+Ordinary opens cannot create or upgrade state.
+
+Offline backup uses the SQLite backup API and includes retained output.
+Restore verifies both, replaces the binding, rotates the issuer generation
+and secret and closes admission and dispatch. Release checks all decisions
+against stored instructions and execution evidence in one transaction.
+Only the current format is supported.
+
+**Accepted future changes.** Automate supported upgrades, recovery points
+and periodic full verification. Allow one PostgreSQL database instead of
+SQLite on a new installation. Keep output local. A remote outage can
+interrupt local runs.
 
 ## Console data
 
-The [console design rules](DESIGN.md) govern interaction and presentation.
-The service filters and sorts runs, tasks and schedules before it returns
-a page and the number of matches. Lists, schedule details and output
-refresh without clearing form inputs.
-The run number is the admission sequence. Commands and links use the run ID.
-Run duration and queue time use UTC timestamps and the service clock for
-active runs. Missing or reversed timestamps give no duration.
-During cleanup, run details show the reason for waiting
-and monotonic [cleanup time](GLOSSARY.md) since observation or recovery.
+[Console design](DESIGN.md) governs interaction and presentation.
+The service filters and sorts runs, tasks and schedules before pagination
+and returns the match count. Refresh preserves form inputs. Run numbers
+follow admission order. Commands and links use run IDs. Duration and queue
+time use UTC and the service clock for active runs. Missing or reversed
+times give no duration. Cleanup shows the wait reason and monotonic time.
+[Cleanup time since recovery](GLOSSARY.md) excludes prior waits and downtime.
 
-Run details open at the end of standard output. The browser loads earlier
-pages before numbering lines and enabling case-insensitive search. It retains
-both streams up to the capture limit and renders nearby pages. Scrolling up
-pauses automatic scrolling while polling continues. Return to the bottom to
-resume. Wrapped lines keep one number. Enter and Shift+Enter move between matches.
+Run details open at the end of standard output. The browser loads the
+retained streams before numbering lines and enabling case-insensitive search.
+It keeps both streams up to the capture limit and renders nearby pages.
+Scrolling up pauses automatic scrolling while polling continues. Return to
+the bottom to resume. Wrapped lines keep one number. Enter and Shift+Enter
+move between matches.
 
-Failure, timeout and interruption show a summary above the output. Details
-shows the recorded launch, stop, cleanup, review and capture evidence. Old
-records can lack a cause. Standard error opens once if such a run has error
-output. Polling preserves a manual collapse. Copy uses all retained text and Download uses the
-original bytes from the latest poll. Both require a loaded, nonempty stream.
-The console distinguishes truncated output from output removed to free space.
+For failure, timeout and interruption, **Details** shows launch, stop,
+cleanup, review and capture evidence. Standard error opens once if the
+summary lacks a cause and the run has error output. Polling preserves manual
+collapse. Copy uses all retained text. Download uses original bytes from the
+latest poll. Both need a loaded, nonempty stream. The console distinguishes
+truncation from removal to free space.
 
 ## Email alerts
 
@@ -74,8 +89,8 @@ Queue and delivery errors produce `email_failed` and leave run results intact.
 ```mermaid
 flowchart TB
     Git["Git-managed TOML task definitions"]
-    CLI["rustward validate<br/>Implemented"]
-    Config["Versioned configuration validation<br/>Implemented"]
+    CLI["rustward validate"]
+    Config["Versioned configuration validation"]
 
     Admin["Administrator"]
     Proxy["Private HTTPS proxy<br/>Authentication"]
@@ -84,11 +99,11 @@ flowchart TB
         Control["Local control"]
         UI["Web UI and API"]
         Cron["UTC scheduler<br/>Skip missed occurrences"]
-        Inputs["Input validation and argument mapping<br/>Implemented library"]
-        Queue["Manual admission, bounded queue,<br/>and queued cancellation<br/>Implemented library"]
-        Dispatch["Launch, stopping, review,<br/>and controller<br/>Implemented"]
+        Inputs["Input validation and argument mapping"]
+        Queue["Manual admission, bounded queue,<br/>and queued cancellation"]
+        Dispatch["Launch, stopping, review,<br/>and controller"]
         Adapter["Selected supervisor"]
-        Capture["Bounded per-run output capture<br/>Implemented library"]
+        Capture["Bounded per-run output capture"]
     end
 
     DB[("Local SQLite<br/>Requests, runs, and state")]
@@ -121,82 +136,81 @@ flowchart TB
     class CLI,Config,Control,UI,Cron,Inputs,Queue,Dispatch,Adapter,Capture implemented
 ```
 
-Green marks implemented components. Runtime preparation, the proxy, systemd
-and task processes run outside the service. The proxy authenticates the
-administrator. The Unix listener checks its UID. The TCP listener requires a
-proxy token on every request and a private network shared only with the proxy.
+Green marks implemented components. Runtime preparation, proxy, systemd
+and tasks run outside the service. The proxy authenticates the administrator.
+The Unix listener checks the proxy UID. Only Nginx shares
+the private TCP network. The backend checks a proxy token on every route.
 Local control requires the service account.
 
 ## Definitions and retained state
 
-Git-managed TOML owns service settings and task and schedule definitions. The
-path relative to its definition root supplies each task or schedule ID. The
-service validates the complete set before activation. SQLite owns admitted
-requests, run state, execution identity, and review. The service uses a
-separate file store for bounded stdout and stderr.
+Git-managed TOML defines service settings, tasks and schedules. Paths
+relative to each definition root supply IDs. Rustward validates the set
+before activation. SQLite holds requests, run state, execution identity
+and reviews. Separate files hold bounded stdout and stderr.
 
-The task view shows the current validated definition, effective timing,
-credential scope, name and delivery method, ordered arguments and inputs. Submission and
-cancellation follow the [task controls](../README.md#configure-tasks-and-schedules).
-The header controls scheduling and dispatch independently. Schedule summaries
-distinguish global and individual pauses.
+The task view shows the current definition, effective timing, credential
+selection, arguments and inputs. See [task controls](../README.md#configure-tasks-and-schedules).
+The header controls scheduling and dispatch independently. Schedule
+summaries distinguish global and individual pauses.
 
-Admission fixes the task snapshot, arguments and prepared runtime. Run details
-show the snapshot as read-only JSON. Only new admissions use edited definitions.
-Apply defaults before computing revisions. Preserve earlier revision meanings.
-See [configuration ownership](GRAVITY.md#accepted-configuration-ownership-and-identity).
+After applying defaults, Rustward calculates typed revisions. The task
+revision covers the task ID and execution instructions, including credential
+name, scope and delivery. Labels affect only the revision of task and
+schedule definitions. Service settings, including access lists, affect
+neither revision. See [configuration ownership](GRAVITY.md#accepted-configuration-ownership-and-identity).
+
+Admission saves immutable shared instructions, both revisions, label,
+arguments and prepared runtime in one transaction. Run details show the
+snapshot as read-only JSON. History and review keep the original label
+and selection even after edits or removal.
 
 ## Request identity
 
-Manual admission commits the request key, queued run, and immutable selection
-together before returning success. Request comparison uses the task ID and
-typed values supplied before defaults. An admitted key can identify the
-original run even after the task changes or its run history expires. A fresh
-execution uses a fresh key. Each scheduled occurrence uses the schedule ID
-and UTC due time as its identity. See [admission and scheduling](GRAVITY.md#admission-and-scheduling).
+Manual admission commits the request key, queued run and selection together.
+Comparison uses the task ID and typed inputs before defaults. A known key
+identifies its run after task edits or run expiry. Use a new key for a
+new execution. The schedule ID and UTC due time identify each occurrence.
+See [admission and scheduling](GRAVITY.md#admission-and-scheduling).
 
 ## Execution boundary
 
-One dispatch session holds an exclusive database lock. Before launch, a
-transaction records launch intent for the oldest queued run. It reserves an
-execution slot and the full output allowance through completion. The controller
-gets a single-use launch permit. Launch intent alone cannot prove program start.
-Recovery never repeats a start. Admission and dispatch have separate controls.
+One dispatch session holds the maintenance lock. Before launch, a transaction
+records launch intent for the oldest queued run and reserves its slot and
+full output allowance through completion. The controller gets a single-use
+launch permit. Intent alone cannot prove program start. Recovery never
+repeats a start. Admission and dispatch have separate controls.
 
 Cancel and dispatch use the same SQLite write lock. The first durable stop or
 exit determines the result, subject to output verification. A monotonic timeout
 starts at dispatch. Tasks default to a one-hour timeout and a 30-second grace
-period. Admission fixes both settings. Legacy snapshots without timing fields
-have no timeout and a 30-second grace period.
-See the [dispatch and recovery tests](../tests/dispatch.rs).
+period. Admission fixes both settings. See
+[dispatch and recovery tests](../tests/dispatch.rs).
 
-Dispatch records the selected supervisor. Only that supervisor can recover
-unfinished runs. Systemd uses transient units. Native reserves a delegated
-cgroup and records its identity before spawn. The child joins before it
-checks its parent. Both paths limit memory, processes and CPU. The monitor
-marks program start after spawn. **Running** requires that mark and matching
-cgroup membership. A short run can finish first. Uncertain cleanup blocks
-release.
+Each dispatch records the supervisor required for recovery. Systemd uses
+transient units. Native reserves a delegated cgroup and records its identity
+before spawn. The child joins before it checks its parent. Both supervisors
+limit memory, processes and CPU. **Running** requires the monitor’s program
+start mark after spawn and matching cgroup membership. Short runs can reach
+Cleaning up between observations. Uncertain cleanup blocks release.
 
-Dispatch and the emergency worker use the same stop states. The first stop
-request starts the grace period. If systemd accepts the request, Rustward
-waits for the unit to end. At the deadline it forces remaining processes to
-stop. With `RemainAfterExit`, an `active (exited)` unit with an empty or
-absent cgroup still needs `StopUnit`. Retry delays grow from 100 ms to 5 s
-without delaying escalation. Cleanup requires evidence that the unit ended
-and all its local processes are gone.
-Rustward records cleanup before releasing the unit reference.
-Output handling must finish before the service records completion. A storage
-fault initiates local stopping without a successful database write.
-See [Gravity](GRAVITY.md#rules).
+Dispatch and the emergency worker share stop states. The first stop request
+starts the grace period. If systemd accepts the request, Rustward waits for
+the unit to end. At the deadline it forces remaining processes to stop.
+With `RemainAfterExit`, an `active (exited)` unit with an empty or absent
+cgroup still needs `StopUnit`. Retry delays grow from 100 ms to 5 s without
+delaying escalation. Cleanup requires evidence that the unit ended and all
+local processes stopped. Rustward records cleanup before releasing the unit
+reference.
 
-A storage failure permanently closes the shared controller and admission gate
-for this service process. The emergency worker stops runs and enforces the
-grace period independently of database writes and capture synchronization.
-Both streams share the output limit per run. The service drains both streams after truncation.
-Recovery can preserve usable bytes while the historical observed counts
-remain unknown. Recovered output cannot establish success.
-See the [controller](../src/controller/mod.rs) and [capture tests](../tests/capture.rs).
+A storage failure closes admission and the controller for the process lifetime.
+The emergency worker stops runs and enforces the grace period independently
+of database writes and capture synchronization. Output handling must finish
+before completion. Both streams share one limit. Draining continues after
+truncation.
+Recovery can preserve bytes without earlier observed counts. Recovered output
+cannot establish success. See [controller](../src/controller/mod.rs) and
+[capture tests](../tests/capture.rs).
 
 Linux supports x86-64 and ARM64. macOS builds the validator and shared
 admission, scheduling and configuration tests without the service.
@@ -221,13 +235,11 @@ a delegated parent with cpu, memory and pids enabled.
 
 The [launcher](../src/launcher.rs) sets a clean environment and direct
 arguments. The optional `[credential]` table requires `name` and `delivery`.
-Admission fixes both values and the scope. The default scope `task` keeps
-each task’s encrypted file separate. Scope `shared` selects one encrypted
-file per name under `.shared`, outside the task ID namespace. At dispatch,
-check the admitted task ID against the active access list for that name,
-including after reload or restore. Deny access before preparation if the
-grant is absent. Never fall back to a different scope. Runs already
-dispatched keep their authorization.
+The default scope `task` selects a file per task. Scope `shared` selects
+one encrypted file per name under `.shared`, outside the task ID namespace.
+Dispatch uses the current value. For shared scope it checks the admitted
+task ID against the active access list, even after restore. Missing grants
+block preparation. Never switch scope. Dispatched runs keep their grant.
 
 Both modes require a pinned runtime `bin/systemd-creds`, its dependencies,
 and noninteractive user-scoped decryption through `systemd-creds.socket`.

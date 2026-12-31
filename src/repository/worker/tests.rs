@@ -292,7 +292,7 @@ fn handoff_protects_every_reader_and_rejects_an_unpinned_reply() {
         telemetry::Telemetry,
     };
     use std::os::unix::net::UnixListener;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::installation::tests::private_directory();
     let db = temp.path().join("state");
     let telemetry = Telemetry::start(|_| Ok(())).unwrap();
     let protection = Protection::new(db.clone(), Safety::observed(telemetry.clone()));
@@ -352,7 +352,7 @@ fn handoff_protects_every_reader_and_rejects_an_unpinned_reply() {
                 .scrape()
                 .contains("rustward_repository_cleanup_total{result=\"failed\"} 1")
         );
-        let _store = Store::open(&db).unwrap();
+        let _store = Store::initialize(&db).unwrap();
         let first = fetch().unwrap();
         let shared = first.clone();
         drop(first);

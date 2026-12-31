@@ -16,19 +16,18 @@ def run(root, tools, account, fixture, user_command):
     executable = tools / "rustward"
     evidence = root / "evidence"
     for location in (original, replacement):
-        create_root(location, account)
+        create_root(location, account, service=location == original)
         configuration(location, runtime)
         (location / "configuration/schedules/minute.toml").write_text(
             "task='ordinary'\ncron='* * * * *'\n[inputs]\n"
             f"text={json.dumps(TEXT)}\ncount=7\nenabled=true\n"
         )
-    backup = original / "state" / "backup"
+    backup = original / "evidence" / "backup"
     restored = replacement / "state" / "restored"
     source_config = original / "configuration/rustward.toml"
     restored_config = replacement / "configuration/rustward.toml"
     restored_config.write_text(
-        f"version=2\n[storage]\nstate_database={json.dumps(str(restored / 'state.db'))}\n"
-        f"log_directory={json.dumps(str(restored / 'logs'))}\n"
+        f"version=2\n[storage]\nstate_directory={json.dumps(str(restored))}\n"
     )
     old_name, new_name = "pilot-original", "pilot-restored"
 
@@ -109,7 +108,7 @@ def run(root, tools, account, fixture, user_command):
         require(admit(new_name, kept_key) == {"run_id": kept, "status": "already_admitted"},
                 "Known admission did not keep its identity")
         request(new_name, "submit", key=stale_key, task_id="ordinary", inputs={}, error="InvalidKey")
-        old_output = restored / "logs" / first["run_id"] / "stdout.log"
+        old_output = restored / "output" / first["run_id"] / "stdout.log"
         require(old_output.read_bytes() == b"A02_STDOUT\n", "Restored run output differs")
         require(admitted_occurrences(new_name) == [first], "Restore replayed an earlier occurrence")
         request(new_name, "resume")

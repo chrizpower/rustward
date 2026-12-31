@@ -49,7 +49,13 @@ pub fn run(root: &Path, kind: &str) -> Result<()> {
         observed = json!({"state":state,"record":record});
         proof::complete_failure(&state, &record, code)?;
         let parent = proof::workload(&context, &id, marker, &record)?;
-        let stdout = fs::read_to_string(context.root.join("logs").join(&id).join("stdout.log"))?;
+        let stdout = fs::read_to_string(
+            context
+                .root
+                .join("state/output")
+                .join(&id)
+                .join("stdout.log"),
+        )?;
         require(
             stdout.contains(useful),
             "missing expected failure diagnostic",

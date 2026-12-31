@@ -82,7 +82,7 @@ pub fn drive(controller: &mut TestController, id: &str, timeout: Duration) -> Re
     }
 }
 pub fn run(root: &Path, remote: bool) -> Result<()> {
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     require(
         fs::read_to_string("/etc/os-release")?
             .lines()

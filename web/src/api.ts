@@ -49,6 +49,7 @@ type RunTimes = {
 export type RunRow = RunReference & RunTimes & {
   sequence: number;
   task_id: string;
+  task_label: string;
   task_definition_available: boolean;
   phase: 'queued' | 'launching' | 'running' | 'cleaning_up' | 'completed';
   result: Lowercase<Result> | null;
@@ -137,6 +138,7 @@ export type ScheduleHistory = {
 };
 
 export type Review = {
+  task_label?: string;
   run_id: string;
   evidence_version: number;
   task_id: string;

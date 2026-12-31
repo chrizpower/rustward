@@ -35,7 +35,7 @@ was partial, the remaining mechanisms and targets are proposals.
 
 | ID | Requirement | Proposed measure or verification |
 | --- | --- | --- |
-| N01 | Small deployment | One native Rust service with embedded web assets and local SQLite storage. No external database, broker, custom worker service, or frontend server. Select the supervisor at startup under P01. Ansible and other task programs are separate runtime dependencies. |
+| N01 | Small deployment | One native Rust service with embedded web assets and one private application-state directory. Default to local SQLite. Permit local or remote PostgreSQL for new installations. Require no broker, custom worker service or frontend server. Select the supervisor at startup under P01. Ansible and other task programs are separate runtime dependencies. |
 | N02 | Low overhead | Target idle RSS at or below 64 MiB on the selected Linux host with 100 tasks, 100 schedules, and 10,000 retained run records. Exclude child processes and filesystem cache. Record actual results before acceptance. |
 | N03 | Responsive control path | Target p95 request acceptance below 250 ms and local process start below 1 second when a slot is free. Target visible output delay below 1 second. Measure on a stated host under the agreed workload. Exclude task setup and execution time. |
 | N04 | Durable state | Acknowledge a request only after durable storage. A storage error prevents new execution and changes readiness. Test forced termination around acceptance, dispatch, and completion. |
@@ -47,6 +47,19 @@ was partial, the remaining mechanisms and targets are proposals.
 | N10 | Recoverable operations | Document persistent paths, backup, isolated restore, release rollback, schema compatibility, and shutdown behavior. Prove restore with synthetic history and definitions before migration. |
 | N11 | Maintainable implementation | Use stable Rust, a committed lockfile, a small dependency set, format/lint checks, and focused tests for execution, scheduling, recovery, and HTTP access. Prefer established libraries over custom parsers or cryptography. |
 | N12 | Supported platform | Run on Linux x86-64 and ARM64 with either P01 supervisor. Build shared code and run shared unit tests on macOS. Validate the production baseline before release. Development tests must not need fleet access or private Vault credentials. |
+
+On 31 December 2026 the user revised N01 and accepted these N10 requirements.
+SQLite implements first use, binding, critical startup checks and same-version
+restore. Upgrades, periodic checks and PostgreSQL remain pending.
+Keep one execution host and one database. Bind
+their identities on automatic first use. Preserve existing state on ambiguity.
+Use one non-superuser PostgreSQL account. Apply a complete bounded upgrade
+in one offline transaction. Require a verified recovery point before destructive
+changes or substantial conversions. Test recovery from interruption, an
+unknown commit outcome and a missing binding. Never revert after possible
+new writes. Verify critical state before operation and run full checks
+periodically. From 1.0 support direct upgrades and same-backend restore
+within each major release. Current development databases need no migration.
 
 P07 accepts the queue and output defaults listed under N05, with the permanent-key
 exception. Optional per-run memory, task count, and CPU limits are implemented

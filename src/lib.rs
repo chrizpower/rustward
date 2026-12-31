@@ -9,6 +9,8 @@ pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod dispatch;
 #[cfg(target_os = "linux")]
+pub(crate) mod installation;
+#[cfg(target_os = "linux")]
 mod isolation;
 #[cfg(target_os = "linux")]
 mod native;

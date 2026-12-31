@@ -94,7 +94,7 @@ class StoppingTests(unittest.TestCase):
                     self.assertEqual(value["runtime_id"], metadata["runtime_id"])
                     self.assertEqual(value["host_id"], metadata["host_id"])
                     self.assertEqual(value["catalog_root"], str(source))
-                    for name in ("work", "logs", "state", "evidence"):
+                    for name in ("work", "state", "evidence"):
                         self.assertEqual((destination / name).stat().st_mode & 0o777, 0o700)
                     task = tomllib.loads((destination / "configuration/tasks/remote-timeout.toml").read_text())
                     self.assertEqual(task["timeout_seconds"], 60)

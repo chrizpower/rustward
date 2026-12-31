@@ -96,7 +96,7 @@ impl Case {
     }
 
     fn database(&self) -> Connection {
-        Connection::open(self.root.join("work/state.db")).unwrap()
+        Connection::open(self.root.join("state/state.db")).unwrap()
     }
 
     fn service(&self, owner: SupervisorKind, fake: &Fake) -> Result<Service<Fake>, String> {
@@ -110,10 +110,24 @@ impl Case {
         web: Option<web::Options>,
     ) -> Result<Service<Fake>, String> {
         let config = self.root.join("rustward.toml");
-        fs::write(&config,format!(
-            "version=2\n[execution]\nsupervisor='{}'\n[storage]\nstate_database='work/state.db'\nlog_directory='logs'\n",
-            owner.name()
-        )).unwrap();
+        fs::write(
+            &config,
+            format!(
+                "version=2\n[execution]\nsupervisor='{}'\n[storage]\nstate_directory='state'\n",
+                owner.name()
+            ),
+        )
+        .unwrap();
+        self.open_with_config(owner, fake, web, config)
+    }
+
+    fn open_with_config(
+        &self,
+        owner: SupervisorKind,
+        fake: &Fake,
+        web: Option<web::Options>,
+        config: PathBuf,
+    ) -> Result<Service<Fake>, String> {
         let uid = geteuid().as_raw();
         let options = Options {
             config,
@@ -340,7 +354,7 @@ fn switch_preserves_history_fifo_and_scheduled_occurrences() {
         let restart = minute + 240_000;
         service
             .store
-            .activate_schedules(&service.config, &service.matchers, restart)
+            .activate_schedules(&service.config, restart)
             .unwrap();
         assert_eq!(rows(&db).len(), 7);
         for id in TASKS {
@@ -351,13 +365,7 @@ fn switch_preserves_history_fifo_and_scheduled_occurrences() {
         }
         service
             .store
-            .evaluate_schedules(
-                &service.config,
-                &service.matchers,
-                &case.runtime,
-                restart + 60_000,
-                false,
-            )
+            .evaluate_schedules(&service.config, &case.runtime, restart + 60_000, false)
             .unwrap();
         assert_eq!(rows(&db).len(), 10);
         for id in TASKS {
@@ -444,7 +452,7 @@ fn switch_recovers_an_uncommitted_dispatch_before_checking_ownership() {
     let mut service = case.service(Systemd, &Fake::default()).unwrap();
     let (_, id) = manual(&mut service, "pipe");
     drop(service);
-    let database = case.root.join("work/state.db");
+    let database = case.root.join("state/state.db");
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "service::tests::switch::switch_recovers_an_uncommitted_dispatch_before_checking_ownership"])
         .env(CHILD, &database)
@@ -501,11 +509,15 @@ fn restore_of_queued_pipe_cannot_repeat_delivery_after_switch() {
         ])
     };
     let release = || command(&["release".as_ref(), restored.as_os_str()]);
-    assert_eq!(decide("keep").unwrap_err(), "InvalidTransition");
-    assert_eq!(release().unwrap_err(), "InvalidTransition");
+    assert!(decide("keep").unwrap_err().contains("One-time delivery"));
+    assert!(release().unwrap_err().contains("state reviews"));
     decide("cancel").unwrap();
     release().unwrap();
-    assert_eq!(decide("keep").unwrap_err(), "InvalidTransition");
+    assert!(
+        decide("keep")
+            .unwrap_err()
+            .contains("not awaiting restore review")
+    );
     let mut session =
         crate::dispatch::Session::open(restored.join("state.db"), Limits::default()).unwrap();
     session.set_paused(false).unwrap();
@@ -516,5 +528,5 @@ fn restore_of_queued_pipe_cannot_repeat_delivery_after_switch() {
 }
 
 mod recovery;
-
+mod reload;
 mod shared_credentials;

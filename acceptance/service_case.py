@@ -84,7 +84,7 @@ def run(root, tools, account, fixture, user_command, port, mail):
         wait_for(check, "daemon completion deadline")
 
     def output_directory(run_id):
-        return service_root / "logs" / run_id
+        return service_root / "state/output" / run_id
 
     def work(run_id):
         return service_root / "work" / run_id

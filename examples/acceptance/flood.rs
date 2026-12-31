@@ -6,7 +6,7 @@ use rustward::{
 use serde_json::json;
 use std::{fs, path::Path, time::Duration};
 pub fn run(root: &Path) -> Result<()> {
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     let limit = context
         .fixture
         .capture_limit
@@ -38,8 +38,8 @@ pub fn run(root: &Path) -> Result<()> {
         proof::json_file(&context.work(&id).join("inputs.json"))? == proof::inputs(),
         "flood inputs changed",
     )?;
-    let stdout = fs::read(root.join("logs").join(&id).join("stdout.log"))?;
-    let stderr = fs::read(root.join("logs").join(&id).join("stderr.log"))?;
+    let stdout = fs::read(root.join("state/output").join(&id).join("stdout.log"))?;
+    let stderr = fs::read(root.join("state/output").join(&id).join("stderr.log"))?;
     require(
         (stdout.len() + stderr.len()) as u64 == limit
             && String::from_utf8_lossy(&stdout).contains("A09_STDOUT"),

@@ -171,16 +171,18 @@ processes have stopped before recording Interruption.
 
 ## What did the task use?
 
-**Task snapshot** The copy of the task saved for a run when Rustward accepts the
-request. Later edits do not change it.
+**Task snapshot** The task as it was at admission, including the execution
+instructions and the label saved for that run. Later edits do not change it.
 
-**Task revision** The version of a task definition, including its ID and label.
-Changing either changes the revision.
+**Task revision** The version of a task's execution instructions and task ID.
+Changing credential name, scope or delivery changes this revision.
+Changing only the task label or the access list leaves it unchanged.
 
 **Task ID** The path of the task file relative to the task root, without the
 `.toml` extension. Moving the file within that root changes the ID.
 
 **Task label** The text people see for a task. Use its task ID to identify it.
+Each run keeps the label in effect at admission.
 
 **Input** A named piece of data a task can use. The task defines its type,
 whether it is required and any default or allowed values. An input ID identifies
@@ -218,12 +220,20 @@ run #42 requires a new run. The program can still copy or reuse the value.
 Validation checks definitions and references. It cannot prove that a program
 will run.
 
+**Application-state directory** The private local directory Rustward manages
+for one installation. It holds the installation identity, run output, recovery
+points and maintenance files. With SQLite it also holds the database.
+
+**Recovery point** A protected copy Rustward prepares before a risky upgrade.
+It does not replace an administrator backup or authorize replay of work.
+
 **Service settings** Options for Rustward itself, such as storage locations and
 limits.
 
 **Revision of task and schedule definitions** The version of all task and
-schedule definitions together, including their IDs. Service settings and root
-paths are excluded.
+schedule definitions together, including their IDs and the task labels.
+Changing only a task label changes this revision. Service settings and
+definition roots are excluded.
 
 **Schedule ID** The path of the schedule file relative to the schedule root,
 without the `.toml` extension. Task and schedule IDs have separate scopes.
@@ -282,9 +292,19 @@ The cleanup timer measures the observed wait and starts again after recovery.
 On 27 December 2026 the user approved the supervisor and credential terms
 to distinguish delivery from use and dispatch from admission.
 
+On 29 December 2026 the user revised the task revision and snapshot terms
+so that runs can share execution instructions and keep their original labels.
+SQLite now uses these meanings.
+
+On 31 December 2026 the user selected one application-state directory and
+automatic recovery points to simplify administration. SQLite uses the directory.
+Automatic recovery points remain pending.
+
 On 31 December 2026 the user selected explicit task access for
 [shared credentials](https://github.com/chrizpower/rustward/issues/35)
-to permit one rotation for multiple tasks.
+to permit one rotation for multiple tasks. During SQLite integration the
+user confirmed that scope identifies the selection and the access list
+governs dispatch. This keeps queued work subject to revocation.
 
 See [Gravity](GRAVITY.md) for accepted policy, [architecture](ARCHITECTURE.md)
 for implementation status and [console design](DESIGN.md) for presentation.

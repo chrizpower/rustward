@@ -42,6 +42,13 @@ pub struct Context {
     pub fixture: Fixture,
 }
 impl Context {
+    pub fn initialize(root: &Path) -> Result<Self> {
+        let context = Self::load(root)?;
+        rustward::admission::Store::initialize(context.database())
+            .map_err(|e| format!("initialize acceptance state: {e:?}"))?;
+        Ok(context)
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         require(root.is_absolute(), "fixture root must be absolute")?;
         let fixture: Fixture = serde_json::from_slice(&fs::read(root.join("fixture.json"))?)?;
@@ -96,6 +103,10 @@ impl Context {
         Ok(())
     }
     pub fn controller(&self, safety: Safety) -> Result<TestController> {
+        self.controller_with_output(safety, &self.root.join("state/output"))
+    }
+
+    pub fn controller_with_output(&self, safety: Safety, output: &Path) -> Result<TestController> {
         let policy = runtime::Protection {
             preparation_uid: self.fixture.preparation_uid,
             execution_uid: self.fixture.execution_uid,
@@ -108,8 +119,7 @@ impl Context {
                 .map_err(|e| format!("host catalog: {e:?}"))?,
             work: WorkRoot::open(self.root.join("work"))
                 .map_err(|e| format!("work root: {e:?}"))?,
-            logs: WorkRoot::open(self.root.join("logs"))
-                .map_err(|e| format!("output root: {e:?}"))?,
+            logs: WorkRoot::open(output).map_err(|e| format!("output root: {e:?}"))?,
         };
         let supervisor = self.supervisor()?;
         Controller::open(

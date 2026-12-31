@@ -1,6 +1,6 @@
 use std::{
     num::{NonZeroU32, NonZeroU64},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use serde::Deserialize;
@@ -123,8 +123,39 @@ impl Default for Definitions {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Storage {
-    pub state_database: PathBuf,
-    pub log_directory: PathBuf,
+    pub state_directory: PathBuf,
+}
+
+impl Storage {
+    pub fn state_database(&self) -> PathBuf {
+        self.state_directory.join("state.db")
+    }
+    pub fn log_directory(&self) -> PathBuf {
+        self.state_directory.join("output")
+    }
+
+    pub(crate) fn check_separate(&self, name: &str, path: &Path) -> Result<(), String> {
+        let state = &self.state_directory;
+        let other = normalized_path(path);
+        if state.starts_with(&other) || other.starts_with(state) {
+            return Err(format!(
+                "Keep {name} separate from the application-state directory"
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn normalized_path(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            result.pop();
+        } else {
+            result.push(component);
+        }
+    }
+    result
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -200,8 +231,7 @@ impl Service {
         for path in [
             &mut service.definitions.tasks,
             &mut service.definitions.schedules,
-            &mut service.storage.state_database,
-            &mut service.storage.log_directory,
+            &mut service.storage.state_directory,
         ] {
             if path.as_os_str().is_empty() || path.as_os_str().as_encoded_bytes().contains(&0) {
                 return Err("service paths must be nonempty and contain no NUL".into());
@@ -210,6 +240,16 @@ impl Service {
                 *path = base.join(&path);
             }
         }
+        let state = &service.storage.state_directory;
+        if state.as_os_str() != normalized_path(state).as_os_str() {
+            return Err("Use a normalized path for storage.state_directory".into());
+        }
+        service
+            .storage
+            .check_separate("definitions.tasks", &service.definitions.tasks)?;
+        service
+            .storage
+            .check_separate("definitions.schedules", &service.definitions.schedules)?;
         Ok(service)
     }
 }
@@ -222,9 +262,7 @@ mod tests {
     fn supervisor_selection_requires_an_explicit_supported_name() {
         let parse = |extra: &str| {
             Service::parse(
-                &format!(
-                    "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n{extra}"
-                ),
+                &format!("version=2\n[storage]\nstate_directory='state'\n{extra}"),
                 Path::new("/"),
             )
         };
@@ -251,7 +289,7 @@ mod tests {
         let parse = |start, stop| {
             Service::parse(
                 &format!(
-                    "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n[limits]\ncheckout_cleanup_start_percent={start}\ncheckout_cleanup_stop_percent={stop}"
+                    "version=2\n[storage]\nstate_directory='state'\n[limits]\ncheckout_cleanup_start_percent={start}\ncheckout_cleanup_stop_percent={stop}"
                 ),
                 Path::new("/"),
             )
@@ -264,7 +302,7 @@ mod tests {
 
     #[test]
     fn run_resource_limits_are_optional_positive_integers() {
-        let source = "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n";
+        let source = "version=2\n[storage]\nstate_directory='state'\n";
         let parse = |extra: &str| Service::parse(&format!("{source}{extra}"), Path::new("/"));
         assert_eq!(parse("").unwrap().run_resources, RunResources::default());
         let limits = parse(
@@ -289,7 +327,7 @@ mod tests {
         let parse = |extra: &str| {
             Service::parse(
                 &format!(
-                    "version=2\n[storage]\nstate_database='db'\nlog_directory='logs'\n[email]\nfrom='rustward@example.org'\n{extra}"
+                    "version=2\n[storage]\nstate_directory='state'\n[email]\nfrom='rustward@example.org'\n{extra}"
                 ),
                 Path::new("/"),
             )

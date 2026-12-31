@@ -9,21 +9,26 @@ use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use serde_json::{Value, json};
 
 use crate::{
-    admission::{Error, Store, storage},
+    admission::{Error, Store, documents, storage},
     runtime::WorkRoot,
     supervision::RunId,
 };
 
 pub(super) fn add_run_number(store: &mut Store, item: &mut Value) -> Result<(), Error> {
     let id = item["run_id"].as_str().ok_or(Error::Storage)?;
-    let number = store.perform(|db| {
-        db.query_row("SELECT sequence FROM runs WHERE run_id=?1", [id], |row| {
-            row.get::<_, i64>(0)
-        })
+    let saved = store.perform(|db| {
+        db.query_row(
+            "SELECT sequence,task_label FROM runs WHERE run_id=?1",
+            [id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
         .optional()
         .map_err(storage)
     })?;
-    item["run_number"] = json!(number.map(|n| n.to_string()));
+    if item.get("evidence_version").is_some() {
+        item["task_label"] = json!(saved.as_ref().ok_or(Error::Storage)?.1);
+    }
+    item["run_number"] = json!(saved.map(|(n, _)| n.to_string()));
     Ok(())
 }
 
@@ -36,8 +41,8 @@ pub(super) fn run_details(
         db.query_row(
             "SELECT sequence,task_id,admitted_at,dispatched_at,completed_at,
                     json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),
-                    CASE WHEN ?2 THEN submitted_inputs END
-             FROM runs WHERE run_id=?1",
+                    CASE WHEN ?2 THEN json_extract(submitted_inputs,'$.value') END
+             FROM run_details WHERE run_id=?1",
             params![id, include_inputs],
             |row| {
                 Ok(json!({
@@ -57,16 +62,19 @@ pub(super) fn run_details(
 
 pub(super) fn run_task_definition(store: &mut Store, id: &RunId) -> Result<String, Error> {
     store.perform(|db| {
-        let snapshot: Vec<u8> = db
+        let transaction = db.transaction().map_err(storage)?;
+        let retained: bool = transaction
             .query_row(
-                "SELECT task_snapshot FROM runs WHERE run_id=?1",
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?1)",
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(storage)?
-            .ok_or(Error::InvalidInputs)?;
-        let definition: Value = serde_json::from_slice(&snapshot).map_err(|_| Error::Storage)?;
+            .map_err(storage)?;
+        if !retained {
+            return Err(Error::InvalidInputs);
+        }
+        let (definition, _) = documents::verify_run(&transaction, id.as_str())?;
+        transaction.commit().map_err(storage)?;
         serde_json::to_string_pretty(&definition).map_err(|_| Error::Storage)
     })
 }
@@ -161,13 +169,13 @@ mod tests {
 
     #[test]
     fn task_summary_uses_the_earliest_enabled_schedule_across_pages() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::installation::tests::private_directory();
         let path = root.path();
         std::fs::create_dir(path.join("tasks")).unwrap();
         std::fs::create_dir(path.join("schedules")).unwrap();
         std::fs::write(
             path.join("rustward.toml"),
-            "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+            "version=2\n[storage]\nstate_directory='state'\n",
         )
         .unwrap();
         for task in ["manual", "scheduled"] {
@@ -183,15 +191,12 @@ mod tests {
             .unwrap();
         }
         let config = crate::config::load(path.join("rustward.toml")).unwrap();
-        let matchers = crate::admission::schedule::matchers(&config);
-        let mut store = Store::open(path.join("state.db")).unwrap();
+        let mut store = Store::initialize(path.join("state.db")).unwrap();
         let checkpoint = chrono::DateTime::parse_from_rfc3339("2100-01-01T00:00:00Z")
             .unwrap()
             .timestamp_millis();
-        store
-            .activate_schedules(&config, &matchers, checkpoint)
-            .unwrap();
-        let page = tasks(&mut store, &config, &matchers, "", None).unwrap();
+        store.activate_schedules(&config, checkpoint).unwrap();
+        let page = tasks(&mut store, &config, "", None).unwrap();
         assert_eq!(
             page[0]["schedules"],
             json!({"count":0,"enabled":0,"next_ms":null})
@@ -201,7 +206,7 @@ mod tests {
             json!({"count":21,"enabled":21,"next_ms":checkpoint+60_000})
         );
         store.pause_schedule(Some("s20"), true).unwrap();
-        let page = tasks(&mut store, &config, &matchers, "manual", None).unwrap();
+        let page = tasks(&mut store, &config, "manual", None).unwrap();
         assert_eq!(
             page[0]["schedules"],
             json!({"count":21,"enabled":20,"next_ms":checkpoint+120_000})

@@ -277,6 +277,8 @@ integration tests against the same execution path.
   completion evidence. The local capture retains exactly 65,536 bytes and
   records truncation and Success. Either stream can consume the allowance.
 - **A10:** Exhaust a private 1 MiB tmpfs for run output during a held SQLite write lock.
+  The controller fixture supplies this separate output mount to inject the fault.
+  A service installation requires output on the same mount as the database.
   Confirm the local unit stops and the gate closes before unlock, without a
   saved result. After unlock, require Interruption, failed output, review,
   and queued runs without a start. Confirm zero free bytes on the private

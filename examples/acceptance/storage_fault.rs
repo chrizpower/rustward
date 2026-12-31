@@ -15,11 +15,11 @@ use std::{
 };
 
 pub fn run(root: &Path) -> Result<()> {
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     let safety = Safety::default();
     let mut store = Store::open_with_safety(context.database(), safety.clone())
         .map_err(|e| format!("store: {e:?}"))?;
-    let mut c = context.controller(safety)?;
+    let mut c = context.controller_with_output(safety, &root.join("logs"))?;
     let id = execution::admit(&context, &mut store, "remote-storage")?;
     let queued = execution::admit(&context, &mut store, "remote-queued")?;
     let fresh = store.issue_key().map_err(|e| format!("fresh key: {e:?}"))?;

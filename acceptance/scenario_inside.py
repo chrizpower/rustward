@@ -67,6 +67,7 @@ def run(case, revision):
 
 
 def prepare_storage(root, account):
+    (root / "logs").mkdir(mode=0o700)
     checked(["/usr/bin/mount", "-t", "tmpfs", "-o",
              f"size=1048576,uid={account.pw_uid},gid={account.pw_gid},mode=0700,nosuid,nodev",
              "tmpfs", root / "logs"], timeout=15)

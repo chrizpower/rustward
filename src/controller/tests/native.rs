@@ -92,7 +92,11 @@ impl Native {
             work: WorkRoot::open(outer.path().join("work")).unwrap(),
             logs: WorkRoot::open(outer.path().join("logs")).unwrap(),
         };
-        let db = outer.path().join("state.db");
+        let state = outer.path().join("state");
+        fs::create_dir(&state).unwrap();
+        mode(&state, 0o700);
+        let db = state.join("state.db");
+        Store::initialize(&db).unwrap();
         Self {
             _outer: outer,
             roots,
@@ -124,7 +128,7 @@ impl Native {
         fs::create_dir(config_root.join("schedules")).unwrap();
         fs::write(
             config_root.join("rustward.toml"),
-            "version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n",
+            "version=2\n[storage]\nstate_directory='state'\n",
         )
         .unwrap();
         fs::write(
@@ -137,7 +141,7 @@ impl Native {
         )
         .unwrap();
         if let Some(source) = repo {
-            fs::write(config_root.join("rustward.toml"),format!("version=2\n[storage]\nstate_database='state'\nlog_directory='logs'\n[repository_sources]\nops='{source}'\n")).unwrap();
+            fs::write(config_root.join("rustward.toml"),format!("version=2\n[storage]\nstate_directory='state'\n[repository_sources]\nops='{source}'\n")).unwrap();
             fs::write(config_root.join("tasks/task.toml"),format!("label='Git task'\narguments=[]\ninputs=[]\nexecutable='{}'\n[repository]\nsource='ops'\nbranch='main'\ndirectory='plays'\n",self.path.join("bin/task").display())).unwrap();
         }
         let config = crate::config::load(config_root.join("rustward.toml")).unwrap();

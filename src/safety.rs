@@ -10,6 +10,8 @@ pub struct Safety {
     failed: Arc<AtomicBool>,
     #[cfg(target_os = "linux")]
     telemetry: Option<crate::telemetry::Telemetry>,
+    #[cfg(target_os = "linux")]
+    pub(crate) owner: Option<Arc<crate::dispatch::owner::DispatchLock>>,
 }
 
 impl Safety {
@@ -19,6 +21,12 @@ impl Safety {
             telemetry: Some(telemetry),
             ..Self::default()
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn prepared(mut self, owner: crate::dispatch::owner::DispatchLock) -> Self {
+        self.owner = Some(Arc::new(owner));
+        self
     }
 
     #[cfg(target_os = "linux")]

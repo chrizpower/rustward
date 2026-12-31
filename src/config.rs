@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -9,6 +10,8 @@ pub(crate) use credentials::{Credentials, Scope};
 mod files;
 pub(crate) mod repository;
 pub use repository::Repository;
+mod revisions;
+pub(crate) use revisions::archived_definition;
 mod schedule;
 mod service;
 #[cfg(target_os = "linux")]
@@ -25,6 +28,7 @@ pub struct Config {
     tasks: Vec<TaskDefinition>,
     schedules: Vec<Schedule>,
     service: Service,
+    revisions: revisions::Revisions,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -36,7 +40,7 @@ pub(crate) struct Credential {
     pub scope: Scope,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Delivery {
     File,
@@ -45,29 +49,29 @@ pub(crate) enum Delivery {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct TaskDefinition {
+pub(crate) struct TaskDefinition {
     #[serde(skip_deserializing)]
-    id: String,
+    pub(crate) id: String,
     label: String,
-    executable: String,
+    pub(crate) executable: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    python_environment: Option<String>,
+    pub(crate) python_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    working_directory: Option<String>,
+    pub(crate) working_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    repository: Option<Repository>,
+    pub(crate) repository: Option<Repository>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "credential_table"
     )]
-    credential: Option<Credential>,
+    pub(crate) credential: Option<Credential>,
     arguments: Vec<ArgumentSource>,
     inputs: Vec<InputDeclaration>,
     #[serde(default = "default_timeout")]
-    timeout_seconds: u32,
+    pub(crate) timeout_seconds: u32,
     #[serde(default = "default_grace_period")]
-    cleanup_grace_seconds: u32,
+    pub(crate) cleanup_grace_seconds: u32,
 }
 
 fn credential_table<'de, D: serde::Deserializer<'de>>(
@@ -195,6 +199,10 @@ fn valid_path(path: &str) -> bool {
     Path::new(path).is_absolute() && !path.contains('\0')
 }
 
+fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty() && !label.contains('\0')
+}
+
 fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
     let mut task_ids = HashSet::new();
     for task in tasks {
@@ -205,7 +213,7 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
         if !task_ids.insert(&task.id) {
             return Err(fail("duplicate task ID"));
         }
-        if task.label.trim().is_empty() || task.label.contains('\0') {
+        if !valid_label(&task.label) {
             return Err(fail("label must contain text without NUL"));
         }
         if let Some(repository) = &task.repository
@@ -251,8 +259,9 @@ fn validate_tasks(tasks: &[TaskDefinition]) -> Result<(), String> {
                         "choices must be nonempty and match the input type",
                     ));
                 }
-                for (index, value) in choices.iter().enumerate() {
-                    if choices[..index].contains(value) {
+                let mut seen = HashSet::with_capacity(choices.len());
+                for value in choices {
+                    if !seen.insert((value.as_str(), value.as_integer(), value.as_bool())) {
                         return Err(input_fail("duplicate choice"));
                     }
                 }
@@ -306,17 +315,6 @@ impl Config {
             .map(String::as_str)
     }
 
-    pub(crate) fn admission_snapshot(&self, task_id: &str) -> (Vec<u8>, Vec<u8>) {
-        let task = self.tasks.iter().find(|task| task.id == task_id).unwrap();
-        (
-            serde_json::to_vec(&serde_json::to_value(task).unwrap()).unwrap(),
-            serde_json::to_vec(&serde_json::json!({
-                "version": 2, "tasks": self.tasks, "schedules": self.schedules,
-            }))
-            .unwrap(),
-        )
-    }
-
     /// Each argument entry produces one argument, including repeated input references.
     /// Missing inputs use defaults. Errors omit submitted inputs.
     pub fn arguments(
@@ -324,28 +322,51 @@ impl Config {
         task_id: &str,
         submitted_inputs: &BTreeMap<String, Value>,
     ) -> Result<Vec<String>, String> {
+        Ok(self
+            .resolve_arguments(task_id, submitted_inputs)?
+            .map(Cow::into_owned)
+            .collect())
+    }
+
+    pub(crate) fn bounded_arguments(
+        &self,
+        task_id: &str,
+        submitted_inputs: &BTreeMap<String, Value>,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<String>>, String> {
+        let resolved = self.resolve_arguments(task_id, submitted_inputs)?;
+        let Some(mut remaining) = max_bytes.checked_sub(2) else {
+            return Ok(None);
+        };
+        let mut arguments = Vec::new();
+        let mut encoded = Vec::new();
+        for value in resolved {
+            if value.len() > remaining {
+                return Ok(None);
+            }
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, value.as_ref()).unwrap();
+            let bytes = encoded.len() + usize::from(!arguments.is_empty());
+            let Some(left) = remaining.checked_sub(bytes) else {
+                return Ok(None);
+            };
+            remaining = left;
+            arguments.push(value.into_owned());
+        }
+        Ok(Some(arguments))
+    }
+
+    fn resolve_arguments<'a>(
+        &'a self,
+        task_id: &str,
+        submitted_inputs: &'a BTreeMap<String, Value>,
+    ) -> Result<impl Iterator<Item = Cow<'a, str>>, String> {
         let task = self
             .tasks
             .iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| format!("task {task_id}: unknown task ID"))?;
-        let input_values = task.validate_submitted_inputs(submitted_inputs)?;
-        Ok(task
-            .arguments
-            .iter()
-            .map(|argument| match argument {
-                ArgumentSource::Literal(value) => value.literal.clone(),
-                ArgumentSource::InputReference(reference) => {
-                    let value = input_values[reference.input.as_str()];
-                    match value {
-                        Value::String(text) => text.clone(),
-                        Value::Integer(number) => number.to_string(),
-                        Value::Boolean(value) => value.to_string(),
-                        _ => unreachable!("input values have validated scalar types"),
-                    }
-                }
-            })
-            .collect())
+        task.resolve_arguments(submitted_inputs)
     }
 
     #[cfg(target_os = "linux")]
@@ -432,6 +453,24 @@ impl Config {
 }
 
 impl TaskDefinition {
+    fn resolve_arguments<'a>(
+        &'a self,
+        submitted_inputs: &'a BTreeMap<String, Value>,
+    ) -> Result<impl Iterator<Item = Cow<'a, str>>, String> {
+        let input_values = self.validate_submitted_inputs(submitted_inputs)?;
+        Ok(self.arguments.iter().map(move |argument| match argument {
+            ArgumentSource::Literal(value) => Cow::Borrowed(value.literal.as_str()),
+            ArgumentSource::InputReference(reference) => {
+                match input_values[reference.input.as_str()] {
+                    Value::String(text) => Cow::Borrowed(text.as_str()),
+                    Value::Integer(number) => Cow::Owned(number.to_string()),
+                    Value::Boolean(value) => Cow::Owned(value.to_string()),
+                    _ => unreachable!("input values have validated scalar types"),
+                }
+            }
+        }))
+    }
+
     fn validate_submitted_inputs<'a>(
         &'a self,
         submitted_inputs: &'a BTreeMap<String, Value>,

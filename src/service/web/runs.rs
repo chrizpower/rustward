@@ -11,9 +11,9 @@ use super::page::Page;
 pub(super) const COLUMNS: &str =
     "sequence,runs.run_id,task_id,phase,result,schedule_id,due_ms,runtime_id,
     dispatched_at,completed_at,coalesce(review_required,0),admitted_at,
-    json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),repository_commit";
+    json_extract(CAST(task_snapshot AS TEXT),'$.repository.branch'),repository_commit,task_label";
 pub(super) const SOURCE: &str =
-    "runs LEFT JOIN occurrences USING(run_id) LEFT JOIN launches USING(run_id)";
+    "run_details AS runs LEFT JOIN occurrences USING(run_id) LEFT JOIN launches USING(run_id)";
 
 pub(super) fn run_row(row: &Row<'_>, config: &Config, observed_ms: i64) -> rusqlite::Result<Value> {
     let task_id: String = row.get(2)?;
@@ -25,6 +25,7 @@ pub(super) fn run_row(row: &Row<'_>, config: &Config, observed_ms: i64) -> rusql
         "run_id": row.get::<_, String>(1)?,
         "task_definition_available": config.task_ids().any(|id| id == task_id),
         "task_id": task_id,
+        "task_label": row.get::<_,String>(14)?,
         "phase": row.get::<_, String>(3)?,
         "result": row.get::<_, Option<String>>(4)?,
         "schedule_id": row.get::<_, Option<String>>(5)?,
@@ -68,7 +69,7 @@ impl Filter {
             self.add(
                 format!(
                     "(instr(task_id,?{n}) OR instr(runs.run_id,?{n}) OR instr(schedule_id,?{n})
-            OR instr(lower(json_extract(CAST(task_snapshot AS TEXT),'$.label')),?{n}))"
+            OR instr(lower(task_label),?{n}))"
                 ),
                 page.q.clone(),
             );

@@ -60,7 +60,6 @@ fn compare<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering
 pub(super) fn tasks(
     store: &mut Store,
     config: &Config,
-    matchers: &[(croner::Cron, Vec<u8>)],
     after: &str,
     page: Option<Page>,
 ) -> Result<Value, Error> {
@@ -142,7 +141,7 @@ pub(super) fn tasks(
             let mut count = 0;
             let mut enabled = 0;
             let mut next = None;
-            for (schedule, (matcher, _)) in config.schedules().iter().zip(matchers) {
+            for (schedule, (matcher, _)) in config.schedules_with_rules() {
                 if task.id != schedule.task() {
                     continue;
                 }
@@ -209,7 +208,6 @@ const SCHEDULE_STATE: &str = "
 pub(super) fn schedules(
     store: &mut Store,
     config: &Config,
-    matchers: &[(croner::Cron, Vec<u8>)],
     after: &str,
     task: Option<&str>,
     page: Option<Page>,
@@ -234,7 +232,7 @@ pub(super) fn schedules(
     store.perform(|db| {
         let mut query = db.prepare(SCHEDULE_STATE).map_err(storage)?;
         let mut rows = Vec::new();
-        for (s, (matcher, _)) in config.schedules().iter().zip(matchers) {
+        for (s, (matcher, _)) in config.schedules_with_rules() {
             if s.id() <= after
                 || task.is_some_and(|t| t != s.task())
                 || (!page.task.is_empty() && page.task != s.task())

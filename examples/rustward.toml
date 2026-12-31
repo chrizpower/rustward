@@ -9,8 +9,7 @@ version = 2
 # supervisor = "systemd"
 
 [storage]
-state_database = "/synthetic/state/rustward.db"
-log_directory = "/synthetic/logs"
+state_directory = "/synthetic/state"
 
 # [limits]
 # active_runs = 1

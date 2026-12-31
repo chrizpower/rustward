@@ -311,7 +311,6 @@ impl Web {
             Operation::Tasks { after, page } => page::tasks(
                 &mut service.store,
                 &service.config,
-                &service.matchers,
                 after.as_deref().unwrap_or(""),
                 page,
             ),
@@ -375,7 +374,6 @@ impl Web {
             } => page::schedules(
                 &mut service.store,
                 &service.config,
-                &service.matchers,
                 after.as_deref().unwrap_or(""),
                 task_id.as_deref(),
                 page,

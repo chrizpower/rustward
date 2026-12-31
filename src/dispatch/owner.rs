@@ -1,11 +1,15 @@
 use super::*;
 use crate::config::SupervisorKind;
 use rustix::fs::{FlockOperation, flock};
-use std::{fs::File, os::unix::fs::OpenOptionsExt};
+use std::{
+    fs::File,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 pub(crate) struct DispatchLock {
     file: File,
     pid: u32,
+    claimed: AtomicBool,
 }
 
 impl DispatchLock {
@@ -14,7 +18,22 @@ impl DispatchLock {
         Ok(Self {
             file,
             pid: std::process::id(),
+            claimed: AtomicBool::new(false),
         })
+    }
+
+    fn claim(path: &Path, safety: &crate::safety::Safety) -> Result<Arc<Self>, Error> {
+        let owner = match &safety.owner {
+            Some(prepared) => {
+                crate::installation::check_lock(path, &prepared.file)?;
+                Arc::clone(prepared)
+            }
+            None => Arc::new(crate::installation::lock(path)?),
+        };
+        if owner.pid != std::process::id() || owner.claimed.swap(true, Ordering::AcqRel) {
+            return Err(Error::OwnerBusy);
+        }
+        Ok(owner)
     }
 
     #[cfg(test)]
@@ -33,8 +52,6 @@ impl Drop for DispatchLock {
 }
 
 impl Session {
-    /// Acquire sole dispatch ownership and recover unfinished launch intents.
-    /// Keep the database inode in place while any session or permit exists.
     pub fn open(path: impl AsRef<Path>, limits: Limits) -> Result<Self, Error> {
         Self::open_with_safety(path, limits, crate::safety::Safety::default())
     }
@@ -58,36 +75,39 @@ impl Session {
             return Err(Error::InvalidLimits);
         }
         let path = path.as_ref();
-        if path == Path::new(":memory:") {
-            safety.state_failed();
-            return Err(Error::Storage);
-        }
-        let owner = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|_| {
+        let owner = DispatchLock::claim(path, &safety).inspect_err(|error| {
+            if *error != Error::OwnerBusy {
                 safety.state_failed();
-                Error::Storage
-            })?;
-        let locked = DispatchLock::acquire(owner);
-        check_path(path, supervisor)?;
-        let owner = locked.map_err(|error| match error {
-            rustix::io::Errno::WOULDBLOCK => Error::OwnerBusy,
-            _ => {
-                safety.fail();
-                Error::Storage
             }
         })?;
-        let mut store = Store::open_with_safety(path, safety.clone())?;
+        let mut store = Store::open_for_owner(path, safety.clone())?;
+        let mut active = BTreeMap::new();
         store.perform(|connection| {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(storage)?;
+            {
+                let mut possible = transaction
+                    .prepare(
+                        "SELECT start_possible FROM runs JOIN launches USING(run_id)
+                     WHERE run_id=?1 AND dispatched=1 AND phase!='completed'",
+                    )
+                    .map_err(storage)?;
+                Store::verify_recovery(&transaction, |id, task| {
+                    if let Some(start_called) = possible
+                        .query_row([id], |row| row.get(0))
+                        .optional()
+                        .map_err(storage)?
+                    {
+                        let mut run = stopping::ActiveRun::recovered(Duration::from_secs(
+                            task.cleanup_grace_seconds.into(),
+                        ));
+                        run.start_called = start_called;
+                        active.insert(id.to_owned(), run);
+                    }
+                    Ok(())
+                })?;
+            }
             check(&transaction, supervisor)?;
             let held: bool = transaction
                 .query_row(
@@ -123,37 +143,10 @@ impl Session {
             }
             transaction.commit().map_err(storage)
         })?;
-        let mut active = BTreeMap::new();
-        store.perform(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT run_id,task_snapshot,start_possible FROM runs JOIN launches USING(run_id)
-                 WHERE dispatched=1 AND phase!='completed'"
-            ).map_err(storage)?;
-            let rows = statement
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, Vec<u8>>(1)?,
-                        r.get::<_, bool>(2)?,
-                    ))
-                })
-                .map_err(storage)?;
-            for row in rows {
-                let (id, snapshot_bytes, start_possible) = row.map_err(storage)?;
-                let task: TaskSnapshot =
-                    serde_json::from_slice(&snapshot_bytes).map_err(|_| Error::Storage)?;
-                let mut run = stopping::ActiveRun::recovered(Duration::from_secs(
-                    task.cleanup_grace_seconds.into(),
-                ));
-                run.start_called = start_possible;
-                active.insert(id, run);
-            }
-            Ok(())
-        })?;
         let mut session = Self {
             supervisor,
             store,
-            owner: Arc::new(owner),
+            owner,
             limits,
             checkouts: Arc::new(crate::repository::Protection::new(
                 path.to_owned(),
@@ -211,32 +204,8 @@ pub(super) fn parse(name: &str) -> Result<SupervisorKind, Error> {
 }
 
 pub(crate) fn check_path(path: &Path, selected: SupervisorKind) -> Result<(), Error> {
-    if !path.try_exists().map_err(|_| Error::Storage)? {
-        return Ok(());
-    }
-    let db =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(storage)?;
-    let version: i64 = db
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(storage)?;
-    match version {
-        3..=13 if selected != SupervisorKind::Systemd => {
-            let unfinished: bool = db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runs WHERE dispatched=1 AND phase!='completed')",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(storage)?;
-            if unfinished {
-                return Err(Error::RecoveryRequires(SupervisorKind::Systemd));
-            }
-            Ok(())
-        }
-        14 => check(&db, selected),
-        _ => Ok(()),
-    }
+    let mut store = Store::open_maintenance(path)?;
+    store.perform(|db| check(db, selected))
 }
 
 fn check(db: &rusqlite::Connection, selected: SupervisorKind) -> Result<(), Error> {
@@ -257,8 +226,9 @@ fn check(db: &rusqlite::Connection, selected: SupervisorKind) -> Result<(), Erro
 
 #[test]
 fn a_duplicate_descriptor_cannot_keep_dispatch_locked_after_session_drop() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::installation::tests::private_directory();
     let path = directory.path().join("state.db");
+    Store::initialize(&path).unwrap();
     let session = Session::open(&path, Limits::default()).unwrap();
     let inherited = session.owner.duplicate_file();
     drop(session);
@@ -273,12 +243,14 @@ fn a_duplicate_descriptor_cannot_keep_dispatch_locked_after_session_drop() {
 
 #[test]
 fn a_child_cannot_unlock_the_parent_session() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::installation::tests::private_directory();
     let path = directory.path().join("state.db");
+    Store::initialize(&path).unwrap();
     let session = Session::open(&path, Limits::default()).unwrap();
     let inherited = DispatchLock {
         file: session.owner.duplicate_file(),
         pid: std::process::id() + 1,
+        claimed: AtomicBool::new(false),
     };
     drop(inherited);
     assert!(matches!(
@@ -291,8 +263,9 @@ fn a_child_cannot_unlock_the_parent_session() {
 
 #[test]
 fn failed_activation_rolls_back_the_supervisor_change() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::installation::tests::private_directory();
     let path = directory.path().join("state.db");
+    Store::initialize(&path).unwrap();
     let mut store = Store::open(&path).unwrap();
     activate(&mut store, SupervisorKind::Systemd).unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();

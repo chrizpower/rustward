@@ -14,18 +14,31 @@ use super::message;
 use crate::{runtime::WorkRoot, supervision::RunId};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     digest: String,
     pub(super) bytes: u64,
 }
 
-pub(super) type Manifest = BTreeMap<String, Entry>;
+pub(super) type Files = BTreeMap<String, Entry>;
 
-pub(super) fn stage(target: &Path) -> Result<TempDir, String> {
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Manifest {
+    format: u32,
+    pub(super) installation: [u8; 32],
+    pub(super) files: Vec<(String, Entry)>,
+}
+
+pub(super) fn stage(source: &Path, target: &Path) -> Result<TempDir, String> {
     let parent = target
         .parent()
         .ok_or("Destination needs a parent directory")?;
-    WorkRoot::open(parent).map_err(message)?;
+    crate::installation::check_work(source, parent)
+        .map_err(|_| "Cannot verify that the destination is separate from the source")?;
+    if target.starts_with(source) || fs::exists(target).map_err(message)? {
+        return Err("Use a new directory outside the source".into());
+    }
     tempfile::Builder::new()
         .prefix(".rustward-state-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -46,6 +59,7 @@ fn sync_directory(path: &Path) -> Result<(), String> {
         .map_err(message)
 }
 
+#[cfg(test)]
 pub(super) fn set_private_file(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(message)
 }
@@ -67,7 +81,7 @@ fn private_file(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn create_file(path: &Path) -> Result<File, String> {
+pub(super) fn create_file(path: &Path) -> Result<File, String> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -108,7 +122,7 @@ pub(super) fn file(source: &Path, target: Option<&Path>) -> Result<Entry, String
 pub(super) fn copy_run_output(
     source: &WorkRoot,
     target: &Path,
-    manifest: &mut Manifest,
+    manifest: &mut Files,
 ) -> Result<(), String> {
     DirBuilder::new()
         .mode(0o700)
@@ -149,11 +163,28 @@ pub(super) fn copy_run_output(
 }
 
 pub(super) fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    serde_json::from_reader(private_file(path)?).map_err(message)
+    let manifest: Manifest =
+        serde_json::from_reader(std::io::BufReader::new(private_file(path)?)).map_err(message)?;
+    if manifest.format != 1 {
+        return Err("Unsupported backup format".into());
+    }
+    if manifest.files.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err("Duplicate or unordered backup manifest entries".into());
+    }
+    Ok(manifest)
 }
 
-pub(super) fn write_manifest(path: &Path, manifest: &Manifest) -> Result<(), String> {
+pub(super) fn write_manifest(
+    path: &Path,
+    installation: [u8; 32],
+    files: Files,
+) -> Result<(), String> {
+    let manifest = Manifest {
+        format: 1,
+        installation,
+        files: files.into_iter().collect(),
+    };
     let mut file = create_file(path)?;
-    serde_json::to_writer(&mut file, manifest).map_err(message)?;
+    serde_json::to_writer(&mut file, &manifest).map_err(message)?;
     file.sync_all().map_err(message)
 }

@@ -7,6 +7,7 @@ use rustward::{
 };
 use std::{
     collections::BTreeMap,
+    os::unix::fs::PermissionsExt,
     sync::{Arc, Barrier},
     thread,
 };
@@ -21,7 +22,8 @@ fn values() -> BTreeMap<String, Value> {
 }
 fn setup() -> (TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("state.db")).unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let store = Store::initialize(directory.path().join("state.db")).unwrap();
     (directory, store)
 }
 fn admit(store: &mut Store, key: &str) -> Result<Admission, Error> {
@@ -63,7 +65,7 @@ fn retains_identity_and_snapshot_across_reopen_and_definition_changes() {
     );
     let (runtime, arguments, snapshot): (String, String, Vec<u8>) = connection
         .query_row(
-            "SELECT runtime_id, arguments, task_snapshot FROM runs",
+            "SELECT runtime_id, json_extract(arguments, '$.value'), task_snapshot FROM run_details",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -191,7 +193,6 @@ fn rejects_forged_foreign_and_old_unadmitted_keys() {
         key.to_uppercase(),
         format!("{}00", &key[..192]),
     ] {
-        // A changed signature must not be accepted, even when its format is valid.
         if bad != key {
             assert_eq!(admit(&mut store, &bad), Err(Error::InvalidKey));
         }
@@ -340,18 +341,24 @@ fn rejects_unsupported_schema_and_storage_failures() {
         Store::open(directory.path().join("missing/state.db")),
         Err(Error::Storage)
     ));
+    let (directory, store) = setup();
+    drop(store);
     let path = directory.path().join("state.db");
     let connection = Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 15).unwrap();
+    connection.pragma_update(None, "user_version", 999).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::UnsupportedSchema)));
     let (directory, mut store) = setup();
     let connection = Connection::open(directory.path().join("state.db")).unwrap();
+    assert!(
+        connection
+            .execute("UPDATE issuer SET secret=x'00'", [])
+            .is_err()
+    );
     connection
-        .execute("UPDATE issuer SET secret=x'00'", [])
+        .execute_batch("PRAGMA ignore_check_constraints=ON; UPDATE issuer SET secret=x'00'")
         .unwrap();
     assert_eq!(store.issue_key(), Err(Error::Storage));
-    let mut store = Store::open(directory.path().join("state.db")).unwrap();
-    assert_eq!(admit(&mut store, &"01".repeat(97)), Err(Error::Storage));
+    assert!(Store::open(directory.path().join("state.db")).is_err());
 }
 
 #[test]
@@ -387,9 +394,8 @@ fn unfinished_transaction_child() {
     };
     let connection = Connection::open(path).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE;
-        INSERT INTO runs (run_id, task_id, task_snapshot, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase)
-        SELECT 'unfinished', task_id, task_snapshot, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase FROM runs LIMIT 1;").unwrap();
-    // Exit without dropping the connection or committing the first admission write.
+        INSERT INTO runs (run_id, task_id, task_label, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase, admitted_at)
+        SELECT lower(hex(randomblob(32))), task_id, task_label, task_revision, config_revision, submitted_inputs, arguments, runtime_id, phase, admitted_at FROM runs LIMIT 1;").unwrap();
     std::process::exit(23);
 }
 
@@ -443,7 +449,7 @@ fn request_encoding_has_a_stable_version_one_fingerprint() {
 }
 
 #[test]
-fn definition_revision_tracks_labels_defaults_and_argument_order() {
+fn only_the_complete_revision_tracks_labels_and_both_track_defaults_and_argument_order() {
     let (directory, mut store) = setup();
     let example = include_str!("../examples/tasks/synthetic-report.toml");
     for source in [
@@ -467,17 +473,18 @@ fn definition_revision_tracks_labels_defaults_and_argument_order() {
             .unwrap();
     }
     let connection = Connection::open(directory.path().join("state.db")).unwrap();
-    let distinct: u32 = connection
-        .query_row("SELECT count(DISTINCT task_revision) FROM runs", [], |r| {
-            r.get(0)
-        })
+    let distinct: (u32, u32) = connection
+        .query_row(
+            "SELECT count(DISTINCT task_revision), count(DISTINCT config_revision) FROM runs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
-    assert_eq!(distinct, 4);
+    assert_eq!(distinct, (3, 4));
 }
 
 #[test]
 fn task_snapshot_retains_timing_defaults_and_revision_encoding() {
-    use sha2::{Digest, Sha256};
     let (directory, mut store) = setup();
     let key = store.issue_key().unwrap();
     admit(&mut store, &key).unwrap();
@@ -492,30 +499,24 @@ fn task_snapshot_retains_timing_defaults_and_revision_encoding() {
             {"id":"enabled","type":"boolean","required":false,"default":false,"choices":null}
         ]
     });
-    let snapshot = serde_json::to_vec(&expected).unwrap();
     let connection = Connection::open(directory.path().join("state.db")).unwrap();
     let stored: (Vec<u8>, Vec<u8>, Vec<u8>) = connection
         .query_row(
-            "SELECT task_snapshot, task_revision, config_revision FROM runs",
+            "SELECT task_snapshot, task_revision, config_revision FROM run_details",
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(stored.0, snapshot);
-    for (prefix, bytes, revision) in [
-        (b"rustward-definition-v1".as_slice(), snapshot, stored.1),
-        (
-            b"rustward-configuration-v2".as_slice(),
-            serde_json::to_vec(
-                &serde_json::json!({"version": 2, "tasks": [expected], "schedules": []}),
-            )
-            .unwrap(),
-            stored.2,
-        ),
-    ] {
-        let mut hash = Sha256::new();
-        hash.update(prefix);
-        hash.update(bytes);
-        assert_eq!(hash.finalize().to_vec(), revision);
-    }
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&stored.0).unwrap(),
+        expected
+    );
+    assert_eq!(
+        hex::encode(stored.1),
+        "c1bfc2e52e30b72b32aadc87d297855efcd5b65d458a4f7dc546365f46111f67"
+    );
+    assert_eq!(
+        hex::encode(stored.2),
+        "848a694f0faf59ecf36af5dfec6b909aee05574c728fdfcaef310c2f6957fe84"
+    );
 }

@@ -88,7 +88,7 @@ def rows(case, sql):
 
 def snapshots(case):
     return rows(case, "SELECT sequence,run_id,task_id,task_snapshot,task_revision,config_revision,"
-                "arguments,runtime_id FROM runs ORDER BY sequence")
+                "arguments,runtime_id FROM run_details ORDER BY sequence")
 
 
 def launches(case):
@@ -112,7 +112,7 @@ def rejected_switch(case, command, expected):
 
 def failure_evidence(case):
     details = []
-    for path in [case / "daemon.log", *(case / "logs").glob("*/*.log")]:
+    for path in [case / "daemon.log", *(case / "state/output").glob("*/*.log")]:
         data = path.read_bytes()
         terms = ["Permission denied", "Operation not permitted", "No such file", "Credential",
                  "No module named", "Traceback", "AssertionError", "Connection refused",
@@ -167,7 +167,7 @@ def run(root, tools, account, fixture, user_command):
 
             def command_for(owner):
                 config.write_text(f"version=2\n[execution]\nsupervisor='{owner}'\n[storage]\n"
-                                  "state_database='state/state.db'\nlog_directory='logs'\n")
+                                  "state_directory='state'\n")
                 command = user_command(account, [executable, "serve", config, name,
                                                  root / "runtimes", root / "hosts", case / "work",
                                                  runtime.name, fixture["preparation_uid"]])
@@ -304,7 +304,7 @@ def run(root, tools, account, fixture, user_command):
                     identity, args = submit("dual-ssh")
                     result = completed(identity)
                     require(request("submit", **args)["run_id"] == identity, "SSH request replayed")
-                    logs = case / "logs" / identity
+                    logs = case / "state/output" / identity
                     data = (logs / "stdout.log").read_bytes() + (logs / "stderr.log").read_bytes()
                     return case / "work" / identity, data, result == "Success"
 

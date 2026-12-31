@@ -63,7 +63,7 @@ fn queued(context: &Context, store: &mut Store, controller: &mut TestController)
             .map_err(|e| format!("queued record: {e:?}"))?
             .is_none()
             && !context.work(&id).exists()
-            && !context.root.join("logs").join(&id).exists()
+            && !context.root.join("state/output").join(&id).exists()
             && controller.active_runs() == 0,
         "queued cancellation started or prepared work",
     )?;
@@ -142,7 +142,7 @@ pub fn run(root: &Path, kind: &str) -> Result<()> {
         ),
         _ => return Err("expected cancel or timeout".into()),
     };
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     let safety = Safety::default();
     let mut store = Store::open_with_safety(context.database(), safety.clone())
         .map_err(|e| format!("store: {e:?}"))?;

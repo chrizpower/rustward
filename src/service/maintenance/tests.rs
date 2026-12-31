@@ -13,28 +13,20 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["tasks", "schedules", OUTPUT_DIRECTORY] {
+        let root = crate::installation::tests::private_directory();
+        for name in ["tasks", "schedules", "state"] {
             fs::create_dir(root.path().join(name)).unwrap();
         }
-        fs::set_permissions(
-            root.path().join(OUTPUT_DIRECTORY),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        fs::set_permissions(root.path().join("state"), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(
             root.path().join("tasks/report.toml"),
             include_str!("../../../examples/tasks/synthetic-report.toml"),
         )
         .unwrap();
         let path = root.path().join("rustward.toml");
-        fs::write(
-            &path,
-            "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
-        )
-        .unwrap();
+        fs::write(&path, "version=2\n[storage]\nstate_directory='state'\n").unwrap();
         let config = config::load(path).unwrap();
+        Store::initialize(config.service().storage.state_database()).unwrap();
         Self { root, config }
     }
 
@@ -61,7 +53,7 @@ impl Fixture {
     }
 
     fn output_file(&self, id: &str) -> PathBuf {
-        let path = self.path(OUTPUT_DIRECTORY).join(id);
+        let path = self.config.service().storage.log_directory().join(id);
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         let file = path.join("stdout.log");
@@ -75,189 +67,13 @@ fn run(args: &[&std::ffi::OsStr]) -> Result<(), String> {
     command(args.iter().map(|arg| arg.to_os_string()))
 }
 
-fn decide(dir: &Path, id: &str, decision: &str, note: &str) -> Result<(), String> {
-    run(&[
-        "decide".as_ref(),
-        dir.as_os_str(),
-        id.as_ref(),
-        decision.as_ref(),
-        note.as_ref(),
-    ])
-}
-
-#[test]
-fn backup_restore_requires_individual_decisions_and_a_new_issuer() {
-    let fixture = Fixture::new();
-    let database = fixture.path(DATABASE);
-    let config = fixture.path("rustward.toml");
-    let archive = fixture.path("backup");
-    let restored = fixture.path("restored");
-    let mut store = Store::open(&database).unwrap();
-    let (active_key, active) = fixture.queue(&mut store);
-    let (kept_key, kept) = fixture.queue(&mut store);
-    let (cancelled_key, cancelled) = fixture.queue(&mut store);
-    let (_, completed) = fixture.queue(&mut store);
-    store.cancel_queued(&completed).unwrap();
-    let unknown_old_key = store.issue_key().unwrap();
-    let original_output = fixture.output_file(&active);
-    let mut dispatch = Session::open(&database, Limits::default()).unwrap();
-    dispatch.set_paused(false).unwrap();
-    assert!(matches!(dispatch.claim_next(), Ok(Claim::Ready(_))));
-    let backup_args = ["backup".as_ref(), config.as_os_str(), archive.as_os_str()];
-    assert!(run(&backup_args).unwrap_err().contains("lock"));
-    assert!(!archive.exists());
-    drop(dispatch);
-    drop(store);
-    run(&backup_args).unwrap();
-    assert!(run(&backup_args).is_err());
-    assert_eq!(
-        Session::open(archive.join(DATABASE), Limits::default()).err(),
-        Some(Error::Closed)
-    );
-    assert!(run(&["release".as_ref(), archive.as_os_str()]).is_err());
-    let corrupted = fixture.path("corrupted");
-    let backup_output = archive
-        .join(OUTPUT_DIRECTORY)
-        .join(&active)
-        .join("stdout.log");
-    fs::write(&backup_output, b"changed").unwrap();
-    assert!(
-        restore(&archive, &corrupted)
-            .unwrap_err()
-            .contains("manifest")
-    );
-    assert!(!corrupted.exists());
-    fs::copy(&original_output, &backup_output).unwrap();
-
-    run(&[
-        "restore".as_ref(),
-        archive.as_os_str(),
-        restored.as_os_str(),
-    ])
-    .unwrap();
-    assert!(restore(&archive, &restored).is_err());
-    assert!(!restored.join(MANIFEST).exists());
-    let restore_db = restored.join(DATABASE);
-    assert_eq!(
-        fs::read(
-            restored
-                .join(OUTPUT_DIRECTORY)
-                .join(&active)
-                .join("stdout.log")
-        )
-        .unwrap(),
-        b"synthetic output\n"
-    );
-    let mut store = Store::open(&restore_db).unwrap();
-    assert_eq!(store.restore_phase().unwrap().as_deref(), Some("review"));
-    assert_eq!(store.restore_reviews().unwrap().len(), 3);
-    run(&["reviews".as_ref(), restored.as_os_str()]).unwrap();
-    assert_eq!(
-        store.run_state(&active).unwrap().unwrap().phase,
-        RunPhase::Launching
-    );
-    assert_eq!(
-        fixture.submit(&mut store, &active_key),
-        Ok(Admission::AlreadyAdmitted {
-            run_id: active.clone()
-        })
-    );
-    assert_eq!(
-        fixture.submit(&mut store, &unknown_old_key),
-        Err(Error::InvalidKey)
-    );
-    let fresh = store.issue_key().unwrap();
-    assert_eq!(fixture.submit(&mut store, &fresh), Err(Error::Closed));
-
-    assert_eq!(
-        Session::open(&restore_db, Limits::default()).err(),
-        Some(Error::Closed)
-    );
-    assert!(run(&["release".as_ref(), restored.as_os_str()]).is_err());
-    assert!(decide(&restored, &active, "keep", "unsafe").is_err());
-    assert!(decide(&restored, &active, "interrupt", " ").is_err());
-    assert!(decide(&restored, &active, "unknown", "unknown").is_err());
-    assert!(decide(&restored, "invalid", "keep", "no run").is_err());
-    assert!(run(&[]).is_err());
-    decide(&restored, &kept, "keep", "Confirmed this task did not run").unwrap();
-    decide(
-        &restored,
-        &cancelled,
-        "cancel",
-        "Discarded after checking external state",
-    )
-    .unwrap();
-    decide(
-        &restored,
-        &active,
-        "interrupt",
-        "Confirmed the original host has no remaining process",
-    )
-    .unwrap();
-    assert!(decide(&restored, &active, "interrupt", "Repeated decision").is_err());
-    assert_eq!(
-        fixture.submit(&mut store, &cancelled_key),
-        Ok(Admission::AlreadyAdmitted {
-            run_id: cancelled.clone()
-        })
-    );
-    assert_eq!(
-        store.run_state(&cancelled).unwrap().unwrap().result,
-        Some(RunResult::Cancellation)
-    );
-    assert_eq!(
-        store.run_state(&active).unwrap().unwrap().result,
-        Some(RunResult::Interruption)
-    );
-    assert_eq!(
-        store.run_state(&completed).unwrap().unwrap().result,
-        Some(RunResult::Cancellation)
-    );
-    assert_eq!(store.pending_reviews(None, 10).unwrap()[0].run_id, active);
-    assert_eq!(
-        Session::open(&restore_db, Limits::default()).err(),
-        Some(Error::Closed)
-    );
-    run(&["release".as_ref(), restored.as_os_str()]).unwrap();
-
-    let mut dispatch = Session::open(&restore_db, Limits::default()).unwrap();
-    assert!(matches!(
-        dispatch.claim_next(),
-        Ok(Claim::Blocked(Block::Paused))
-    ));
-    dispatch.set_paused(false).unwrap();
-    assert!(matches!(
-        dispatch.claim_next(),
-        Ok(Claim::Blocked(Block::ReviewRequired))
-    ));
-    let review = store.pending_reviews(None, 10).unwrap().remove(0);
-    store
-        .acknowledge(&"a".repeat(64), &review, "Checked external effects")
-        .unwrap();
-    assert!(matches!(dispatch.claim_next(), Ok(Claim::Ready(_))));
-    assert_eq!(
-        dispatch.run_state(&kept).unwrap().unwrap().phase,
-        RunPhase::Launching
-    );
-    store.set_closed(false).unwrap();
-    assert!(matches!(
-        fixture.submit(&mut store, &fresh),
-        Ok(Admission::Admitted { .. })
-    ));
-    assert_eq!(
-        fixture.submit(&mut store, &kept_key),
-        Ok(Admission::AlreadyAdmitted { run_id: kept })
-    );
-    assert_eq!(
-        fixture.submit(&mut store, &unknown_old_key),
-        Err(Error::InvalidKey)
-    );
-}
+mod reclamation;
+mod restore_review;
 
 #[test]
 fn retention_retries_partial_output_removal_and_keeps_protected_history() {
     let fixture = Fixture::new();
-    let path = fixture.path(DATABASE);
+    let path = fixture.config.service().storage.state_database();
     let mut store = Store::open(&path).unwrap();
     let (old_key, old) = fixture.queue(&mut store);
     let (retry_key, retry) = fixture.queue(&mut store);
@@ -283,7 +99,7 @@ fn retention_retries_partial_output_removal_and_keeps_protected_history() {
     let old_output = fixture.output_file(&old);
     let retry_output = fixture.output_file(&retry);
     let protected_output = fixture.output_file(&protected);
-    let output_root = WorkRoot::open(fixture.path(OUTPUT_DIRECTORY)).unwrap();
+    let output_root = WorkRoot::open(fixture.config.service().storage.log_directory()).unwrap();
     let root = output_root.checked_directory().unwrap();
     assert_eq!(
         store.expire(11, |id| {
@@ -328,8 +144,16 @@ fn retention_retries_partial_output_removal_and_keeps_protected_history() {
 #[test]
 fn backup_rejects_unsafe_files_and_invalid_manifest() {
     let fixture = Fixture::new();
-    let mut store = Store::open(fixture.path(DATABASE)).unwrap();
+    let mut store = Store::open(fixture.config.service().storage.state_database()).unwrap();
     let (_, id) = fixture.queue(&mut store);
+    let mut dispatch = Session::open(
+        fixture.config.service().storage.state_database(),
+        Limits::default(),
+    )
+    .unwrap();
+    dispatch.set_paused(false).unwrap();
+    assert!(matches!(dispatch.claim_next(), Ok(Claim::Ready(_))));
+    drop(dispatch);
     let output_file = fixture.output_file(&id);
     let archive = fixture.path("backup");
     let config = fixture.path("rustward.toml");
@@ -340,7 +164,19 @@ fn backup_rejects_unsafe_files_and_invalid_manifest() {
     fs::set_permissions(&output_file, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(backup(&config, &archive).is_err());
     files::set_private_file(&output_file).unwrap();
+    assert!(backup(&config, &fixture.path("state/recovery/backup")).is_err());
     backup(&config, &archive).unwrap();
+    assert!(restore(&archive, &archive.join("nested")).is_err());
+    let manifest = archive.join(MANIFEST);
+    let mut contents: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    contents["format"] = serde_json::json!(2);
+    fs::write(&manifest, serde_json::to_vec(&contents).unwrap()).unwrap();
+    assert!(
+        restore(&archive, &fixture.path("invalid"))
+            .unwrap_err()
+            .contains("Unsupported backup format")
+    );
     assert!(backup(&archive.join("missing.toml"), &fixture.path("invalid")).is_err());
     fs::write(archive.join(MANIFEST), b"invalid").unwrap();
     assert!(restore(&archive, &fixture.path("invalid")).is_err());
@@ -350,7 +186,7 @@ fn backup_rejects_unsafe_files_and_invalid_manifest() {
 #[test]
 fn backup_requires_protected_completed_output() {
     let fixture = Fixture::new();
-    let database = fixture.path(DATABASE);
+    let database = fixture.config.service().storage.state_database();
     let mut store = Store::open(&database).unwrap();
     let (_, id) = fixture.queue(&mut store);
     let db = Connection::open(&database).unwrap();
@@ -369,7 +205,7 @@ fn backup_requires_protected_completed_output() {
     assert!(
         backup(&config, &archive)
             .unwrap_err()
-            .contains("Protected output")
+            .contains("retained output")
     );
     assert!(!archive.exists());
     fixture.output_file(&id);
@@ -382,7 +218,7 @@ fn backup_requires_protected_completed_output() {
     assert!(backup(&config, &target.join("missing/backup")).is_err());
     fs::write(
         &config,
-        "version=2\n[storage]\nstate_database='restored/state.db'\nlog_directory='restored/logs'\n",
+        "version=2\n[storage]\nstate_directory='restored'\n",
     )
     .unwrap();
     assert!(
@@ -390,8 +226,38 @@ fn backup_requires_protected_completed_output() {
             .unwrap_err()
             .contains("Finish restore review")
     );
-    store.release_restore().unwrap();
+    run(&["release".as_ref(), target.as_os_str()]).unwrap();
     backup(&config, &fixture.path("second-backup")).unwrap();
+
+    let review = store.review(&id).unwrap().unwrap();
+    let request = crate::review::new_acknowledgement_id().unwrap();
+    store
+        .acknowledge(&request, &review, "Verified synthetic work")
+        .unwrap();
+    let output = WorkRoot::open(target.join("output")).unwrap();
+    let root = output.checked_directory().unwrap();
+    assert_eq!(
+        store.expire(i64::MAX, |id| crate::capture::remove_output(root, id)
+            .map_err(|_| Error::Storage)),
+        Ok(1)
+    );
+    backup(&config, &fixture.path("expired")).unwrap();
+    let db = Connection::open(target.join(DATABASE)).unwrap();
+    let trigger: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='definition_immutable'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute_batch("DROP TRIGGER definition_immutable")
+        .unwrap();
+    assert_eq!(db.execute("UPDATE task_revisions SET instructions=json_set(instructions,'$.value.executable','/different')",[]).unwrap(),1);
+    db.execute_batch(&trigger).unwrap();
+    let mut damaged = Store::open(target.join(DATABASE)).unwrap();
+    assert_eq!(damaged.check_integrity(), Err(Error::Storage));
+    assert!(backup(&config, &fixture.path("damaged")).is_err());
+    assert!(!fixture.path("damaged").exists());
 }
 
 #[test]
@@ -436,6 +302,7 @@ fn service_applies_retention_and_closes_after_a_storage_failure() {
     service.step().unwrap();
     assert!(control.safety.failed());
     assert!(service.step().is_err());
+    db.execute_batch("DROP TRIGGER fail_expiry").unwrap();
     let mut reopened = Store::open_with_safety(&control.path, Safety::default()).unwrap();
     assert!(reopened.run_state(&failed).unwrap().is_some());
 }
@@ -443,43 +310,40 @@ fn service_applies_retention_and_closes_after_a_storage_failure() {
 #[test]
 fn backup_does_not_upgrade_the_source_database() {
     let fixture = Fixture::new();
-    let database = fixture.path(DATABASE);
-    drop(Store::open(&database).unwrap());
+    let database = fixture.config.service().storage.state_database();
     let source = Connection::open(&database).unwrap();
-    source
-        .execute_batch(
-            "DROP TABLE restore_reviews; DROP TABLE restore_control;
-        DROP INDEX runs_completed; ALTER TABLE runs DROP COLUMN admitted_at;
-        ALTER TABLE runs DROP COLUMN repository_policy;
-        ALTER TABLE launches DROP COLUMN repository_commit;
-        ALTER TABLE launches DROP COLUMN repository_manifest;
-        ALTER TABLE launches DROP COLUMN repository_failure;
-        ALTER TABLE launches DROP COLUMN repository_diagnostic;
-        ALTER TABLE launches DROP COLUMN python_environment_version;
-        DROP TRIGGER launch_start_possible;
-        ALTER TABLE launches DROP COLUMN start_possible;
-        DROP TRIGGER launch_supervisor_immutable;
-        ALTER TABLE launches DROP COLUMN supervisor;
-        ALTER TABLE dispatch_control DROP COLUMN supervisor;
-        PRAGMA user_version=8;",
-        )
-        .unwrap();
+    source.execute_batch("PRAGMA user_version=14;").unwrap();
+    let before = fs::read(&database).unwrap();
     let archive = fixture.path("backup");
-    backup(&fixture.path("rustward.toml"), &archive).unwrap();
-    assert_eq!(
-        source
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
-            .unwrap(),
-        8
-    );
-    let mut backup = Store::open(archive.join(DATABASE)).unwrap();
-    assert_eq!(backup.restore_phase().unwrap().as_deref(), Some("backup"));
+    assert!(backup(&fixture.path("rustward.toml"), &archive).is_err());
+    assert!(!archive.exists());
+    assert!(runtime_references(&database, None).is_err());
+    assert!(crate::admission::maintenance::repository_references(&database).is_err());
+    assert_eq!(before, fs::read(&database).unwrap());
 }
 
 #[test]
 fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
-    let fixture = Fixture::new();
-    let path = fixture.path(DATABASE);
+    let mut fixture = Fixture::new();
+    let policy = "a".repeat(64);
+    let manifest = "b".repeat(64);
+    let commit = "c".repeat(40);
+    let config = fixture.path("rustward.toml");
+    fs::write(
+        &config,
+        format!(
+            "version=2\n[storage]\nstate_directory='state'\n[repository_sources]\nsource='{policy}'"
+        ),
+    )
+    .unwrap();
+    let task = fixture.path("tasks/report.toml");
+    let source = fs::read_to_string(&task).unwrap().replace(
+        "working_directory = \"/synthetic/runtime\"",
+        "repository = { source = 'source', branch = 'main' }",
+    );
+    fs::write(task, source).unwrap();
+    fixture.config = config::load(config).unwrap();
+    let path = fixture.config.service().storage.state_database();
     let mut store = Store::open(&path).unwrap();
     let (_, queued) = fixture.queue(&mut store);
     let (_, active) = fixture.queue(&mut store);
@@ -501,13 +365,13 @@ fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
     db.execute("UPDATE runs SET runtime_id='review',phase='completed',result='interruption',dispatched=1 WHERE run_id=?1", [&review]).unwrap();
     db.execute("INSERT INTO launches (run_id,start_state,cleanup_confirmed,review_required,log_bytes) VALUES (?1,'accepted',1,1,0)", [&review]).unwrap();
     db.execute(
-        "UPDATE runs SET repository_policy='source' WHERE run_id=?1",
-        [&queued],
+        "UPDATE launches SET repository_manifest=?2,repository_commit=?3 WHERE run_id=?1",
+        params![review, manifest, commit],
     )
     .unwrap();
     db.execute(
-        "UPDATE launches SET repository_manifest='tree' WHERE run_id=?1",
-        [&review],
+        "INSERT INTO launches (run_id,start_state,log_bytes) VALUES (?1,'accepted',0)",
+        [&active],
     )
     .unwrap();
     let lock = lock_database(&path).unwrap();
@@ -528,11 +392,97 @@ fn retirement_lists_unfinished_runs_and_unresolved_reviews() {
     .unwrap();
     drop(inherited);
     let holds = crate::admission::maintenance::repository_references(&path).unwrap();
-    assert_eq!(holds.policies, ["source"]);
-    assert_eq!(holds.manifests, ["tree"]);
+    assert_eq!(holds.policies, [policy]);
+    assert_eq!(holds.manifests, [manifest.as_str()]);
     execute(&["runtime-references".into(), path.clone().into_os_string()]).unwrap();
     assert_eq!(
-        runtime_references(&path).unwrap(),
+        runtime_references(&path, None).unwrap(),
         ["active", "queued", "review"]
     );
+    db.execute(
+        "UPDATE launches SET repository_manifest='invalid' WHERE run_id=?1",
+        [&review],
+    )
+    .unwrap();
+    assert!(
+        execute(&[
+            "repository-references".into(),
+            path.clone().into_os_string()
+        ])
+        .is_err()
+    );
+    db.execute("DELETE FROM launches WHERE run_id=?1", [&active])
+        .unwrap();
+    db.execute(
+        "UPDATE launches SET repository_manifest=?1 WHERE run_id=?2",
+        params![manifest, review],
+    )
+    .unwrap();
+    for action in ["runtime-references", "repository-references"] {
+        assert!(execute(&[action.into(), path.clone().into_os_string()]).is_err());
+    }
+}
+
+#[test]
+fn retention_releases_the_last_definition_and_keeps_the_run_number_after_restore() {
+    let fixture = Fixture::new();
+    let database = fixture.config.service().storage.state_database();
+    let mut store = Store::open(&database).unwrap();
+    let (key, first) = fixture.queue(&mut store);
+    let (_, second) = fixture.queue(&mut store);
+    let db = Connection::open(&database).unwrap();
+    let definitions = || {
+        db.query_row("SELECT count(*) FROM task_revisions", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    store.cancel_queued(&first).unwrap();
+    assert_eq!(store.expire(i64::MAX, |_| Ok(())), Ok(1));
+    assert_eq!(definitions(), 1);
+    store.cancel_queued(&second).unwrap();
+    assert_eq!(store.expire(i64::MAX, |_| Ok(())), Ok(1));
+    assert_eq!(definitions(), 0);
+    drop(store);
+    drop(db);
+    let archive = fixture.path("backup");
+    let target = fixture.path("restored");
+    backup(&fixture.path("rustward.toml"), &archive).unwrap();
+    restore(&archive, &target).unwrap();
+    run(&["release".as_ref(), target.as_os_str()]).unwrap();
+    let path = target.join(DATABASE);
+    let mut store = Store::open(&path).unwrap();
+    store.set_closed(false).unwrap();
+    assert_eq!(
+        fixture.submit(&mut store, &key),
+        Ok(Admission::HistoryRemoved { run_id: first })
+    );
+    let (_, id) = fixture.queue(&mut store);
+    let number: i64 = Connection::open(path)
+        .unwrap()
+        .query_row("SELECT sequence FROM runs WHERE run_id=?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(number, 3);
+}
+
+#[test]
+fn backup_and_restore_require_separate_paths_and_allow_an_external_filesystem() {
+    let fixture = Fixture::new();
+    let config = fixture.path("rustward.toml");
+    let alias = fixture.path("alias");
+    std::os::unix::fs::symlink(fixture.path("state/recovery"), &alias).unwrap();
+    assert!(backup(&config, &alias.join("backup")).is_err());
+    assert!(!fixture.path("state/recovery/backup").exists());
+    let external = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .unwrap();
+    let archive = external.path().join("backup");
+    backup(&config, &archive).unwrap();
+    let restored = fixture.path("restored");
+    restore(&archive, &restored).unwrap();
+    let mut store = Store::open(restored.join(DATABASE)).unwrap();
+    assert_eq!(store.restore_phase().unwrap(), "review");
 }

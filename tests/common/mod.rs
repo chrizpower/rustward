@@ -1,7 +1,7 @@
 use rustward::config::{Config, load};
 use std::fs;
 
-pub const SERVICE: &str = "version = 2\n[storage]\nstate_database = '/synthetic/state.db'\nlog_directory = '/synthetic/logs'\n";
+pub const SERVICE: &str = "version = 2\n[storage]\nstate_directory = '/synthetic/state'\n";
 
 pub fn validate(source: &str) -> Result<Config, String> {
     validate_set(&[("synthetic-report", source)])

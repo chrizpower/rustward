@@ -40,7 +40,7 @@ impl Store {
                 });
             }
             let (generation, secret, limit, closed): (Vec<u8>, Vec<u8>, u32, bool) = transaction.query_row(
-                "SELECT generation, secret, queue_limit, closed FROM issuer WHERE id=1", [],
+                "SELECT generation, secret, queue_limit, closed OR NOT EXISTS(SELECT 1 FROM restore_control WHERE phase='released') FROM issuer WHERE id=1", [],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             ).map_err(storage)?;
             if generation.len() != 32 || secret.len() != 32 {
@@ -56,7 +56,7 @@ impl Store {
                 return Err(Error::Closed);
             }
             let run_id = insert_run(&transaction, config, task_id, submitted_inputs, runtime_id, limit)?;
-            transaction.execute("INSERT INTO admissions VALUES (?1, ?2, ?3)", params![key, fingerprint, run_id]).map_err(storage)?;
+            if transaction.execute("INSERT INTO admissions VALUES (?1, ?2, ?3)", params![key, fingerprint, run_id]).map_err(storage)?!=1 {return Err(Error::Storage);}
             transaction.commit().map_err(storage)?;
             Ok(Admission::Admitted { run_id })
         });

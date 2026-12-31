@@ -54,7 +54,7 @@ fn read_review(connection: &Connection, run_id: &str) -> Result<Option<Review>, 
         })).map(Some).map_err(storage)
 }
 
-fn read_acknowledgement(
+pub(crate) fn read_acknowledgement(
     connection: &Connection,
     acknowledgement_id: &str,
 ) -> Result<Option<Acknowledgement>, Error> {
@@ -149,7 +149,7 @@ impl Store {
             }
             let acknowledgement = Acknowledgement { acknowledgement_id: acknowledgement_id.to_owned(), review: current, note: note.to_owned(), acknowledged_at_ms: utc_ms()? };
             let record = serde_json::to_string(&acknowledgement).map_err(|_| Error::Storage)?;
-            let inserted = transaction.execute("INSERT INTO acknowledgements VALUES (?1,1,?2)", params![acknowledgement_id,record]).map_err(storage)?;
+            let inserted = transaction.execute("INSERT INTO acknowledgements(task_revision,task_label,acknowledgement_id,encoding,record) SELECT task_revision,task_label,?1,1,?2 FROM runs WHERE run_id=?3", params![acknowledgement_id,record,reviewed.run_id]).map_err(storage)?;
             if inserted != 1 { return Err(Error::Storage); }
             let changed = transaction.execute("UPDATE launches SET review_required=0 WHERE run_id=?1 AND evidence_version=?2 AND review_required=1", params![reviewed.run_id,reviewed.evidence_version]).map_err(storage)?;
             if changed != 1 { return Err(Error::Storage); }

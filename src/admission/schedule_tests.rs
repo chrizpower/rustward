@@ -14,17 +14,20 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let root = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .unwrap();
         for name in ["tasks", "schedules"] {
             fs::create_dir(root.path().join(name)).unwrap();
         }
         fs::write(
             root.path().join("rustward.toml"),
-            "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+            "version=2\n[storage]\nstate_directory='state'\n",
         )
         .unwrap();
         fs::write(root.path().join("tasks/task.toml"), "label='Task'\nexecutable='/synthetic/task'\nworking_directory='/synthetic'\narguments=[]\ninputs=[]\n").unwrap();
-        let store = Store::open(root.path().join("state.db")).unwrap();
+        let store = Store::initialize(root.path().join("state.db")).unwrap();
         Self { root, store }
     }
 
@@ -42,18 +45,13 @@ impl Fixture {
 
     fn activate(&mut self, config: &Config, minute: i64) {
         self.store
-            .activate_schedules(config, &matchers(config), minute * MINUTE)
+            .activate_schedules(config, minute * MINUTE)
             .unwrap();
     }
 
     fn evaluate(&mut self, config: &Config, minute: i64, changed: bool) -> Result<(), Error> {
-        self.store.evaluate_schedules(
-            config,
-            &matchers(config),
-            "runtime",
-            minute * MINUTE,
-            changed,
-        )
+        self.store
+            .evaluate_schedules(config, "runtime", minute * MINUTE, changed)
     }
 
     fn history(&mut self, id: &str) -> Value {

@@ -1,3 +1,4 @@
+mod credentials;
 mod options;
 mod pages;
 
@@ -356,7 +357,7 @@ fn run_details_use_the_retained_task_definition_after_changes() {
     std::fs::create_dir(root.join("schedules")).unwrap();
     std::fs::write(
         root.join("rustward.toml"),
-        "version=2\n[storage]\nstate_database='state.db'\nlog_directory='logs'\n",
+        "version=2\n[storage]\nstate_directory='state'\n",
     )
     .unwrap();
     let changed = include_str!("../../../examples/tasks/synthetic-report.toml")

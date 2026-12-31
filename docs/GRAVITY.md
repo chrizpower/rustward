@@ -1,7 +1,6 @@
 # Rustward constraints and principles
 
-These rules record the user's decisions from 2026-11-07 onward. Follow the
-[repository instructions](../AGENTS.md).
+User decisions since 2026-11-07. Follow [AGENTS.md](../AGENTS.md).
 
 ## Intent and use
 
@@ -40,9 +39,13 @@ maintenance rules](../AGENTS.md#domain-language-maintenance).
 
 ### P01: One service with established Linux supervision
 
-- **Status:** Revised by the user on 2026-12-27.
-- **Rule:** Use one unprivileged Rust service, local SQLite and embedded web
-  assets. Select systemd (default, Debian 13 user manager 257) or native Linux
+- **Status:** User decisions on supervision (2026-12-27) and storage
+  (2026-12-31). SQLite binding is implemented. PostgreSQL is pending.
+- **Rule:** Use one unprivileged Rust service with embedded web assets.
+  Bind one private application-state directory to one database. Default
+  to local SQLite. Allow local or remote PostgreSQL for new installations.
+  Keep execution and output local. A database outage invokes P06.
+  Select systemd (default, Debian 13 user manager 257) or native Linux
   at startup. Native runs use delegated cgroup v2. Require no systemd component
   for ordinary native tasks. Bind the supervisor at dispatch. Require that
   supervisor for recovery. Keep P02, P06 and P07 on both paths. The private
@@ -51,13 +54,10 @@ maintenance rules](../AGENTS.md#domain-language-maintenance).
   permissions and isolation on an isolated host. Grant no broad privileges.
 - **Check:** Verify unit permissions, process cleanup, and concurrent run
   isolation. Verify proxy access enforcement and browser request protection.
-- **Revisit:** A requirement for another platform, multiple administrators, or
-  host failure tolerance changes this boundary.
+- **Revisit:** New platforms, multiple administrators or host failure tolerance.
 
-Linux execution targets include x86-64 and ARM64. On macOS, build the shared
-Rust code and run its unit tests. Keep systemd and Linux-specific interfaces
-behind the Linux execution boundary. This scope follows the user's platform
-decision on 2026-11-20.
+Platform decision (2026-11-20). Execute on Linux x86-64 and ARM64.
+Build and test shared Rust code on macOS. Isolate Linux and systemd APIs.
 
 ### P02: Preserve accepted work and stop on uncertainty
 
@@ -148,39 +148,39 @@ decision on 2026-11-20.
 
 ## Accepted console design rules
 
-The [console design rules](DESIGN.md) are binding. When adding or changing a
-console feature, follow the applicable rules for interaction, visual style,
-accessibility, and review. Check the affected views in light and dark modes
-before completing the change.
+Follow [console design](DESIGN.md) for all console changes. Check affected
+views in both themes.
 
 ## Accepted configuration ownership and identity
 
 The user accepted these rules on 2026-11-08.
 
-Use separate service settings, one TOML file per task, and one TOML file per
-schedule. TOML is the sole source of definitions; SQLite retains runtime state.
-Allow nested folders in both definition roots. Derive IDs from relative paths
-without `.toml`, with separate task and schedule scopes. Each component starts
-with a lowercase ASCII letter and then uses lowercase ASCII letters, digits, or
-hyphens. Do not allow symlinks or a second ID field in definition files.
+Keep service settings separate. Only TOML defines tasks and schedules,
+one file each. The selected database retains state. Allow nested folders.
+Derive IDs from paths relative to each root without `.toml`. Tasks and schedules
+have separate ID scopes. Start each component with a lowercase ASCII letter.
+Then allow lowercase ASCII letters, digits and hyphens. Prohibit symlinks
+and a second ID field in definition files.
 
-Validate the complete set before activation. Reject invalid updates as a whole
-and retain the previous set. Preserve accepted runs across definition changes.
-A move within a root changes identity; moving the root does not. A renamed
-schedule gets no automatic transfer of pause state or occurrence history and
-must not replay missed occurrences.
+Validate the complete set before activation. Keep the previous set on error.
+Preserve admitted runs. Relative paths distinguish equal filenames in
+different folders. Moving a root preserves IDs. Moving files within it
+changes IDs and requires reference updates. A renamed schedule inherits no
+pause state or occurrence history automatically. Never replay missed
+occurrences. Test these cases, invalid references and symlinks. Changes to
+ownership or identity require a user decision.
 
-Reason and cost: Separate service settings from work definitions and allow
-folder grouping without duplicate names for identity. Folder reorganization
-changes IDs and requires reference updates. Review file and folder moves as
-identity changes, not cosmetic edits. Check nested equal basenames, invalid
-references, symlinks, rejected updates, and preservation of admitted runs.
-A change to definition ownership or identity requires a new user decision.
-
-Task revisions include the ID and task label. Argument order matters.
-Comments, whitespace, TOML key order and explicit values equal to defaults
-do not change the revision. The revision of task and schedule definitions
-excludes service settings and definition roots.
+On 2026-12-29 the user revised the task revision rules. SQLite implements them.
+Calculate revisions deterministically at load and reload,
+independently of storage format. Apply defaults first. Ignore comments,
+formatting, TOML key order and explicit defaults. Preserve argument order.
+Store immutable execution instructions once per task revision, which
+includes the task ID and credential name, scope and delivery. Check shared
+access at dispatch using the active service settings. A label edit changes only the revision of task and
+schedule definitions, which excludes service settings and definition roots.
+Save each run’s label and both revisions at admission to preserve history.
+After a label edit, verify that two runs share a task revision and show
+their original labels.
 
 ## Accepted telemetry scope
 
@@ -192,17 +192,15 @@ collection belongs in the deployment repository.
 
 ## Accepted operational controls
 
-The user accepted these effects in the glossary interview on 2026-11-08:
+The user approved these independent controls on 2026-11-08.
 
-- Pausing scheduling stops new scheduled requests. Rustward records known
-  occurrences as skipped. Manual requests and queued runs remain eligible. Resume does not replay
-  skipped occurrences. A known pause alone is not a schedule gap.
-- Pausing dispatch prevents new starts without stopping active runs or closing admission.
-- Closing admission rejects new requests from all triggers. By itself it
-  leaves queued runs eligible for dispatch and active runs unaffected.
+- Pausing scheduling records known occurrences as skipped. Manual requests remain
+  available. Resume never replays skipped occurrences. A known pause alone
+  creates no schedule gap.
+- Pausing dispatch stops new starts. Active runs continue.
+- Closing admission rejects all new requests. Queued runs remain eligible.
 
-The controls can be combined. Other safety blocks still apply.
-See [the glossary](GLOSSARY.md).
+See the [glossary](GLOSSARY.md).
 
 ## Admission and scheduling
 
@@ -220,6 +218,15 @@ do not reopen handled occurrences. Skip missed occurrences and report periods wi
 reliable evaluation as gaps. Keep at most one queued run per schedule within
 the shared queue limit. Record further due occurrences as skipped while it
 remains queued.
+
+## Application-state management
+
+To simplify operation, automate verified first use, bounded upgrades
+and verification under P01. Stop on uncertain identity or recovery. Never silently replace missing state.
+On 2026-12-31 the user approved one-use provisioning evidence. Consume
+the path-bound file automatically after saving the pending identity.
+An empty directory cannot prove first use. Automatic upgrades and periodic
+verification remain future work.
 
 ## Application-state restore
 
@@ -248,9 +255,9 @@ from old generations. Normal restart preserves the issuer generation.
 
 ## Release and production boundaries
 
-The project uses the [Apache License, Version 2.0](../LICENSE). Workload compatibility, production access,
-and migration require separate evidence and authorization. Distributed execution
-and other scope extensions are not authorized.
+License [Apache 2.0](../LICENSE). Workload compatibility, production access
+and migration need separate evidence and approval. No distributed execution
+or other scope extensions.
 
 Residual risks are uncertain external effects, host-specific unit permissions,
 single-host availability, cumulative permanent-key storage, and faults that
@@ -259,18 +266,14 @@ failure tests. Scenario reasoning does not prove execution behavior.
 
 ## Changes and exceptions
 
-Follow accepted rules within scope. For conflicts, use an already-authorized
-specific revision or exception; otherwise propose a compliant path or ask for
-the required decision. Continue unaffected work. A principle exception does not
-waive a constraint or invariant.
+Follow accepted rules. Resolve conflicts with authorized exceptions,
+a compliant path or a user decision. Continue unaffected work. Principle
+exceptions cannot waive constraints or invariants. Preserve rule IDs,
+temporary choices and review conditions. Record reason, scope and authority
+for changes or retirement. Never weaken rules to fit code. Agent proposals
+require acceptance.
 
-Preserve rule IDs. Record the reason, scope, and authority for revisions and
-retirements. Do not weaken rules to match existing code. Mark agent-derived
-additions as proposals until accepted. Preserve temporary choices and their
-known review conditions.
-
-Later editors must use these selected practices, with or without the Gravity
-skill. This is not a claim of full framework compliance:
+Apply these practices with or without the Gravity skill.
 
 - **QAW (Quality Attribute Workshop):** Check dominant drivers with scenarios.
   Record source, trigger, component, conditions, response, and success measure.

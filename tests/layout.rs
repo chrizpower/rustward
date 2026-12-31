@@ -16,7 +16,10 @@ fn write(root: &Path, path: &str, source: impl AsRef<[u8]>) {
     fs::write(path, source).unwrap();
 }
 fn setup() -> TempDir {
-    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+        .unwrap();
     fs::create_dir(root.path().join("tasks")).unwrap();
     fs::create_dir(root.path().join("schedules")).unwrap();
     write(root.path(), "rustward.toml", SERVICE);
@@ -160,7 +163,10 @@ fn rejects_symlinks_at_every_loaded_path_level() {
     .unwrap();
     symlink("real.toml", root.path().join("rustward.toml")).unwrap();
     assert!(read(root.path()).is_err());
-    let outer = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let outer = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+        .unwrap();
     let root = setup();
     symlink(root.path(), outer.path().join("alias")).unwrap();
     assert!(read(&outer.path().join("alias")).is_err());
@@ -334,24 +340,22 @@ fn service_defaults_paths_and_strict_schema() {
     write(
         root.path(),
         "rustward.toml",
-        SERVICE
-            .replace("/synthetic/state/rustward.db", "state.db")
-            .replace("/synthetic/logs", "logs"),
+        SERVICE.replace("/synthetic/state", "state"),
     );
     let config = read(root.path()).unwrap();
     assert_eq!(
-        config.service().storage.state_database,
-        root.path().join("state.db")
+        config.service().storage.state_database(),
+        root.path().join("state/state.db")
     );
     assert_eq!(
-        config.service().storage.log_directory,
-        root.path().join("logs")
+        config.service().storage.log_directory(),
+        root.path().join("state/output")
     );
     for source in [
         SERVICE.replace("version = 2", "version = 1"),
         SERVICE.replace("version = 2", ""),
-        SERVICE.replace("state_database", "unknown"),
-        SERVICE.replace("log_directory", "unknown"),
+        SERVICE.replace("state_directory", "state_database"),
+        SERVICE.replace("state_directory", "log_directory"),
         "version = 1\ntasks = []".into(),
         format!("unknown = true\n{SERVICE}"),
         format!("{SERVICE}\n[definitions]\nunknown = 'tasks'"),
@@ -427,7 +431,7 @@ fn relocation_moves_removal_and_admission_keep_the_correct_identities() {
         schedule("backup/report", "0 2 * * *"),
     );
     let database = root.path().join("state.db");
-    let mut store = Store::open(&database).unwrap();
+    let mut store = Store::initialize(&database).unwrap();
     let db = Connection::open(&database).unwrap();
     let key = store.issue_key().unwrap();
     let Admission::Admitted { run_id } = admit(
@@ -442,7 +446,7 @@ fn relocation_moves_removal_and_admission_keep_the_correct_identities() {
     let original = revisions(&db)[0].clone();
     let original_row: (String, Vec<u8>, Vec<u8>) = db
         .query_row(
-            "SELECT task_id, task_snapshot, fingerprint FROM runs JOIN admissions USING (run_id)",
+            "SELECT task_id, task_snapshot, fingerprint FROM run_details JOIN admissions USING (run_id)",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -523,7 +527,7 @@ fn relocation_moves_removal_and_admission_keep_the_correct_identities() {
         admit(&mut store, &key, &empty, "backup/report"),
         Ok(Admission::AlreadyAdmitted { run_id })
     );
-    let retained: (String, Vec<u8>, Vec<u8>) = db.query_row("SELECT task_id, task_snapshot, fingerprint FROM runs JOIN admissions USING (run_id) ORDER BY sequence LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let retained: (String, Vec<u8>, Vec<u8>) = db.query_row("SELECT task_id, task_snapshot, fingerprint FROM run_details JOIN admissions USING (run_id) ORDER BY sequence LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
     assert_eq!(retained, original_row);
     assert_eq!(revisions(&db)[0], original);
 }

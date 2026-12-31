@@ -37,7 +37,7 @@ pub fn child(root: &Path, id: &str, case: &str, kind: &str) -> Result<()> {
 }
 
 pub fn run(root: &Path, case: &str, task: &str, kind: &str) -> Result<()> {
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     let mut store = Store::open(context.database()).map_err(|e| format!("store: {e:?}"))?;
     let id = execution::admit(&context, &mut store, task)?;
     let queued = execution::admit(&context, &mut store, "remote-queued")?;

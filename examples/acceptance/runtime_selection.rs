@@ -18,12 +18,12 @@ fn identity(context: &Context, id: &str) -> Result<Value> {
     let connection =
         Connection::open_with_flags(context.database(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let row:(String,Vec<u8>,String,Vec<u8>,Vec<u8>,Vec<u8>)=connection.query_row(
-        "SELECT runtime_id,task_snapshot,arguments,fingerprint,task_revision,config_revision FROM runs JOIN admissions USING(run_id) WHERE run_id=?1",
+        "SELECT runtime_id,task_snapshot,arguments,fingerprint,task_revision,config_revision FROM run_details JOIN admissions USING(run_id) WHERE run_id=?1",
         [id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     Ok(json!(row))
 }
 pub fn run(root: &Path) -> Result<()> {
-    let context = Context::load(root)?;
+    let context = Context::initialize(root)?;
     let b = context
         .fixture
         .runtime_b_id

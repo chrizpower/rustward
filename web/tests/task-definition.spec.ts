@@ -56,27 +56,37 @@ test('an old definition link redirects and reports a missing task', async ({ pag
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const delivery of ['file', 'stdin'] as const) {
-    test(`${delivery} delivery in ${theme} mode`, async ({ page, consoleUrl }) => {
+  for (const [delivery, scope] of [['file', undefined], ['file', 'shared'], ['stdin', 'shared'], ['stdin', undefined]] as const) {
+    test(`${scope ?? 'task'} credential with ${delivery} delivery in ${theme} mode`, async ({ page, consoleUrl }) => {
       await page.emulateMedia({ colorScheme: theme });
       await page.route('**/api', async route => {
         if (route.request().postDataJSON().operation !== 'task_definition') return route.continue();
         const response = await route.fetch();
         const json = await response.json();
-        json.ok.definition.credential = { name: 'vault', delivery, scope: delivery === 'stdin' ? 'shared' : undefined };
+        json.ok.definition.credential = { name: 'vault', delivery, scope };
         return route.fulfill({ response, json });
       });
       await page.goto(consoleUrl + '/#task/ordinary');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       const execution = page.getByRole('region', { name: 'Execution' });
       await expect(execution).toContainText(delivery === 'stdin' ? 'One-time delivery on standard input' : 'Private file');
-      await expect(execution).toContainText(delivery === 'stdin' ? 'Shared credential' : 'Task credential');
+      await expect(execution).toContainText(scope === 'shared' ? 'Shared credential' : 'Task credential');
       await expect(execution).toContainText('vault');
       await expect(execution).not.toContainText('None configured');
     });
   }
 
-  test(`supervisor details in ${theme} mode`, async ({ page, consoleUrl }) => {
+  test(`supervisor and saved credential details in ${theme} mode`, async ({ page, consoleUrl }) => {
     await page.emulateMedia({ colorScheme: theme });
+    await page.route('**/api', async route => {
+      if (route.request().postDataJSON().operation !== 'run_task_definition') return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      const snapshot = JSON.parse(json.ok);
+      snapshot.credential = { name: 'vault', delivery: 'file', scope: 'shared' };
+      json.ok = JSON.stringify(snapshot, null, 2);
+      return route.fulfill({ response, json });
+    });
     await page.goto(consoleUrl);
     await page.getByRole('button', { name: 'Run task simple' }).click();
     await page.getByRole('link', { name: 'Run #1', exact: true }).click();
@@ -84,5 +94,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByText('Details', { exact: true }).first().click();
     await expect(page.getByText('Supervisor', { exact: true })).toBeVisible();
     await expect(page.getByText('systemd', { exact: true })).toBeVisible();
+    await page.getByText('Task snapshot', { exact: true }).press('Enter');
+    const saved = page.locator('details').filter({ hasText: 'Task snapshot' }).locator('pre');
+    await expect(saved).toContainText('"name": "vault"');
+    await expect(saved).toContainText('"delivery": "file"');
+    await expect(saved).toContainText('"scope": "shared"');
   });
 }

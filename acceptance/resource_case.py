@@ -134,7 +134,7 @@ def check_overlap(case, owner, runs, request, wait, evidence):
         require(gone.poll(0), "Detached child survived completion")
     finally:
         os.close(descriptor)
-    logs = case / "logs" / runs["guard"]
+    logs = case / "state/output" / runs["guard"]
     require((logs / "stdout.log").read_bytes() == b"detached-ready\n" and
             b"detached-term\n" in (logs / "stderr.log").read_bytes(), "Detached output lost")
     for role in ROLES:
@@ -156,7 +156,7 @@ def exercise(root, tools, account, fixture, user_command, owner, enter, evidence
     create_root(case, account)
     config = case / "rustward.toml"
     config.write_text(f"version=2\n[execution]\nsupervisor='{owner}'\n[storage]\n"
-                      "state_database='state/state.db'\nlog_directory='logs'\n[limits]\nactive_runs=2\n"
+                      "state_directory='state'\n[limits]\nactive_runs=2\n"
                       f"[run_resources]\nmemory_max_bytes={MEMORY}\ntasks_max={TASKS}\ncpu_quota_percent=50\n")
     runtime = root / "runtimes" / fixture["runtime_id"]
     (case / "tasks").mkdir()

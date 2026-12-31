@@ -12,7 +12,7 @@ import sys
 
 from dual import delegation
 from manifest import Host, digest, source, tree_manifest
-from prepare import create_root, identify, write
+from prepare import create_root, identify, provision_state, write
 from service_case import control, require, wait_for
 
 
@@ -31,7 +31,8 @@ class NativeHost(Host):
 
 
 def prepare(root, tools, account):
-    create_root(root, account)
+    create_root(root, account, service=False)
+    provision_state(root / "state", account, "/state")
     for name in ("tmp", "dev/shm", "proc", "sys/fs/cgroup", "run/rustward", "tasks", "schedules"):
         (root / name).mkdir(parents=True)
     for name in ("dev/null", "run/rustward/workload"):
@@ -56,8 +57,7 @@ def prepare(root, tools, account):
     stage.rename(root / "runtimes" / runtime_id)
     write(root / "rustward.toml", """version=2
 [storage]
-state_database="/state/state.db"
-log_directory="/logs"
+state_directory="/state"
 [execution]
 supervisor="native"
 [run_resources]
@@ -130,7 +130,7 @@ def exercise(root, runtime_id, account):
         if service.poll() is None:
             service.kill()
             service.wait(timeout=10)
-    stdout = root / "logs" / ordinary / "stdout.log"
+    stdout = root / "state/output" / ordinary / "stdout.log"
     require(stdout.read_bytes() == b"native $HOME *", "Literal arguments changed")
     with sqlite3.connect((root / "state/state.db").as_uri() + "?mode=ro", uri=True) as db:
         launches = {row[0]: row[1:] for row in db.execute(

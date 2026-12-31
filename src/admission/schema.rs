@@ -1,169 +1,384 @@
-use super::{Error, storage};
-use rusqlite::Transaction;
+use super::{Error, Store, documents, random_bytes, read_run_state, storage};
+use crate::config::TaskDefinition;
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path, sync::OnceLock, time::Duration};
 
-pub(super) fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction.execute_batch("CREATE TABLE runs_v3 (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL UNIQUE,
-        task_id TEXT NOT NULL, task_snapshot BLOB NOT NULL, task_revision BLOB NOT NULL,
-        config_revision BLOB NOT NULL, submitted_inputs TEXT NOT NULL, arguments TEXT NOT NULL,
-        runtime_id TEXT NOT NULL, phase TEXT NOT NULL, result TEXT,
-        dispatched INTEGER NOT NULL DEFAULT 0 CHECK(dispatched IN (0,1)),
-        CHECK ((dispatched=0 AND ((phase='queued' AND result IS NULL) OR
-               (phase='completed' AND result IS NOT NULL AND result='cancellation'))) OR
-               (dispatched=1 AND ((phase IN ('launching','running') AND result IS NULL) OR
-               (phase IN ('cleaning_up','completed') AND result IS NOT NULL AND
-                result IN ('success','failure','interruption')))))
-    );
-    INSERT INTO runs_v3 SELECT *, 0 FROM runs;
-    INSERT INTO sqlite_sequence (name,seq) SELECT 'runs_v3',seq FROM sqlite_sequence
-        WHERE name='runs' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='runs_v3');
-    UPDATE sqlite_sequence SET seq=max(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='runs'),0))
-        WHERE name='runs_v3';
-    DROP TABLE runs;
-    ALTER TABLE runs_v3 RENAME TO runs;
-    CREATE TABLE dispatch_control (id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL CHECK(paused IN (0,1)));
-    INSERT INTO dispatch_control VALUES (1,1);
-    CREATE TABLE launches (
-        run_id TEXT PRIMARY KEY,
-        start_state TEXT NOT NULL CHECK(start_state IN ('intent','accepted','rejected','conflict','uncertain')),
-        invocation BLOB, control_group TEXT,
-        exit_kind TEXT, exit_value INTEGER,
-        cleanup_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(cleanup_confirmed IN (0,1)),
-        review_required INTEGER NOT NULL DEFAULT 0 CHECK(review_required IN (0,1)),
-        log_bytes INTEGER NOT NULL CHECK(log_bytes>=0),
-        CHECK ((exit_kind IS NULL AND exit_value IS NULL) OR
-               (exit_kind IS NOT NULL AND exit_kind IN ('code','signal') AND exit_value IS NOT NULL AND
-                exit_value BETWEEN -2147483648 AND 2147483647)),
-        CHECK((invocation IS NULL AND control_group IS NULL) OR
-              (invocation IS NOT NULL AND length(invocation)=16 AND control_group IS NOT NULL))
-    );
-    PRAGMA user_version=3;").map_err(storage)
+const SQL: &str = include_str!("baseline.sql");
+const APPLICATION: i64 = 0x52575351;
+const FORMAT: i64 = 0x52570002;
+const STEP: &str = "sqlite-baseline-1";
+
+fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
+    if path.as_os_str().is_empty() || path == Path::new(":memory:") {
+        return Err(Error::Storage);
+    }
+    let db = Connection::open_with_flags(
+        path,
+        mode | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(storage)?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(storage)?;
+    db.pragma_update(None, "foreign_keys", true)
+        .map_err(storage)?;
+    if !db
+        .pragma_query_value(None, "foreign_keys", |r| r.get::<_, bool>(0))
+        .map_err(storage)?
+    {
+        return Err(Error::Storage);
+    }
+    Ok(db)
 }
 
-pub(super) fn migrate_stopping(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction.execute_batch("CREATE TABLE runs_v4 (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL UNIQUE,
-        task_id TEXT NOT NULL, task_snapshot BLOB NOT NULL, task_revision BLOB NOT NULL,
-        config_revision BLOB NOT NULL, submitted_inputs TEXT NOT NULL, arguments TEXT NOT NULL,
-        runtime_id TEXT NOT NULL, phase TEXT NOT NULL, result TEXT,
-        dispatched INTEGER NOT NULL DEFAULT 0 CHECK(dispatched IN (0,1)),
-        dispatched_at INTEGER, completed_at INTEGER,
-        CHECK ((dispatched=0 AND ((phase='queued' AND result IS NULL) OR
-               (phase='completed' AND result IS NOT NULL AND result='cancellation'))) OR
-               (dispatched=1 AND ((phase IN ('launching','running') AND result IS NULL) OR
-               (phase IN ('cleaning_up','completed') AND result IS NOT NULL AND
-                result IN ('success','failure','interruption','cancellation','timeout')))))
-    );
-    INSERT INTO runs_v4 SELECT *, NULL, NULL FROM runs;
-    INSERT INTO sqlite_sequence (name,seq) SELECT 'runs_v4',seq FROM sqlite_sequence
-        WHERE name='runs' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='runs_v4');
-    UPDATE sqlite_sequence SET seq=max(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='runs'),0))
-        WHERE name='runs_v4';
-    DROP TABLE runs;
-    ALTER TABLE runs_v4 RENAME TO runs;
-    ALTER TABLE launches ADD COLUMN stop_reason TEXT CHECK(stop_reason IN ('cancellation','timeout','capture','storage'));
-    ALTER TABLE launches ADD COLUMN output_failed INTEGER NOT NULL DEFAULT 0 CHECK(output_failed IN (0,1));
-    PRAGMA user_version=4;").map_err(storage)
+pub(super) fn writer(path: &Path) -> Result<Connection, Error> {
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.pragma_update(None, "synchronous", "EXTRA")
+        .map_err(storage)?;
+    if db
+        .pragma_query_value(None, "synchronous", |r| r.get::<_, i64>(0))
+        .map_err(storage)?
+        != 3
+        || db
+            .pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+            .map_err(storage)?
+            != "delete"
+    {
+        return Err(Error::Storage);
+    }
+    Ok(db)
 }
 
-pub(super) fn migrate_review(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction.execute_batch("ALTER TABLE launches ADD COLUMN evidence_version INTEGER NOT NULL DEFAULT 0
-        CHECK(typeof(evidence_version)='integer' AND evidence_version>=0);
-    UPDATE launches SET evidence_version=review_required;
-    CREATE TABLE acknowledgements (
-        acknowledgement_id TEXT PRIMARY KEY NOT NULL,
-        encoding INTEGER NOT NULL CHECK(encoding=1),
-        record TEXT NOT NULL
-    );
-    CREATE TRIGGER launch_evidence_insert AFTER INSERT ON launches
-    WHEN NEW.review_required=1 BEGIN
-        UPDATE launches SET evidence_version=evidence_version+1 WHERE run_id=NEW.run_id;
-    END;
-    CREATE TRIGGER launch_evidence_update AFTER UPDATE OF start_state,invocation,control_group,
-        exit_kind,exit_value,cleanup_confirmed,review_required,log_bytes,stop_reason,output_failed ON launches
-    WHEN NEW.review_required=1 BEGIN
-        UPDATE launches SET evidence_version=evidence_version+1 WHERE run_id=NEW.run_id;
-    END;
-    CREATE TRIGGER run_evidence_update AFTER UPDATE OF phase,result,dispatched_at,completed_at ON runs
-    WHEN EXISTS(SELECT 1 FROM launches WHERE run_id=NEW.run_id AND review_required=1) BEGIN
-        UPDATE launches SET evidence_version=evidence_version+1 WHERE run_id=NEW.run_id;
-    END;
-    PRAGMA user_version=5;").map_err(storage)
+fn catalog(db: &Connection) -> Result<[u8; 32], Error> {
+    let mut hash = Sha256::new();
+    let mut query = db
+        .prepare("SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema ORDER BY type,name")
+        .map_err(storage)?;
+    let mut rows = query.query([]).map_err(storage)?;
+    while let Some(row) = rows.next().map_err(storage)? {
+        for i in 0..4 {
+            let bytes = row
+                .get_ref(i)
+                .map_err(storage)?
+                .as_bytes()
+                .map_err(|_| Error::Storage)?;
+            hash.update((bytes.len() as u64).to_be_bytes());
+            hash.update(bytes);
+        }
+    }
+    Ok(hash.finalize().into())
 }
 
-pub(super) fn migrate_runtime(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction
-        .execute_batch(
-            "ALTER TABLE launches ADD COLUMN launch_failure TEXT
-        CHECK(launch_failure IN ('runtime_missing','runtime_invalid','runtime_changed',
-            'runtime_unsafe','runtime_command','work_directory','work_storage'));
-    CREATE TRIGGER launch_failure_evidence AFTER UPDATE OF launch_failure ON launches
-    WHEN NEW.review_required=1 BEGIN
-        UPDATE launches SET evidence_version=evidence_version+1 WHERE run_id=NEW.run_id;
-    END;
-    PRAGMA user_version=6;",
+fn expected_catalog() -> Result<[u8; 32], Error> {
+    static EXPECTED: OnceLock<[u8; 32]> = OnceLock::new();
+    if let Some(hash) = EXPECTED.get() {
+        return Ok(*hash);
+    }
+    let db = Connection::open_in_memory().map_err(storage)?;
+    db.execute_batch(SQL).map_err(storage)?;
+    let hash = catalog(&db)?;
+    Ok(*EXPECTED.get_or_init(|| hash))
+}
+
+fn check(db: &Connection, id: &[u8; 32]) -> Result<(), Error> {
+    for (name, expected) in [("application_id", APPLICATION), ("user_version", FORMAT)] {
+        if db
+            .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+            .map_err(storage)?
+            != expected
+        {
+            return Err(Error::UnsupportedSchema);
+        }
+    }
+    if db
+        .pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))
+        .map_err(storage)?
+        != "delete"
+        || catalog(db)? != expected_catalog()?
+    {
+        return Err(Error::UnsupportedSchema);
+    }
+    let valid:bool=db.query_row("SELECT
+        (SELECT count(*) FROM (SELECT 1 FROM schema_history LIMIT 2))=1
+        AND EXISTS(SELECT 1 FROM schema_history WHERE step=?1 AND checksum=?2)
+        AND EXISTS(SELECT 1 FROM installation WHERE id=1 AND identity=?3)
+        AND EXISTS(SELECT 1 FROM issuer WHERE id=1 AND length(generation)=32 AND length(secret)=32)
+        AND EXISTS(SELECT 1 FROM dispatch_control WHERE id=1)
+        AND EXISTS(SELECT 1 FROM restore_control WHERE id=1) AND EXISTS(SELECT 1 FROM schedule_control WHERE id=1)
+        AND (SELECT count(*) FROM sqlite_sequence)=1
+        AND EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='runs' AND typeof(seq)='integer'
+            AND seq>=coalesce((SELECT max(sequence) FROM runs),0)
+            AND (seq>0 OR (NOT EXISTS(SELECT 1 FROM admissions) AND NOT EXISTS(SELECT 1 FROM occurrences WHERE run_id IS NOT NULL))))
+        AND NOT EXISTS(SELECT 1 FROM schedule_state WHERE checkpoint_ms<0 OR checkpoint_ms%60000!=0)",
+        params![STEP,&Sha256::digest(SQL).as_slice(),id],|r|r.get(0)).map_err(storage)?;
+    if !valid {
+        return Err(Error::Storage);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn inspect(path: &Path, id: &[u8; 32]) -> Result<Connection, Error> {
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    check(&db, id)?;
+    Ok(db)
+}
+
+pub(super) fn verify_records(db: &Connection, full: bool) -> Result<(), Error> {
+    verify_records_with(db, full, |_, _| Ok(()))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verify_one(db: &Connection, id: &str) -> Result<TaskDefinition, Error> {
+    let (task, _) = documents::verify_run(db, id)?;
+    verify_evidence(db, id)?;
+    Ok(task)
+}
+
+fn verify_evidence(db: &Connection, id: &str) -> Result<(), Error> {
+    read_run_state(db, id)?.ok_or(Error::Storage)?;
+    #[cfg(target_os = "linux")]
+    if let Some(record) = crate::dispatch::read_record(db, id)? {
+        let (possible, version, manifest): (bool, i64, Option<String>) = db
+            .query_row(
+                "SELECT start_possible,evidence_version,repository_manifest
+                 FROM launches WHERE run_id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(storage)?;
+        if record.review_required && version <= 0
+            || record.identity.as_ref().is_some_and(|v| !v.valid())
+            || (possible
+                && record.supervisor == crate::config::SupervisorKind::Native
+                && record.identity.is_none())
+            || record.output_evidence.as_ref().is_some_and(|v| {
+                !v.valid()
+                    || (record.log_bytes != 0 && v.retained_bytes() != Some(record.log_bytes))
+            })
+            || record.repository_commit.is_some() != manifest.is_some()
+            || manifest.is_some_and(|v| !crate::config::repository::digest(&v))
+            || record.repository_commit.is_some_and(|v| {
+                !matches!(v.len(), 40 | 64) || !v.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        {
+            return Err(Error::Storage);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify_records_with(
+    db: &Connection,
+    full: bool,
+    visit: impl FnMut(&str, &TaskDefinition) -> Result<(), Error>,
+) -> Result<(), Error> {
+    verify_selection(db, full, false, visit)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verify_reviewed(
+    db: &Connection,
+    visit: impl FnMut(&str, &TaskDefinition) -> Result<(), Error>,
+) -> Result<(), Error> {
+    verify_selection(db, false, true, visit)
+}
+
+fn verify_selection(
+    db: &Connection,
+    full: bool,
+    reviewed: bool,
+    mut visit: impl FnMut(&str, &TaskDefinition) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let sql = if full {
+        "SELECT task_revision,run_id,0 FROM runs
+         UNION ALL SELECT task_revision,acknowledgement_id,1 FROM acknowledgements
+         ORDER BY task_revision"
+    } else {
+        "SELECT task_revision,run_id,0 FROM (
+             SELECT run_id FROM runs WHERE phase!='completed'
+             UNION SELECT run_id FROM launches WHERE review_required=1
+             UNION SELECT run_id FROM restore_reviews JOIN runs USING(run_id)
+                WHERE ?1 AND generation=(SELECT generation FROM issuer WHERE id=1)
+         ) LEFT JOIN runs USING(run_id) ORDER BY task_revision"
+    };
+    let mut query = db.prepare(sql).map_err(storage)?;
+    let mut rows = if full {
+        query.query([])
+    } else {
+        query.query([reviewed])
+    }
+    .map_err(storage)?;
+    let mut verifier = documents::Verifier::new(db);
+    while let Some(row) = rows.next().map_err(storage)? {
+        let id: String = row.get(1).map_err(storage)?;
+        if row.get::<_, bool>(2).map_err(storage)? {
+            #[cfg(target_os = "linux")]
+            verifier.acknowledgement(&id)?;
+        } else {
+            let (task, _) = verifier.run(&id)?;
+            verify_evidence(db, &id)?;
+            visit(&id, task)?;
+        }
+    }
+    let invalid: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs CROSS JOIN occurrences USING(run_id)
+        WHERE phase='queued' GROUP BY schedule_id HAVING count(*)>1)",
+            [],
+            |r| r.get(0),
         )
-        .map_err(storage)
+        .map_err(storage)?;
+    if invalid {
+        return Err(Error::Storage);
+    }
+    if full {
+        verify_history(db)?;
+    }
+    Ok(())
 }
 
-pub(super) fn migrate_controller(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction.execute_batch("ALTER TABLE launches ADD COLUMN capture_setup_failure TEXT
-        CHECK(capture_setup_failure IN ('exists','storage','resources'));
-    ALTER TABLE launches ADD COLUMN output_evidence TEXT;
-    CREATE TRIGGER capture_evidence_update AFTER UPDATE OF capture_setup_failure,output_evidence ON launches
-    WHEN NEW.review_required=1 BEGIN
-        UPDATE launches SET evidence_version=evidence_version+1 WHERE run_id=NEW.run_id;
-    END;
-    PRAGMA user_version=7;").map_err(storage)
+fn verify_history(db: &Connection) -> Result<(), Error> {
+    let invalid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+        OR EXISTS(SELECT 1 FROM task_revisions t WHERE NOT EXISTS
+          (SELECT 1 FROM runs WHERE task_revision=t.task_revision) AND NOT EXISTS
+          (SELECT 1 FROM acknowledgements WHERE task_revision=t.task_revision))
+        OR EXISTS(SELECT 1 FROM admissions WHERE request_key NOT GLOB '01*' OR request_key GLOB '*[^a-f0-9]*' OR run_id GLOB '*[^a-f0-9]*')
+        OR EXISTS(SELECT 1 FROM occurrences WHERE due_ms<0 OR due_ms%60000!=0 OR length(run_id)!=64 OR run_id GLOB '*[^a-f0-9]*')
+        OR EXISTS(SELECT 1 FROM restore_reviews WHERE length(run_id)!=64 OR run_id GLOB '*[^a-f0-9]*' OR trim(note)='')
+        OR EXISTS(SELECT 1 FROM schedule_gaps WHERE after_ms>through_ms OR through_ms<0)",[],|r|r.get(0)).map_err(storage)?;
+    if invalid {
+        return Err(Error::Storage);
+    }
+    Ok(())
 }
 
-pub(super) fn migrate_maintenance(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction
-        .execute_batch(
-            "CREATE INDEX runs_completed ON runs(completed_at, sequence) WHERE phase='completed';
-         CREATE TABLE restore_control (
-             id INTEGER PRIMARY KEY CHECK(id=1),
-             phase TEXT NOT NULL CHECK(phase IN ('backup','review','released'))
-         );
-         CREATE TABLE restore_reviews (
-             generation BLOB NOT NULL, run_id TEXT NOT NULL,
-             original_phase TEXT NOT NULL, original_result TEXT,
-             decision TEXT, note TEXT, reviewed_at INTEGER,
-             PRIMARY KEY(generation, run_id)
-         );
-         PRAGMA user_version=9;",
+impl Store {
+    pub(crate) fn create_bound(path: &Path, id: &[u8; 32]) -> Result<Self, Error> {
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|_| Error::Storage)?;
+        let mut db = writer(path)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        tx.execute_batch(SQL).map_err(storage)?;
+        tx.pragma_update(None, "application_id", APPLICATION)
+            .map_err(storage)?;
+        tx.pragma_update(None, "user_version", FORMAT)
+            .map_err(storage)?;
+        tx.execute("INSERT INTO installation VALUES(1,?1)", [id])
+            .map_err(storage)?;
+        tx.execute(
+            "INSERT INTO issuer VALUES(1,?1,?2,100,0)",
+            params![random_bytes()?, random_bytes()?],
         )
-        .map_err(storage)
+        .map_err(storage)?;
+        tx.execute(
+            "INSERT INTO schema_history VALUES(?1,?2)",
+            params![STEP, Sha256::digest(SQL).as_slice()],
+        )
+        .map_err(storage)?;
+        check(&tx, id)?;
+        tx.commit().map_err(storage)?;
+        Ok(Self {
+            connection: db,
+            failed: false,
+            safety: Default::default(),
+        })
+    }
+
+    pub(crate) fn open_bound(path: &Path, id: &[u8; 32]) -> Result<Self, Error> {
+        Self::open_checked(path, id, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_maintenance(path: &Path) -> Result<Self, Error> {
+        Self::open_maintenance_bound(path, &crate::installation::identity(path)?)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_maintenance_bound(path: &Path, id: &[u8; 32]) -> Result<Self, Error> {
+        Self::open_checked(path, id, false)
+    }
+
+    fn open_checked(path: &Path, id: &[u8; 32], records: bool) -> Result<Self, Error> {
+        let mut db = writer(path)?;
+        let tx = db.transaction().map_err(storage)?;
+        check(&tx, id)?;
+        if records {
+            verify_records(&tx, false)?;
+        }
+        tx.commit().map_err(storage)?;
+        Ok(Self {
+            connection: db,
+            failed: false,
+            safety: Default::default(),
+        })
+    }
 }
 
-pub(super) fn migrate_admission_time(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction
-        .execute_batch(
-            "ALTER TABLE runs ADD COLUMN admitted_at INTEGER;
-         PRAGMA user_version=10;",
-        )
-        .map_err(storage)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::installation::{identity, tests::private_directory};
+
+    #[test]
+    fn writer_settings_and_inspection_are_independent() {
+        let temp = private_directory();
+        let path = temp.path().join("state.db");
+        let store = Store::initialize(&path).unwrap();
+        let id = identity(&path).unwrap();
+        for db in [store.connection, writer(&path).unwrap()] {
+            assert_eq!(
+                db.query_row("PRAGMA synchronous", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                3
+            );
+            assert_eq!(
+                db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+                    .unwrap(),
+                "delete"
+            );
+            assert!(db.execute("INSERT INTO launches(run_id,start_state,log_bytes) VALUES('missing','intent',0)",[]).is_err());
+        }
+        let before = std::fs::read(&path).unwrap();
+        let db = inspect(&path, &id).unwrap();
+        assert!(db.execute("DELETE FROM issuer", []).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn losing_the_counter_after_retention_blocks_reopen() {
+        let temp = private_directory();
+        let path = temp.path().join("state.db");
+        let mut store = Store::initialize(&path).unwrap();
+        let config = crate::config::load("examples/rustward.toml").unwrap();
+        let key = store.issue_key().unwrap();
+        let super::super::Admission::Admitted { run_id } = store
+            .admit(
+                &key,
+                &config,
+                "synthetic-report",
+                &std::collections::BTreeMap::from([("name".into(), "test".into())]),
+                "runtime",
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        store.cancel_queued(&run_id).unwrap();
+        store.expire(i64::MAX, |_| Ok(())).unwrap();
+        store
+            .connection
+            .execute("DELETE FROM sqlite_sequence", [])
+            .unwrap();
+        drop(store);
+        assert!(matches!(Store::open(path), Err(Error::Storage)));
+    }
 }
 
-pub(super) fn supervisor(transaction: &Transaction<'_>) -> Result<(), Error> {
-    transaction
-        .execute_batch(
-            "ALTER TABLE dispatch_control ADD COLUMN supervisor TEXT
-         CHECK(supervisor IN ('systemd','native'));
-         ALTER TABLE launches ADD COLUMN supervisor TEXT NOT NULL DEFAULT 'systemd'
-         CHECK(supervisor IN ('systemd','native'));
-         ALTER TABLE launches ADD COLUMN start_possible INTEGER NOT NULL DEFAULT 1
-         CHECK(start_possible IN (0,1) AND
-             (start_possible=1 OR (invocation IS NULL AND start_state IN ('intent','rejected'))));
-         CREATE TRIGGER launch_start_possible BEFORE UPDATE OF start_possible ON launches
-         WHEN NEW.start_possible < OLD.start_possible BEGIN
-             SELECT RAISE(ABORT,'cannot reset launch evidence');
-         END;
-         CREATE TRIGGER launch_supervisor_immutable BEFORE UPDATE OF supervisor ON launches
-         WHEN NEW.supervisor IS NOT OLD.supervisor BEGIN
-             SELECT RAISE(ABORT,'cannot transfer an execution');
-         END;
-         PRAGMA user_version=14;",
-        )
-        .map_err(storage)
-}
+#[cfg(all(test, target_os = "linux"))]
+mod verification;
