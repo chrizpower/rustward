@@ -253,58 +253,60 @@ Require a new run. Trusted programs can disclose received values.
 
 ## Shared Python environments
 
-A task can set `python_environment` to a lowercase name of up to 64 characters,
-starting with a letter and using only letters, digits, and hyphens. Set
-`executable` to a filename in that environment's `bin` directory. The same
-argument and input rules apply. Use the usual prepared-runtime working
-directory or a repository checkout. A task without `python_environment`
-continues to use an absolute executable path in its admitted runtime.
+Set `python_environment` to a name of 1–64 lowercase letters, digits or hyphens,
+starting with a letter. Set `executable` to a filename in its `bin` directory.
+Other tasks use absolute paths in the admitted runtime. Both support the same
+arguments, inputs and working directories, including Git checkouts.
 
-Provision `python-environments` beside the runtime catalog. Give the runtime
-preparation account ownership and use the same path and permission rules as the
-runtime catalog. Use only letters, digits, spaces, periods, underscores, and
-hyphens in catalog path components so console script wrappers can use the path.
-Run the commands as the preparation account. Use the execution UID from
-`rustward serve`. Supply an absolute path to administrator-managed Linux
-CPython with the venv module and bundled pip 22.3 or later. Use the same host
-manifest ID as the admitted runtime. Pin the Python installation's host
-dependencies, including its standard library, shared libraries, and any
-launcher or interpreter needed by installed scripts. Use a pinned
-`rustward-exec` that supports shared Python environments.
-[Pip interpreter selection](https://pip.pypa.io/en/stable/topics/python-option/)
+Create `python-environments` beside the runtime catalog with the same owner and
+permissions. Use only letters, digits, spaces, periods, underscores and hyphens
+in its path for script wrappers. Run as the preparation account. Use the
+execution UID from `rustward serve` and a trusted absolute Linux CPython path
+with venv and [bundled pip 22.3+](https://pip.pypa.io/en/stable/topics/python-option/).
 
 ```sh
-catalog=/srv/rustward/python-environments
-version=$(rustward python-environment prepare "$catalog" "$execution_uid" \
-  operations "$host_id" /usr/bin/python3 requirements.txt ./wheels)
-rustward python-environment inspect "$catalog" "$execution_uid" operations
-rustward python-environment activate "$catalog" "$execution_uid" operations "$version"
+python=/usr/bin/python3
+rustward python-environment host-manifest "$python" /usr/bin/git > candidate.toml
 ```
 
-Use a UTF-8 requirements file with exact `name==version` pins and at least
-one `--hash=sha256:<digest>` per requirement. Include transitive dependencies
-and compatible local wheels for the runner platform and Python version.
-Comments and backslash continuations are allowed. Rustward rejects directives,
-direct references and unpinned entries.
+This creates a version 2 host manifest with Python, its standard library,
+ELF dependencies, script launchers and links. Supply extra files such as Git
+for workload imports and subprocesses. Use trusted files only. Discovery runs
+Python and `/usr/bin/ldd`. If `ldd` fails, Rustward uses `/usr/bin/readelf` to
+check for a static executable. Review the manifest before publication.
+Keep extra paths in the command so that updates include them. Discovery skips
+`site-packages` and `dist-packages`. Check dynamic imports, programs found
+through `PATH` and libraries used by wheels. `host-id` checks the manifest
+format and calculates its ID. Publish the reviewed file as `<host-id>.toml`
+in the host catalog. Use this ID for the prepared runtime and environment.
 
-Preparation uses bundled pip in a temporary installer environment without
-an index, cache or task credentials. Pip checks hashes and dependencies.
-Only locked wheels enter the target at its final path so scripts retain
-their interpreter paths. Rustward checks files, permissions and the manifest
-before publication. Inspect lists ready versions and the active version.
-Interrupted preparation can leave an unpublished directory.
+```sh
+host_id=$(rustward python-environment host-id candidate.toml)
+catalog=/srv/rustward/python-environments
+rustward python-environment ensure "$catalog" "$execution_uid" operations \
+  "$host_id" "$python" requirements.txt ./wheels
+```
 
-Activate verifies a ready version and replaces the active pointer atomically.
-To roll back, activate a retained version. Keep all published versions at
-their original paths and back up the catalog with the external runtimes.
+Pin all dependencies in UTF-8 with `name==version` and one or more
+`--hash=sha256:<digest>` values each. Comments and continuations are allowed.
+Provide compatible local wheels. Pip checks hashes and dependencies offline
+without task credentials. Installation uses the final path for console scripts.
 
-Admission records the environment name and executable filename. Dispatch
-reads the active pointer once per run, records the version with launch
-intent and checks the host manifest ID against the admitted runtime.
-Missing, changed or unlisted executables prevent launch. The selected version
-sets `VIRTUAL_ENV` and puts its `bin` first on `PATH`. The credential helper
-comes from the admitted runtime. Activation applies to future dispatches,
-including queued runs. A restart preserves recorded selections.
+`ensure` matches normalized pins and hashes, interpreter path and bytes,
+host ID and preparation format. It verifies a match or prepares a new version.
+JSON gives `version`, `changed` for activation and `created` for preparation.
+A verified active match leaves the catalog unchanged. Keep published versions
+at their original paths. Use `prepare`, `inspect` and `activate` for manual
+control. Older versions without recorded inputs need manual activation.
+A failed build or verification leaves the active pointer unchanged.
+Activation replaces it atomically. Back up all published versions.
+
+Admission saves the name and executable. Dispatch pins the active version
+with launch intent and checks its host ID against the admitted runtime.
+Missing or changed files block launch. Activation affects future dispatches,
+including queued runs. Restart preserves recorded selections. The selected
+version sets `VIRTUAL_ENV` and puts its `bin` first on `PATH`. The admitted
+runtime supplies the credential helper.
 
 ## Repository preparation
 

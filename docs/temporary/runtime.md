@@ -242,6 +242,55 @@ whose host selection no longer matches fails before launch. Verification is not
 an atomic snapshot against a trusted preparer that changes files concurrently.
 The deployment repository owns preparation and publication.
 
+### Provision shared Python environments
+
+Use the [administrator commands](../ARCHITECTURE.md#shared-python-environments)
+with trusted, stable files. `host-manifest` runs the selected interpreter in
+isolated mode without site initialization to locate its standard library.
+It reads executable script headers, includes `/bin/sh` for pip wrappers and
+uses `/usr/bin/ldd` for ELF files. It records link targets and the resolved
+files. A missing file, missing launcher or unresolved library stops generation.
+Redirect output to a new candidate file outside the published catalog.
+
+For example, a task that starts a separate report program needs that program
+and its dependencies. Keep the additional paths in the provisioning command.
+
+```sh
+rustward python-environment host-manifest /usr/bin/python3 \
+  /opt/tools/report /opt/templates/report.txt > candidate.toml
+```
+
+Review the result and include other workload dependencies before calculating
+the host ID. Version 2 keeps the systemd launcher separate. Host verification
+still checks the published files at launch. Neither the ID calculation nor
+`ensure` checks the host catalog. A change to the host ID also requires a
+prepared runtime that uses it. Drain runs that need the old host files first.
+
+Use `ensure` with the previous inputs to roll back. The same command prepares
+a version on first use. Its JSON result has these meanings.
+
+| Selection | `changed` | `created` |
+| --- | --- | --- |
+| Active match verified | false | false |
+| Retained match verified and activated | true | false |
+| New version prepared, verified and activated | true | true |
+
+`prepare` always creates a version and prints its ID. `inspect` lists ready
+versions and the active ID. It does not verify the installed files.
+Use `activate` for manual rollback, including versions without fingerprints.
+
+```sh
+rustward python-environment inspect "$catalog" "$execution_uid" operations
+rustward python-environment activate "$catalog" "$execution_uid" operations "$version"
+```
+
+The preparation account serializes changes per environment. The manifest
+covers the fingerprint file. Requirement order, hash order, comments and
+whitespace between fields do not change the fingerprint. The locked hashes
+identify the permitted wheels. Pip checks the wheel bytes when installing.
+An interrupted preparation can leave an unpublished directory. Keep all
+published versions and their original paths.
+
 ## Verification and open work
 
 Synthetic tests cover manifest normalization, protected paths, command paths,

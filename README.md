@@ -188,8 +188,9 @@ branch = "main"
 directory = "playbooks"
 ```
 
-Each dispatch still fetches its branch. Prepare and activate the environment
-separately with the [administrator commands](docs/ARCHITECTURE.md#shared-python-environments).
+Each dispatch still fetches its branch. Use the [administrator commands](docs/ARCHITECTURE.md#shared-python-environments)
+to generate and review host dependencies. Run `python-environment ensure`
+to prepare or reuse a verified version and make it active.
 
 ## Start and control the service
 

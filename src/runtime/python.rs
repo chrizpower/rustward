@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 
+mod ensure;
 mod prepare;
 
 #[derive(Debug)]
@@ -54,6 +55,13 @@ impl Selection {
     pub(crate) fn verify(&self, catalog: &Catalog) -> Result<VerifiedRuntime, Error> {
         catalog.verify_version(&self.version, &self.manifest)
     }
+
+    fn activate(&self, catalog: &Catalog) -> Result<(), Error> {
+        self.verify(catalog)?;
+        // Preparation can stop after the ready marker rename but before directory sync.
+        catalog.open_root()?.sync_all().map_err(storage)?;
+        publish(catalog, "active", &self.version)
+    }
 }
 
 fn publish(catalog: &Catalog, name: &str, value: &str) -> Result<(), Error> {
@@ -72,12 +80,51 @@ fn storage(_: impl std::fmt::Debug) -> Error {
     Error::Invalid
 }
 
+fn lock(catalog: &Catalog) -> Result<fs::File, Error> {
+    let directory = catalog.open_root()?;
+    directory.lock().map_err(storage)?;
+    Ok(directory)
+}
+
+fn versions(catalog: &Catalog) -> Result<Vec<Selection>, Error> {
+    let mut versions = Vec::new();
+    for entry in fs::read_dir(catalog.path()).map_err(storage)? {
+        let name = entry.map_err(storage)?.file_name();
+        if let Some(version) = name.to_str().and_then(|n| n.strip_prefix("ready-")) {
+            versions.push(Selection::retained(catalog, version.to_owned())?);
+        }
+    }
+    versions.sort_unstable_by(|a, b| a.version.cmp(&b.version));
+    Ok(versions)
+}
+
 pub fn command(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     const USAGE: &str = "Usage:
-  rustward python-environment prepare <catalog> <execution-uid> <name> <host-id> <python> <requirements> <wheels>
+  rustward python-environment host-manifest <python> [<absolute-dependency-path> ...]
+  rustward python-environment host-id <reviewed-manifest>
+  rustward python-environment <ensure|prepare> <catalog> <execution-uid> <name> <host-id> <python> <requirements> <wheels>
   rustward python-environment activate <catalog> <execution-uid> <name> <version>
   rustward python-environment inspect <catalog> <execution-uid> <name>";
     let args: Vec<_> = args.collect();
+    match args.as_slice() {
+        [action, python, extra @ ..] if action == "host-manifest" => {
+            return super::host::python::generate(Path::new(python), extra);
+        }
+        [action, path] if action == "host-id" => {
+            let mut source = String::new();
+            fs::File::open(path)
+                .and_then(|file| {
+                    file.take(Limits::default().manifest_bytes + 1)
+                        .read_to_string(&mut source)
+                })
+                .map_err(|e| format!("Cannot read host manifest: {e}"))?;
+            let id = super::host::manifest_id(&source)
+                .map_err(|e| format!("Invalid host manifest: {e:?}"))?;
+            println!("{id}");
+            return Ok(());
+        }
+        _ => {}
+    }
     let [action, root, uid, name, rest @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -91,31 +138,31 @@ pub fn command(args: impl Iterator<Item = OsString>) -> Result<(), String> {
     let root = Path::new(root);
     let report = |error| format!("Python environment {name}: {error:?}");
     match (action.to_str(), rest) {
-        (Some("prepare"), [host, python, requirements, wheels]) => {
+        (Some(action @ ("ensure" | "prepare")), [host, python, requirements, wheels]) => {
             let host = host.to_str().filter(|id| valid_id(id)).ok_or(USAGE)?;
-            let version = prepare::prepare(
-                root,
-                name,
-                protection,
+            let inputs = prepare::Inputs::read(
                 host,
                 Path::new(python),
                 Path::new(requirements),
                 Path::new(wheels),
             )
             .map_err(report)?;
-            println!("{version}");
+            let (catalog, _guard) = prepare::open(root, name, protection).map_err(report)?;
+            let fingerprint = inputs.fingerprint().map_err(report)?;
+            if action == "ensure" {
+                let result = ensure::ensure(&catalog, &inputs, &fingerprint).map_err(report)?;
+                println!("{result}");
+            } else {
+                let version = prepare::create(&catalog, &inputs, &fingerprint).map_err(report)?;
+                println!("{version}");
+            }
         }
         (Some("activate"), [version]) => {
             let catalog = catalog(root, name, protection).map_err(report)?;
             let version = version.to_str().ok_or(USAGE)?;
+            let _guard = lock(&catalog).map_err(report)?;
             Selection::retained(&catalog, version.to_owned())
-                .and_then(|selection| selection.verify(&catalog))
-                .and_then(|_| {
-                    // A concurrent prepare may have renamed the ready marker
-                    // before it has synchronized the directory.
-                    catalog.open_root()?.sync_all().map_err(storage)?;
-                    publish(&catalog, "active", version)
-                })
+                .and_then(|selection| selection.activate(&catalog))
                 .map_err(report)?;
         }
         (Some("inspect"), []) => {
@@ -129,16 +176,11 @@ pub fn command(args: impl Iterator<Item = OsString>) -> Result<(), String> {
                 Err(Error::Missing) => None,
                 Err(error) => return Err(report(error)),
             };
-            let mut versions = Vec::new();
-            for entry in fs::read_dir(catalog.path()).map_err(|error| report(storage(error)))? {
-                let entry = entry.map_err(|error| report(storage(error)))?;
-                let name = entry.file_name();
-                if let Some(version) = name.to_str().and_then(|n| n.strip_prefix("ready-")) {
-                    Selection::retained(&catalog, version.to_owned()).map_err(report)?;
-                    versions.push(version.to_owned());
-                }
-            }
-            versions.sort();
+            let versions: Vec<_> = versions(&catalog)
+                .map_err(report)?
+                .into_iter()
+                .map(|s| s.version)
+                .collect();
             println!(
                 "{}",
                 serde_json::json!({"active": active, "versions": versions})

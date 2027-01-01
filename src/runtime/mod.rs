@@ -149,7 +149,7 @@ impl Catalog {
         self.verify_version(id, id)
     }
 
-    fn verify_version(&self, version: &str, id: &str) -> Result<VerifiedRuntime, Error> {
+    fn read_version(&self, version: &str, id: &str) -> Result<(File, Manifest), Error> {
         if !manifest::valid_id(version) || !manifest::valid_id(id) {
             return Err(Error::Invalid);
         }
@@ -161,6 +161,11 @@ impl Catalog {
         if manifest.id() != id {
             return Err(Error::Changed);
         }
+        Ok((root, manifest))
+    }
+
+    fn verify_version(&self, version: &str, id: &str) -> Result<VerifiedRuntime, Error> {
+        let (root, manifest) = self.read_version(version, id)?;
         files::verify_tree(&root, &manifest, self.protection, self.limits)?;
         let current_catalog = self.open_root()?;
         let current = files::open(&current_catalog, Path::new(version))?;

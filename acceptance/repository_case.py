@@ -221,26 +221,21 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
         catalog.mkdir()
         wheels = case / "wheels"
         wheels.mkdir()
-        lock = case / "requirements.txt"
+        for package in ("1.0", "2.0"):
+            make_wheel(wheels, package)
 
-        def environment(action, *args):
-            return subprocess.run([exe, "python-environment", action, catalog,
-                                   str(account.pw_uid), "shared-tools", *args],
-                                  text=True, capture_output=True, timeout=90)
-
-        def environment_output(action, *args):
-            result = environment(action, *args)
-            require(result.returncode == 0, f"Python environment {action} failed: {result.stderr}")
-            return result.stdout.strip()
-
-        def prepare_python(version, valid=True):
-            wheel = make_wheel(wheels, version)
+        def ensure(package, valid=True):
+            lock = case / "requirements.txt"
+            wheel = wheels / f"sample_tool-{package}-py3-none-any.whl"
             checksum = hashlib.sha256(wheel.read_bytes()).hexdigest() if valid else "0" * 64
-            lock.write_text(f"sample-tool=={version} --hash=sha256:{checksum}\n")
-            args = (fixture["host_id"], runtime / "bin/python3", lock, wheels)
+            lock.write_text(f"sample-tool=={package} --hash=sha256:{checksum}\n")
+            result = subprocess.run([exe, "python-environment", "ensure", catalog,
+                                     str(account.pw_uid), "shared-tools", fixture["host_id"],
+                                     runtime / "bin/python3", lock, wheels],
+                                    text=True, capture_output=True, timeout=90)
             if valid:
-                return environment_output("prepare", *args)
-            result = environment("prepare", *args)
+                require(result.returncode == 0, f"Python environment update failed: {result.stderr}")
+                return json.loads(result.stdout)
             require(result.returncode != 0 and "DO NOT MATCH THE HASHES" in result.stderr,
                     f"bad wheel hash did not fail preparation: {result.stderr}")
 
@@ -258,8 +253,9 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
             require(row == (version, commit), "wrong durable Python environment or Git selection")
             python_runs[run_id] = {"version": version, "commit": commit}
 
-        version_one = prepare_python("1.0")
-        environment_output("activate", version_one)
+        version_one = ensure("1.0")["version"]
+        require(ensure("1.0") == {"version": version_one, "changed": False, "created": False},
+                "repeated provisioning changed the environment")
         git("branch", "-f", "main", b)
         python_hold = submit("python-hold")
         python_work = case / "work" / python_hold
@@ -272,13 +268,10 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
 
         wait_for(python_started, "Python hold task did not start", timeout=60)
         check_python(submit("python-check"), version_one, "1.0", "check", "B", b)
-        prepare_python("2.0", valid=False)
-        require(json.loads(environment_output("inspect")) == {
-            "active": version_one, "versions": [version_one]}, "failed update changed the catalog")
+        ensure("2.0", valid=False)
         check_python(submit("python-check"), version_one, "1.0", "check", "B", b)
 
-        version_two = prepare_python("2.0")
-        environment_output("activate", version_two)
+        version_two = ensure("2.0")["version"]
         git("branch", "-f", "main", c)
         check_python(submit("python-check"), version_two, "2.0", "check", "C", c)
         (python_work / "release").touch()
@@ -290,7 +283,8 @@ def run(root, tools, account, fixture, user_command, *, preparation_parent=None)
         request("resume")
         restarted = submit("python-check")
         check_python(restarted, version_two, "2.0", "check", "C", c)
-        environment_output("activate", version_one)
+        require(ensure("1.0") == {"version": version_one, "changed": True, "created": False},
+                "rollback did not reuse the first environment")
         rollback = submit("python-check")
         check_python(rollback, version_one, "1.0", "check", "C", c)
         (root / "evidence/python-environments.json").write_text(json.dumps({

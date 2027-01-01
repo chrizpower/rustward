@@ -1,6 +1,5 @@
-use super::{Catalog, Error, Limits, Protection, catalog, publish, storage};
+use super::{Catalog, Error, Limits, Protection, catalog, lock, publish, storage};
 use crate::runtime::{
-    files,
     manifest::{FileSpec, Manifest},
     normal_absolute,
 };
@@ -8,54 +7,107 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder, File},
-    io::Read,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::Path,
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-pub(super) fn prepare(
-    root: &Path,
-    name: &str,
-    protection: Protection,
-    host: &str,
-    python: &Path,
-    requirements: &Path,
-    wheels: &Path,
-) -> Result<String, Error> {
-    if !crate::config::valid_environment_name(name)
-        || !normal_absolute(python)
-        || !python
-            .to_str()
-            .is_some_and(|s| !s.chars().any(char::is_control))
-        || !catalog_path(root)
-    {
-        return Err(Error::Invalid);
-    }
-    let requirements = read_requirements(requirements)?;
-    let wheels = wheels.canonicalize().map_err(storage)?;
-    for entry in fs::read_dir(&wheels).map_err(storage)? {
-        let entry = entry.map_err(storage)?;
-        if entry
-            .path()
-            .extension()
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case("whl"))
-            && !entry.file_type().map_err(storage)?.is_file()
+pub(super) const INPUTS_FILE: &str = ".rustward-python-inputs";
+
+pub(super) struct Inputs<'a> {
+    host: &'a str,
+    python: &'a Path,
+    requirements: String,
+    wheels: PathBuf,
+}
+
+impl<'a> Inputs<'a> {
+    pub(super) fn read(
+        host: &'a str,
+        python: &'a Path,
+        requirements: &Path,
+        wheels: &Path,
+    ) -> Result<Self, Error> {
+        if !normal_absolute(python)
+            || !python
+                .to_str()
+                .is_some_and(|s| !s.chars().any(char::is_control))
         {
             return Err(Error::Invalid);
         }
+        let requirements = read_requirements(requirements)?;
+        let wheels = wheels.canonicalize().map_err(storage)?;
+        for entry in fs::read_dir(&wheels).map_err(storage)? {
+            let entry = entry.map_err(storage)?;
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("whl"))
+                && !entry.file_type().map_err(storage)?.is_file()
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(Self {
+            host,
+            python,
+            requirements,
+            wheels,
+        })
     }
-    Catalog::open(root, protection, Limits::default())?;
+
+    pub(super) fn fingerprint(&self) -> Result<String, Error> {
+        let mut file = File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(self.python)
+            .map_err(storage)?;
+        let metadata = file.metadata().map_err(storage)?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+            return Err(Error::Invalid);
+        }
+        let interpreter = hash_file(&mut file, &mut [0; 64 * 1024])?;
+        let inputs = serde_json::to_vec(&(
+            "rustward-python-v1",
+            self.host,
+            self.python,
+            interpreter,
+            &self.requirements,
+        ))
+        .map_err(storage)?;
+        Ok(hex::encode(Sha256::digest(inputs)))
+    }
+}
+
+pub(super) fn open(
+    root: &Path,
+    name: &str,
+    protection: Protection,
+) -> Result<(Catalog, File), Error> {
+    if !crate::config::valid_environment_name(name) || !catalog_path(root) {
+        return Err(Error::Invalid);
+    }
+    let parent = Catalog::open(root, protection, Limits::default())?;
+    let directory = lock(&parent)?;
     let path = root.join(name);
     match DirBuilder::new().mode(0o755).create(&path) {
         Ok(()) => permissions(&path, 0o755)?,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(storage(error)),
     }
-    files::protected_root(root, protection)?
-        .sync_all()
-        .map_err(storage)?;
+    directory.sync_all().map_err(storage)?;
+    drop(directory);
     let catalog = catalog(root, name, protection)?;
+    let guard = lock(&catalog)?;
+    Ok((catalog, guard))
+}
+
+pub(super) fn create(
+    catalog: &Catalog,
+    inputs: &Inputs<'_>,
+    fingerprint: &str,
+) -> Result<String, Error> {
     let mut random = [0; 32];
     getrandom::fill(&mut random).map_err(storage)?;
     let version = hex::encode(random);
@@ -64,15 +116,7 @@ pub(super) fn prepare(
         .mode(0o700)
         .create(&dest)
         .map_err(storage)?;
-    if let Err(error) = build(
-        &catalog,
-        &dest,
-        &version,
-        host,
-        python,
-        &requirements,
-        &wheels,
-    ) {
+    if let Err(error) = build(catalog, &dest, &version, inputs, fingerprint) {
         // Only unpublished directories can be removed here.
         if !catalog.path().join(format!("ready-{version}")).exists() {
             let _ = fs::remove_dir_all(dest);
@@ -95,14 +139,13 @@ fn build(
     catalog: &Catalog,
     dest: &Path,
     version: &str,
-    host: &str,
-    python: &Path,
-    requirements: &str,
-    wheels: &Path,
+    inputs: &Inputs<'_>,
+    fingerprint: &str,
 ) -> Result<(), Error> {
+    let python = inputs.python;
     let scratch = tempfile::tempdir_in(catalog.path()).map_err(storage)?;
     let lock = scratch.path().join("requirements.txt");
-    fs::write(&lock, requirements).map_err(storage)?;
+    fs::write(&lock, &inputs.requirements).map_err(storage)?;
     let installer = scratch.path().join("installer");
     run(clean(python, scratch.path())
         .args(["-I", "-B", "-m", "venv", "--copies"])
@@ -150,14 +193,20 @@ fn build(
             "--no-compile",
             "--find-links",
         ])
-        .arg(wheels)
+        .arg(&inputs.wheels)
         .arg("-r")
         .arg(&lock))?;
     run(pip().arg("check"))?;
 
+    if inputs.fingerprint()? != fingerprint {
+        return Err(Error::Changed);
+    }
+    File::create_new(dest.join(INPUTS_FILE))
+        .and_then(|mut file| file.write_all(fingerprint.as_bytes()))
+        .map_err(storage)?;
     let mut manifest = Manifest {
         version: 1,
-        host: Some(host.to_owned()),
+        host: Some(inputs.host.to_owned()),
         directories: Vec::new(),
         files: BTreeMap::new(),
     };
@@ -253,27 +302,29 @@ fn scan(
             let executable = meta.permissions().mode() & 0o111 != 0;
             permissions(&path, if executable { 0o755 } else { 0o644 })?;
             let mut file = File::open(&path).map_err(storage)?;
-            let mut hash = Sha256::new();
-            loop {
-                let count = file.read(&mut buffer).map_err(storage)?;
-                if count == 0 {
-                    break;
-                }
-                hash.update(&buffer[..count]);
-            }
+            let sha256 = hash_file(&mut file, &mut buffer)?;
             file.sync_all().map_err(storage)?;
-            manifest.files.insert(
-                name.to_owned(),
-                FileSpec {
-                    executable,
-                    sha256: hex::encode(hash.finalize()),
-                },
-            );
+            manifest
+                .files
+                .insert(name.to_owned(), FileSpec { executable, sha256 });
         } else {
             return Err(Error::Unsafe);
         }
     }
     Ok(())
+}
+
+fn hash_file(file: &mut File, buffer: &mut [u8]) -> Result<String, Error> {
+    let mut hash = Sha256::new();
+    let mut remaining = Limits::default().content_bytes;
+    loop {
+        let count = file.read(buffer).map_err(storage)?;
+        if count == 0 {
+            return Ok(hex::encode(hash.finalize()));
+        }
+        remaining = remaining.checked_sub(count as u64).ok_or(Error::Limit)?;
+        hash.update(&buffer[..count]);
+    }
 }
 
 fn read_requirements(path: &Path) -> Result<String, Error> {
@@ -291,7 +342,7 @@ fn read_requirements(path: &Path) -> Result<String, Error> {
 }
 
 fn lock_text(source: &str) -> Result<String, Error> {
-    let mut result = String::new();
+    let mut result = Vec::new();
     let mut entry = String::new();
     for line in source.lines() {
         let line = line.trim();
@@ -325,24 +376,65 @@ fn lock_text(source: &str) -> Result<String, Error> {
         {
             return Err(Error::Invalid);
         }
-        let mut hashes = tokens.peekable();
-        if hashes.peek().is_none() {
+        let mut hashes: Vec<_> = tokens.collect();
+        if hashes.is_empty()
+            || !hashes.iter().all(|hash| {
+                hash.strip_prefix("--hash=sha256:")
+                    .is_some_and(super::valid_id)
+            })
+        {
             return Err(Error::Invalid);
         }
-        result.push_str(requirement);
-        for hash in hashes {
-            let digest = hash
-                .strip_prefix("--hash=sha256:")
-                .filter(|hash| super::valid_id(hash))
-                .ok_or(Error::Invalid)?;
-            result.push_str(" --hash=sha256:");
-            result.push_str(digest);
-        }
-        result.push('\n');
+        hashes.sort_unstable();
+        hashes.dedup();
+        result.push(format!("{requirement} {}\n", hashes.join(" ")));
         entry.clear();
     }
     if !entry.is_empty() || result.is_empty() {
         return Err(Error::Invalid);
     }
-    Ok(result)
+    result.sort_unstable();
+    Ok(result.concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Inputs, fs, lock_text, permissions};
+
+    #[test]
+    fn fingerprint_includes_interpreter_path_and_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("python");
+        let second = temp.path().join("python3");
+        fs::write(&first, b"synthetic interpreter").unwrap();
+        permissions(&first, 0o755).unwrap();
+        fs::copy(&first, &second).unwrap();
+        let mut inputs = Inputs {
+            python: &first,
+            host: &"a".repeat(64),
+            requirements: format!("sample==1 --hash=sha256:{}", "b".repeat(64)),
+            wheels: temp.path().to_owned(),
+        };
+        let original = inputs.fingerprint().unwrap();
+        inputs.python = &second;
+        assert_ne!(inputs.fingerprint().unwrap(), original);
+        inputs.python = &first;
+        fs::write(&first, b"replacement").unwrap();
+        assert_ne!(inputs.fingerprint().unwrap(), original);
+        permissions(&first, 0o644).unwrap();
+        assert_eq!(inputs.fingerprint(), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn normalized_requirements_keep_each_hash_with_its_pin() {
+        let a = format!("--hash=sha256:{}", "a".repeat(64));
+        let b = format!("--hash=sha256:{}", "b".repeat(64));
+        let pins = lock_text(&format!("one==1 {a} {b}\ntwo==1 {a}")).unwrap();
+        let reordered = format!("two==1  {a}  # note\none==1 {b} \\\n {a} {b}");
+        assert_eq!(lock_text(&reordered).unwrap(), pins);
+        let changed = format!("one==1 {a}\ntwo==1 {b} {a}");
+        assert_ne!(lock_text(&changed).unwrap(), pins);
+        let invalid = format!("one==1 {a} --hash=sha256:invalid");
+        assert_eq!(lock_text(&invalid), Err(Error::Invalid));
+    }
 }

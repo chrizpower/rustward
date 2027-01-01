@@ -14,6 +14,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+pub(super) mod python;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
